@@ -23,23 +23,13 @@ import { createSessionAssetTool, createChildAssetTool } from './asset-tool.mjs';
 import { createHandoffTool } from './handoff-tool.mjs';
 import { join } from 'node:path';
 import { continuityState, markSessionLogTool } from './state.mjs';
+import { continuityToolDescription } from './tool-help.mjs';
+
+const HELP = `只读查看会话日志、gist 指针或文字检索，不属于 Topic／Fact 记忆主链，也不替代 memory_recall。
+参数：action=help 返回本说明；其他 action 按实际 schema 使用 index／get／grep／stats。只读，不启动重建或注入。`;
 
 export const name = 'dsh-continuity/session-log-tool';
 export const inject = ['tools', 'sessionQuery', 'tokenMeter'];
-
-const DESCRIPTION = [
-  'Read-only access to this machine\'s DSH session log.',
-  'Use it when a [gist] block\'s header says the original is retrievable and the exact',
-  'wording, date, number, promise, or name matters.',
-  'index lists gist ranges for a session; get reads one seq or a start-end range',
-  '(a gist header pointer is a range); grep finds literal text and returns seqs for get;',
-  'stats reports surface token share by block (reasoning, tool result, assistant text,',
-  'tool-call, user) and can report the full raw log with scope="raw".',
-  'Pass a session id or a `log:<id>#seq=A-B` pointer; the current session is the default.',
-  'Output is truncated with a manifest and a next seq; never dump a large range.',
-  'Never writes, never changes the surface, never triggers compaction.',
-  'If the original is unavailable, say you only remember the gist; stop after 2-3 fetches.',
-].join(' ');
 
 const PARAMETERS = {
   type: 'object',
@@ -47,7 +37,7 @@ const PARAMETERS = {
   properties: {
     action: {
       type: 'string',
-      enum: ['index', 'get', 'grep', 'stats'],
+      enum: ['help', 'index', 'get', 'grep', 'stats'],
       description: 'index = list gist ranges; get = read seq or start-end; grep = literal text search; stats = per-block context share.',
     },
     scope: {
@@ -197,7 +187,8 @@ export function createSessionLogTool({ sessionQuery, tokenMeter }) {
   }
   return {
     name: 'session_log',
-    description: DESCRIPTION,
+    help: HELP,
+    description: continuityToolDescription(HELP),
     parameters: PARAMETERS,
     output: {
       schema: { type: 'string' },
@@ -207,6 +198,7 @@ export function createSessionLogTool({ sessionQuery, tokenMeter }) {
     isConcurrencySafe: () => true,
     async execute(args, exec) {
       const input = args !== null && typeof args === 'object' ? args : {};
+      if (input.action === 'help') return HELP;
       const action = input.action;
       if (action !== 'index' && action !== 'get' && action !== 'grep' && action !== 'stats') {
         throw new Error('session_log: action must be "index", "get", "grep", or "stats".');

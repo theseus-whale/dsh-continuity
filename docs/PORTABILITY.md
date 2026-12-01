@@ -1,20 +1,22 @@
 # Local-only configuration overlay
 
-The published package contains no user session IDs, credential paths or private overlays. Local installs use unpublished files under the continuity home:
+The published package contains no real session IDs, user home paths, credential paths, private overlays, raw state, or model weights. Local installations use unpublished files under the continuity home:
 
 ```text
 ~/.dsh/continuity/local/memory-resonance.json
 ~/.dsh/continuity/local/unified-fold.json
 ```
 
-They are intentionally separate:
+They control separate paths:
 
-- `memory-resonance.json` controls retrieval, turn-end archival, `memory_recall`, `memory_rebuild` and natural injection.
-- `unified-fold.json` controls the unified fold path.
+- `memory-resonance.json`: retrieval, citation runtime, cue, rebuild, correction, optional legacy fullseed compatibility, and injection boundaries.
+- `unified-fold.json`: completed-fold observation and subsequent citation Topic / Fact vectors.
 
-## Memory resonance and Host rebuild
+Public defaults are off. A missing overlay disables the feature; malformed JSON is an error; an enabled overlay with omitted or empty `sessionIds` must not expand to all sessions.
 
-Local-only example; never publish real IDs or model directories:
+## Current citation minimum: record-only
+
+The following is the recommended starting point for a new citation-only installation. Merge fields into an existing local file rather than overwriting unrelated settings:
 
 ```json
 {
@@ -22,50 +24,135 @@ Local-only example; never publish real IDs or model directories:
   "mode": "opt-in",
   "boundaries": {
     "allowDefaultEnable": true,
-    "allowLiveInjection": true
-  },
-  "autoRecall": {
-    "mode": "quiet",
-    "tau": 0.55,
-    "delta": 0.04,
-    "noveltyThreshold": 0.75,
-    "historyWindowMs": 1800000
+    "allowLiveInjection": false
   },
   "provider": "deepseek-official",
   "model": "deepseek-flash",
   "embeddingModel": "<absolute-local-model-directory>",
-  "sessionIds": ["<local-session-a>", "<local-session-b>"],
-  "fullseedEnqueue": true,
-  "fullseedWorker": true
+  "sessionIds": ["<local-session-id>"],
+  "fullseedEnqueue": false,
+  "fullseedWorker": false,
+  "citationShadow": {
+    "enabled": true,
+    "cueEnabled": true,
+    "cueMode": "record-only",
+    "rankBy": "hybrid",
+    "hybridWeight": 0.5,
+    "topicWeight": 0.35,
+    "cueRankBy": "hybrid",
+    "cueHybridWeight": 0.5,
+    "recallTau": 0.55,
+    "calibration": {
+      "status": "un-calibrated",
+      "tau": 0.64,
+      "delta": 0.02
+    }
+  }
 }
 ```
 
-`fullseedEnqueue` records completed turns with stable queue IDs. `fullseedWorker` consumes the queue in the background. Both default off publicly. `memory_rebuild` uses the same Host `ctx.llm` and local embedder, with strict per-session authorization.
+`provider` and `model` select the existing DSH Host route. No `credentials`, endpoint, direct-provider flag, or plugin-specific API key is read. Authentication remains in DSH.
 
-No `credentials`, endpoint or direct-provider flag is read. Provider authentication belongs to DSH itself and is never duplicated by this package.
+The absolute local model directory must provide the required `Xenova/bge-small-zh-v1.5` files, including `config.json`, tokenizer files, and `onnx/model_quantized.onnx`. Model weights are never bundled. See [MODEL.md](MODEL.md).
 
-## Unified fold
+The thresholds `0.55 / 0.64 / 0.02` are validation starting points. Recall τ controls manual display filtering; Cue τ and Cue δ control automatic-cue acceptance. They are independent and are not universal quality guarantees.
+
+`record-only` logs hypothetical cue decisions with no automatic context delivery. It is the required mode for initial rebuild, retrieval, and cue-sample acceptance.
+
+## Automatic enrollment on Continuity preset selection
+
+Selecting Continuity through the Host switch endpoint automatically merges the current session into both overlays' `sessionIds`. This is the normal enrollment path; no extra confirmation dialog and no manual JSON editing are required. Empty arrays are supported for first use, and repeated selection is idempotent.
+
+Enrollment changes only the allowlist and its live runtime objects. Provider/model settings, thresholds, cue mode, calibration, and all other fields are preserved. Both overlays must already be `enabled: true`; missing/disabled overlays or `autoEnroll: false` remain off. If the second overlay write fails, the first is rolled back and live state is unchanged.
+
+This is per-session enablement, not cross-session memory sharing. The newly enrolled session still reads only its own citation state, and it has no Topic/Fact memory until its first completed fold.
+
+## First-surface protected-head guard
+
+Early Continuity carrier, history-map, and onboarding injections wait until the first **surface** event is a `system/message`. Structural events such as `step/start` may come first in the raw log. If no protected head exists, the injection is skipped and retried later rather than writing a potentially unrestorable session.
+
+The guard applies only to plugin-derived `user/message` writes. It does not change the real user, Host output, citation state, recall, related, correction, BGE, or automatic enrollment.
+
+## Live citation delivery: separate explicit step
+
+Only after rebuild, raw-evidence readback, and record-only sample acceptance, merge the following for a specifically authorized session:
+
+```json
+{
+  "boundaries": {
+    "allowLiveInjection": true
+  },
+  "citationShadow": {
+    "cueMode": "live",
+    "liveSessionIds": ["<local-session-id>"],
+    "calibration": {
+      "status": "ready",
+      "tau": 0.64,
+      "delta": 0.02
+    }
+  }
+}
+```
+
+Actual delivery also requires citation and cue enablement, score/margin acceptance, duplicate suppression, and other runtime gates. `wouldInject`, `injected`, and `injectionMode` describe different stages; a decision record alone is not proof of provider-request delivery.
+
+## Unified fold observer
+
+To let later completed folds enter citation memory, configure the same authorized session and local embedding model:
 
 ```json
 {
   "enabled": true,
-  "sessionIds": ["<local-session-a>", "<local-session-b>"],
+  "sessionIds": ["<local-session-id>"],
   "providerId": "deepseek-official",
   "model": "deepseek-flash",
-  "embeddingModel": "<absolute-local-model-directory>"
+  "embeddingModel": "<absolute-local-model-directory>",
+  "citationShadow": {
+    "enabled": true,
+    "embeddingModel": "<absolute-local-model-directory>"
+  }
 }
 ```
 
-Unified fold also uses Host `ctx.llm`; there is no alternate direct transport.
+The observer consumes a summary already returned by Host compaction and makes no extra LLM call for retrieval. It computes and validates both Fact and Topic vectors. Missing or invalid Topic / reference structure is recorded as a gap rather than silently converted into a valid citation result.
+
+## Legacy fullseed compatibility
+
+The older fullseed fields remain for installations that intentionally retain legacy behavior; they are not the 5.1.0 Topic / Fact main chain:
+
+```json
+{
+  "fullseedEnqueue": true,
+  "fullseedWorker": true,
+  "retrieval": {
+    "prototype": {
+      "enabled": false
+    }
+  },
+  "autoRecall": {
+    "mode": "quiet"
+  }
+}
+```
+
+`fullseedEnqueue` records completed turns with stable queue IDs; `fullseedWorker` consumes that queue. Legacy retrieval can use signed `window`, summary chunks, cursor pagination, and quiet automatic recall. Those parameters do not belong to citation `memory_related`, and citation cursor input is rejected.
+
+For a new citation-only installation, keep both legacy worker switches false. Preserve any existing legacy base for rollback even when its worker is disabled. When citation runtime and state are available, recall is citation-only and citation errors are explicit rather than hidden by a legacy fallback.
+
+## Rebuild and storage boundary
+
+A 5.0.x fullseed summary cannot be used directly as a 5.1.0 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
+
+The rebuild writes only beneath the authorized session's `turn-ping/citation-shadow` area and preserves raw events and legacy bases. After complete verification it enables the independent citation state for recall and cue; it does not activate a legacy fullseed base.
 
 ## Disable and recover
 
 ```text
-remove or rename the relevant local overlay file
-restart -> public default disabled again
+remove or rename the relevant local overlay
+cold-start -> public default disabled again
 change only the local file; never edit the public package
-restore the previous profile/package backup for a code rollback
-raw logs and old active bases are never rewritten by this switch
+restore a known-good profile/package backup for code rollback
+preserve raw logs, old bases, citation state, jobs, attempts, and diagnostics
 ```
 
-Missing Host overlay -> disabled. Malformed overlay -> error. Enabled overlay with omitted or empty `sessionIds` -> error; it never becomes all-session injection. `local/` is intentionally absent from the npm package.
+Do not hand-edit state or job JSON as a migration interface. Deterministic early citation schema migration and a 5.0.x fullseed format upgrade are different operations; the latter requires the Host rebuild flow.

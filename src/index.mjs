@@ -12,7 +12,7 @@
  */
 import { createRequire } from 'node:module';
 import { appendFileSync, writeFileSync, readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { loadActiveIndex } from './fullseed/cache.mjs';
 import { continuityHome } from './folds-store.mjs';
 import { DEFAULT_POLICY } from './policy.mjs';
@@ -20,7 +20,7 @@ import { SYSTEM_CONVENTION, gistHeader } from './provenance.mjs';
 import { continuityState, rebuildDroppedRanges } from './state.mjs';
 import { buildFacetState } from './facets/panel-state.mjs';
 import { migrateThreadsFile } from './threads-store.mjs';
-import { installExtractionPreStep, recordExtractionInstallError, lastUserText } from './memory/extraction-pre-step.mjs';
+import { installExtractionPreStep, recordExtractionInstallError } from './memory/extraction-pre-step.mjs';
 import { contextMessage } from './threads.mjs';
 import { installTurnPing, recordTurnPingInstallIssue } from './turn-ping/install.mjs';
 import { resolveTurnPingConfig } from './turn-ping/local-config.mjs';
@@ -35,14 +35,19 @@ import { setHostRebuildService, setHostRebuildUnavailable } from './fullseed/hos
 import { turnPingRoot } from './turn-ping/storage.mjs';
 import { createLlmSummaryProvider, createBgeEmbedder } from './turn-ping/host-adapters.mjs';
 import { createFullseedLlmProvider } from './fullseed/llm-adapter.mjs';
+import { createCitationShadowRuntime } from './citation/runtime.mjs';
+import { createCitationSettingsHandler } from './citation/settings-route.mjs';
+import { setCitationShadowRuntime } from './citation/registry.mjs';
 import { installBCPreStep } from './memory/bc-pre-step.mjs';
 import { buildBCPanelState } from './memory/bc-panel-state.mjs';
 import { isPersonaEnabled, resolvePersona, sessionFile } from './memory/persona.mjs';
 import { installSessionGuard } from './session-guard.mjs';
+import { selectContinuityWithEnrollment } from './session-enrollment.mjs';
 import { createRecallExactTool } from './recall-exact-tool.mjs';
 import { createMemoryRepairTool } from './memory/memory-repair-tool.mjs';
 import { createConceptTrialTool } from './memory/concept-trial-tool.mjs';
 import { createConceptProposeTool } from './memory/concept-propose-tool.mjs';
+import { observedToolHelp } from './tool-help.mjs';
 
 export const name = 'dsh-continuity';
 export const inject = ['sessionQuery'];
@@ -202,9 +207,12 @@ export function apply(ctx, config = {}) {
     } catch { /* registration failure must not block the plugin */ }
   }
   let resolvedTurnPing = null;
+  let allowedSessions = null;
+  setCitationShadowRuntime(null);
   try {
     const turnPing = resolveTurnPingConfig(config.turnPing ?? {}, { home: continuityHome() });
     resolvedTurnPing = turnPing;
+    allowedSessions = Array.isArray(turnPing.sessionIds) ? new Set(turnPing.sessionIds.map(String)) : null;
     const llm = typeof ctx.get === 'function' ? ctx.get('llm') : null;
     const summaryProvider = typeof turnPing.provider === 'function'
       ? turnPing.provider
@@ -223,7 +231,16 @@ export function apply(ctx, config = {}) {
     });
     if (installed.enabled) {
       log.info?.(`[dsh-continuity] turn-ping host enabled (${installed.home})`);
-      const allowedSessions = Array.isArray(turnPing.sessionIds) ? new Set(turnPing.sessionIds.map(String)) : null;
+      setCitationShadowRuntime(createCitationShadowRuntime({
+        home: installed.home,
+        config: turnPing,
+        embedder: embeddingAdapter,
+        readSession: async sessionId => {
+          const service = ctx.get('sessionQuery');
+          if (!service || typeof service.readSession !== 'function') throw new Error('sessionQuery unavailable');
+          return service.readSession(String(sessionId));
+        },
+      }));
       if (turnPing.fullseedEnqueue === true) {
         installEngineTurnStopping({
           ctx,
@@ -255,6 +272,7 @@ export function apply(ctx, config = {}) {
           allowedSessionIds: allowedSessions,
           providerName: turnPing.provider,
           model: turnPing.model,
+          citationShadow: turnPing.citationShadow ?? null,
         }));
         log.info?.('[dsh-continuity] Host memory_rebuild service ready (ctx.llm)');
       } else {
@@ -457,6 +475,19 @@ export function apply(ctx, config = {}) {
     handler: createCurrentStateHandler(ctx, () => ({ turnPing: resolvedTurnPing })),
   };
 
+  const localMemoryConfig = config.turnPing?.localConfig;
+  const memorySettingsFile = typeof localMemoryConfig === 'string' && localMemoryConfig.length > 0
+    ? resolve(continuityHome(), localMemoryConfig)
+    : null;
+  const memorySettingsRoute = {
+    kind: 'exact',
+    path: '/dsh-continuity/memory-settings.json',
+    handler: createCitationSettingsHandler({
+      file: memorySettingsFile,
+      getLiveConfig: () => resolvedTurnPing,
+    }),
+  };
+
   const switchPath = '/dsh-continuity/switch-to-continuity';
   const readJsonBody = async (req) => {
     let raw = '';
@@ -496,9 +527,19 @@ export function apply(ctx, config = {}) {
         const agent = agents.find((item) => String(item?.session?.id) === sessionId)
           ?? agents.find((item) => String(item?.id) === sessionId);
         if (!agent) return send(404, { ok: false, error: 'live session not found', sessionId });
-        const before = agent?.session?.header?.agentPreset ?? null;
-        const after = await presets.select(agent, 'continuity');
-        return send(200, { ok: true, sessionId, before, after });
+        const before = agent?.ctx && typeof presets.composedPreset === 'function'
+          ? presets.composedPreset(agent.ctx) ?? null
+          : agent?.session?.header?.agentPreset ?? null;
+        const { after, enrollment } = await selectContinuityWithEnrollment({
+          presets, agent, sessionId,
+          home: continuityHome(),
+          turnPingLocalConfig: resolvedTurnPing?.localConfig ?? config.turnPing?.localConfig,
+          unifiedFoldLocalConfig: continuityState.engineInstance?.unifiedFold?.localConfig ?? config.unifiedFold?.localConfig,
+          turnPing: resolvedTurnPing,
+          unifiedFold: continuityState.engineInstance?.unifiedFold ?? null,
+          allowedSessions,
+        });
+        return send(200, { ok: true, sessionId, before, after, enrollment });
       } catch (error) {
         return send(500, { ok: false, error: String(error?.message ?? error) });
       }
@@ -510,6 +551,7 @@ export function apply(ctx, config = {}) {
     scoped.effect(() => scoped.webServer.register(currentRoute));
     scoped.effect(() => scoped.webServer.register(bcRoute));
     scoped.effect(() => scoped.webServer.register(facetsRoute));
+    scoped.effect(() => scoped.webServer.register(memorySettingsRoute));
     scoped.effect(() => scoped.webServer.register(switchRoute));
     scoped.logger?.info?.(`[dsh-continuity] control panel mounted at ${path} (bc: ${bcPath}, facets: ${facetsPath})`);
   });
@@ -744,21 +786,24 @@ export function buildGlobalPanelExtras(ctx, scopes, projection) {
     authorizedSessions: ids.length,
     recentErrors: errors.slice(-5),
   };
-  // The catalog is package documentation, not a live-only observation. Always
-  // list the tools this package can provide; observed schemas only add status.
-  const byName = new Map([...PANEL_TOOL_NAMES].map((name) => [name, {
-    name, description: '', parameters: null, visibleSessions: new Set(),
-  }]));
+  // Render only this package's actually observed registrations. Tool modules
+  // own their help text; neither Host nor client keeps a parallel name/note list.
+  const byName = new Map();
   let observed = false;
   for (const scope of scopes ?? []) {
     if (scope?.toolDetailsObserved === true) observed = true;
     for (const tool of scope?.toolDetails ?? []) {
-      if (!byName.has(tool.name)) byName.set(tool.name, { ...tool, visibleSessions: new Set() });
+      const help = observedToolHelp(tool);
+      if (!help) continue;
+      const current = byName.get(tool.name);
+      const visibleSessions = current?.visibleSessions ?? new Set();
+      byName.set(tool.name, { ...current, ...tool, help, visibleSessions });
       if (scope.sessionId) byName.get(tool.name).visibleSessions.add(scope.sessionId);
     }
   }
   const tools = [...byName.values()].map((tool) => ({
     name: tool.name,
+    help: tool.help,
     description: tool.description,
     parameters: tool.parameters,
     visibleSessions: tool.visibleSessions.size,
@@ -874,8 +919,6 @@ async function probeSessionQuery(ctx, cache) {
  * agents see `session_log`, and which see the convention section. Cached: the
  * prompt assembly is the expensive part and the panel polls every few seconds.
  */
-const PANEL_TOOL_NAMES = new Set(['memory_rebuild', 'memory_recall', 'read_seq_range', 'read_raw_chunk', 'session_asset', 'child_asset', 'ptc_handoff']);
-
 async function inspectScopes(ctx, cache) {
   if (Date.now() - cache.at < 15_000) return cache.value;
   const tools = ctx.get('tools');
@@ -889,8 +932,13 @@ async function inspectScopes(ctx, cache) {
     const preset = currentPresetOf(agent, projections);
     const schemas = typeof tools?.schemas === 'function' ? tools.schemas(agent) ?? [] : [];
     const toolNames = schemas.map((tool) => tool.name);
-    const toolDetails = schemas.filter((tool) => PANEL_TOOL_NAMES.has(tool?.name))
-      .map((tool) => ({ name: tool.name, description: tool.description ?? '', parameters: tool.parameters ?? tool.inputSchema ?? null }));
+    const toolDetails = schemas.filter((tool) => observedToolHelp(tool) !== null)
+      .map((tool) => ({
+        name: tool.name,
+        help: observedToolHelp(tool),
+        description: tool.description ?? '',
+        parameters: tool.parameters ?? tool.inputSchema ?? null,
+      }));
     let convention = null;
     if (preset === 'continuity' && prompts !== undefined) {
       try {

@@ -1,28 +1,36 @@
 import { turnPingBeforeAnswer } from './registry.mjs';
+import { citationRecall } from '../citation/registry.mjs';
+import { continuityToolDescription, withToolHelp } from '../tool-help.mjs';
+
+const HELP = `主动寻找 Topic／Fact 定位层；citation state 可用时只走 citation，错误不静默回退 legacy。默认将 cosine 与 BM25 等权融合，Fact 的词项证据包含其所属 Topic。依次展示最高分前 2 条，再补 [best−0.04, best] 分数带内最早与最晚各 1 条，最多 4 条，按身份去重且不足不补低分；Topic 命中带成员 Facts，Fact 命中带父 Topic，均须回读原文。开头会显示本次真实检索耗时。
+参数：action=help 返回本说明；正常检索时 query 必填并应保留当前完整原句，不要拆成孤立关键词；beforeSeq 可限制历史边界，citationExpand=1／3 控制展示前展开的候选数；cursor 仅用于 legacy fullseed。`;
 
 const pick = (owner) => (typeof owner?.get === 'function' ? owner.get('sessionQuery') : owner?.sessionQuery);
 
-export function createMemoryRecallTool({ beforeAnswer = turnPingBeforeAnswer, resolveSessionQuery } = {}) {
+export function createMemoryRecallTool({ beforeAnswer = turnPingBeforeAnswer, resolveSessionQuery, citation = citationRecall } = {}) {
   const resolve = (exec) => (typeof resolveSessionQuery === 'function'
     ? resolveSessionQuery(exec)
     : pick(exec?.agent?.ctx) ?? pick(exec?.agent));
   return {
     name: 'memory_recall',
-    description: 'Actively recall earlier conversation by meaning. Write what you want to remember in your own words; uses the same memory-resonance semantic retrieval as automatic memory_cue. Returns summaries and raw pointers, not exact-search matches. If you already have a seq coordinate, use read_seq_range instead.',
-    parameters: {
+    help: HELP,
+    description: continuityToolDescription(HELP),
+    parameters: withToolHelp({
       type: 'object',
       additionalProperties: false,
       properties: {
         query: { type: 'string', description: 'The memory, topic, decision, or event you want to recall.' },
-        cursor: { type: 'string', description: 'Optional full-library next-page cursor returned by the same query and index.' },
-        beforeSeq: { type: 'integer', minimum: 1, description: 'Optional full-library upper bound; only summaries ending strictly before this seq are searched.' },
+        cursor: { type: 'string', description: 'Optional legacy-fullseed next-page cursor returned by the same query and index; rejected in citation mode.' },
+        beforeSeq: { type: 'integer', description: 'Optional historical upper bound; only memory ending strictly before this seq is searched.' },
+        citationExpand: { type: 'integer', enum: [1, 3], description: 'Citation mode: expand one (default) or three ranked Fact candidates before current Topic/Fact presentation; final display still uses best-first temporal selection.' },
       },
       required: ['query'],
-    },
+    }),
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value ?? '') }] },
     timeoutMs: 30_000,
     isConcurrencySafe: () => false,
     async execute(args = {}, exec = {}) {
+      if (args.action === 'help') return HELP;
       const query = String(args.query ?? '').trim();
       if (!query) throw new Error('memory_recall: query required');
       if (query.length > 4000) throw new Error('memory_recall: query exceeds 4000 chars');
@@ -37,6 +45,15 @@ export function createMemoryRecallTool({ beforeAnswer = turnPingBeforeAnswer, re
       const nodes = Array.isArray(snapshot?.surface?.nodes) ? snapshot.surface.nodes : [];
       const cutoff = Number(nodes.at(-1) ?? events.at(-1)?.seq);
       if (!Number.isInteger(cutoff)) return '[memory_recall] 没有可检索的历史边界。';
+      const citationResult = await citation({
+        sessionId: String(sessionId), query, cutoff, beforeSeq, expand: args.citationExpand ?? 1,
+      }).catch(error => ({ text: `[citation-shadow] error: ${String(error?.message ?? error)}`, error: true }));
+      if (citationResult !== null && citationResult !== undefined) {
+        if (citationResult.error) return citationResult.text;
+        if (cursor) return '[memory_recall] cursor 仅用于 legacy fullseed；citation 模式不支持该分页参数。';
+        return citationResult.text || '[citation-shadow] no-selection';
+      }
+      // Legacy is a fallback only when no citation runtime/state exists.
       const result = await beforeAnswer({ sessionId: String(sessionId), query, cutoff, events, cursor, beforeSeq });
       if (!result?.enabled) return '[memory_recall] 当前会话未启用记忆共振。';
       const hasHits = Boolean(result.ping?.text) && Number(result.H ?? 0) > 0;

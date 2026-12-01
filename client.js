@@ -21,6 +21,13 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const NS = 'dsh-continuity';
     const STATE_URL = '/dsh-continuity/state.json';
+    const SETTINGS_URL = '/dsh-continuity/memory-settings.json';
+    const THRESHOLD_FIELDS = ['recallTau', 'cueTau', 'cueDelta'];
+    const THRESHOLD_IDS = {
+      recallTau: 'memory-recall-tau',
+      cueTau: 'memory-cue-tau',
+      cueDelta: 'memory-cue-delta',
+    };
 
     const EN = {
       'panel.eyebrow': 'DSH CONTINUITY',
@@ -73,10 +80,27 @@ window.__ModuleLoader__.load({
       'tools.visible': 'visible in sessions',
       'tools.notObserved': 'current visibility not observed',
       'tools.parameters': 'Parameters',
+      'settings.title': 'Memory thresholds',
+      'settings.hint': 'Three independent values. Saving changes no other setting.',
+      'settings.recallTau': 'Recall τ',
+      'settings.recallTauHint': 'Manual memory_recall display cutoff (cosine).',
+      'settings.cueTau': 'Cue τ',
+      'settings.cueTauHint': 'Minimum score for automatic cue injection (hybrid 0.90).',
+      'settings.cueDelta': 'Cue δ',
+      'settings.cueDeltaHint': 'Minimum top1 − top2 score margin for automatic injection.',
+      'settings.save': 'Save thresholds',
+      'settings.reset': 'Revert to saved',
+      'settings.reload': 'Reload values',
+      'settings.loading': 'Reading saved thresholds…',
+      'settings.invalid': 'Enter three finite numbers from 0 to 1.',
+      'settings.dirty': 'Unsaved changes',
+      'settings.savedLive': 'Saved and applied to the current process.',
+      'settings.savedRestart': 'Saved, but the current process was not updated; restart DSH to apply.',
+      'settings.calibration': 'Calibration: {status}. Editing these values does not change calibration status.',
       'error.title': 'The state route is not answering',
       'error.body': 'The sidebar entry is registered, but the Host route returned: {message}',
       'error.reload': 'Reload page',
-      'footer': 'Read-only runtime indicators. This panel does not modify raw history.',
+      'footer': 'Runtime indicators are read-only; only memory thresholds are editable. Raw history is never modified.',
     };
 
     const ZH = {
@@ -130,10 +154,27 @@ window.__ModuleLoader__.load({
       'tools.visible': '个会话可见',
       'tools.notObserved': '当前可见性尚未观测',
       'tools.parameters': '参数',
+      'settings.title': '记忆阈值',
+      'settings.hint': '三个数值彼此独立；保存不会改动其他配置。',
+      'settings.recallTau': 'Recall τ',
+      'settings.recallTauHint': '手动 memory_recall 的展示过滤线（cosine）。',
+      'settings.cueTau': 'Cue τ',
+      'settings.cueTauHint': '自动记忆注入的最低分（hybrid 0.90）。',
+      'settings.cueDelta': 'Cue δ',
+      'settings.cueDeltaHint': '自动注入要求的第一名与第二名最小分差。',
+      'settings.save': '保存阈值',
+      'settings.reset': '恢复已保存值',
+      'settings.reload': '重新读取',
+      'settings.loading': '正在读取已保存阈值……',
+      'settings.invalid': '请输入三个 0 到 1 之间的有限数值。',
+      'settings.dirty': '有尚未保存的修改',
+      'settings.savedLive': '已保存，并已在当前进程即时生效。',
+      'settings.savedRestart': '已保存，但当前进程未更新；重启 DSH 后生效。',
+      'settings.calibration': '校准状态：{status}。编辑阈值不会改变校准状态。',
       'error.title': '状态路由没有响应',
       'error.body': '侧栏入口已注册，但宿主路由返回：{message}',
       'error.reload': '刷新页面',
-      'footer': '只读运行状态。本面板不会修改原始历史。',
+      'footer': '运行状态只读；仅记忆阈值可编辑。本面板不会修改原始历史。',
     };
 
     const S = {
@@ -223,37 +264,26 @@ window.__ModuleLoader__.load({
         fontSize: 12,
         cursor: 'pointer',
       },
-    };
-
-    const TOOL_NOTES = {
-      memory_rebuild: {
-        note: '让 Host 从当前会话第一条可归档原始轮次全量重建语义记忆；调用方 LLM 不逐条写摘要。',
-        params: 'action 必填：probe、start、status、cancel、resume；jobId 可选。使用 Host flash 与本地 BGE，只影响当前会话。',
+      settingsGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16, marginTop: 14 },
+      setting: { display: 'flex', flexDirection: 'column', gap: 7, minWidth: 0 },
+      settingHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+      settingLabel: { fontSize: 13, lineHeight: '18px', fontWeight: 650 },
+      settingInputs: { display: 'grid', gridTemplateColumns: 'minmax(80px, 1fr) 76px', alignItems: 'center', gap: 12 },
+      slider: { width: '100%', margin: 0, accentColor: 'var(--dsw-alias-brand-primary)' },
+      numberInput: {
+        width: 76,
+        height: 30,
+        boxSizing: 'border-box',
+        borderRadius: 7,
+        border: '1px solid var(--dsw-alias-border-l2)',
+        background: 'var(--dsw-alias-bg-layer-2)',
+        color: 'var(--dsw-alias-label-primary)',
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: 12,
+        padding: '0 7px',
       },
-      memory_recall: {
-        note: '用自己的话主动去回忆；与自动 memory_cue 共用 Xenova 语义检索，返回相关摘要和原文指针。',
-        params: 'query 必填；不是 BM25、精确匹配或 seq 坐标读取。',
-      },
-      read_seq_range: {
-        note: '按当前会话的 seq 范围读取原始对话，用来核对旧消息和精确措辞。',
-        params: 'fromSeq、toSeq（起止都包含）；返回有字节上限，截断时必须明确标记。',
-      },
-      read_raw_chunk: {
-        note: '按 chunkId 和字节偏移读取对应的 canonical raw 分段，适合长原文续读。',
-        params: 'chunkId 必填；byteOffset、maxBytes 可选；用 nextByteOffset 续读。',
-      },
-      session_asset: {
-        note: '查找当前会话已折叠的非文本附件，返回登记路径和元数据，不把文件内容塞进上下文。',
-        params: 'action=get/list；get 需要 seq 或 path，list 可用 limit。',
-      },
-      child_asset: {
-        note: '读取子会话／PTC 交给父会话的产物登记信息，保持父子会话边界。',
-        params: 'action=get/list；可用 runId、path 或 limit 定位。',
-      },
-      ptc_handoff: {
-        note: '把 PTC 子任务的结果登记为父会话可见产物，并保留决策、未完成项和来源 seq。',
-        params: 'childSessionId、runId、summary 必填；decisions、open、artifacts 等可选。',
-      },
+      settingsActions: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 16 },
+      settingsStatus: { margin: '10px 0 0', fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' },
     };
 
     function fmt(template, values) {
@@ -417,18 +447,126 @@ window.__ModuleLoader__.load({
       const tools = Array.isArray(catalog?.tools) ? catalog.tools : [];
       if (tools.length === 0) return h('p', { style: { ...S.hint, marginTop: 10 } }, t('tools.empty'));
       return h('div', { style: S.list }, ...tools.map((tool) => {
-        const note = TOOL_NOTES[tool.name];
         const schemaParams = Object.keys(tool.parameters?.properties ?? {}).join('、');
         return h('div', { key: tool.name, style: { ...S.row, gridTemplateColumns: 'minmax(150px, 190px) minmax(0, 1fr)' } },
           h('span', { style: S.mono }, tool.name),
           h('div', null,
-            h('div', null, note?.note ?? tool.description ?? '—'),
-            h('div', { style: { ...S.hint, marginTop: 4 } }, `${t('tools.parameters')}：${note?.params ?? schemaParams ?? '—'}`),
+            h('div', { style: { whiteSpace: 'pre-line' } }, tool.help ?? '—'),
+            h('div', { style: { ...S.hint, marginTop: 4 } }, `${t('tools.parameters')}：${schemaParams || '—'}`),
             h('div', { style: { ...S.k, marginTop: 3 } }, catalog?.observed === true
               ? `${tool.visibleSessions ?? 0} ${t('tools.visible')}`
               : t('tools.notObserved'))),
         );
       }));
+    }
+
+    function MemorySettings({ t }) {
+      const [values, setValues] = React.useState(null);
+      const [savedValues, setSavedValues] = React.useState(null);
+      const [writable, setWritable] = React.useState(false);
+      const [calibrationStatus, setCalibrationStatus] = React.useState('—');
+      const [notice, setNotice] = React.useState({ kind: 'loading', message: null });
+
+      const load = React.useCallback(async () => {
+        setNotice({ kind: 'loading', message: null });
+        try {
+          const response = await fetch(SETTINGS_URL, { cache: 'no-store', headers: { accept: 'application/json' } });
+          const data = await response.json();
+          if (!response.ok || data?.ok !== true) throw new Error(String(data?.error ?? `HTTP ${response.status}`));
+          const next = Object.fromEntries(THRESHOLD_FIELDS.map(key => [key, String(data.values[key])]));
+          const saved = Object.fromEntries(THRESHOLD_FIELDS.map(key => [key, String(data.savedValues[key])]));
+          setValues(next);
+          setSavedValues(saved);
+          setWritable(data.writable === true);
+          setCalibrationStatus(String(data.calibrationStatus ?? '—'));
+          setNotice({ kind: 'ready', message: null });
+        } catch (error) {
+          setNotice({ kind: 'error', message: String(error?.message ?? error) });
+        }
+      }, []);
+      React.useEffect(() => { load(); }, [load]);
+
+      const valid = values !== null && THRESHOLD_FIELDS.every(key => {
+        const value = Number(values[key]);
+        return values[key].trim() !== '' && Number.isFinite(value) && value >= 0 && value <= 1;
+      });
+      const dirty = values !== null && savedValues !== null
+        && THRESHOLD_FIELDS.some(key => Number(values[key]) !== Number(savedValues[key]));
+      const busy = notice.kind === 'loading' || notice.kind === 'saving';
+      const update = (key, value) => {
+        setValues(current => ({ ...current, [key]: value }));
+        setNotice({ kind: 'ready', message: null });
+      };
+      const save = async () => {
+        if (!valid || busy) return;
+        setNotice({ kind: 'saving', message: null });
+        try {
+          const response = await fetch(SETTINGS_URL, {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { accept: 'application/json', 'content-type': 'application/json' },
+            body: JSON.stringify(Object.fromEntries(THRESHOLD_FIELDS.map(key => [key, Number(values[key])]))),
+          });
+          const data = await response.json();
+          if (!response.ok || data?.ok !== true) throw new Error(String(data?.error ?? `HTTP ${response.status}`));
+          const saved = Object.fromEntries(THRESHOLD_FIELDS.map(key => [key, String(data.savedValues[key])]));
+          setValues(saved);
+          setSavedValues(saved);
+          setCalibrationStatus(String(data.calibrationStatus ?? '—'));
+          setNotice({ kind: data.liveApplied === true ? 'saved-live' : 'saved-restart', message: null });
+        } catch (error) {
+          setNotice({ kind: 'error', message: String(error?.message ?? error) });
+        }
+      };
+
+      const statusText = notice.kind === 'loading' || notice.kind === 'saving'
+        ? t('settings.loading')
+        : notice.kind === 'error'
+          ? notice.message
+          : !valid
+            ? t('settings.invalid')
+            : notice.kind === 'saved-live'
+              ? t('settings.savedLive')
+              : notice.kind === 'saved-restart'
+                ? t('settings.savedRestart')
+                : dirty
+                  ? t('settings.dirty')
+                  : null;
+
+      return h(Card, { title: t('settings.title'), hint: t('settings.hint') },
+        h('div', { style: S.settingsGrid }, ...THRESHOLD_FIELDS.map(key => {
+          const id = THRESHOLD_IDS[key];
+          const disabled = busy || !writable || values === null;
+          return h('div', { key, style: S.setting },
+            h('div', { style: S.settingHead },
+              h('label', { htmlFor: id, style: S.settingLabel }, t(`settings.${key}`)),
+              h('span', { style: S.k }, '0 – 1')),
+            h('div', { style: S.settingInputs },
+              h('input', {
+                id: `${id}-slider`, 'data-testid': `${id}-slider`, type: 'range', min: 0, max: 1, step: 0.01,
+                value: values && Number.isFinite(Number(values[key])) ? Number(values[key]) : 0,
+                disabled, 'aria-label': t(`settings.${key}`),
+                onChange: event => update(key, event.target.value),
+              }),
+              h('input', {
+                id, 'data-testid': id, type: 'number', min: 0, max: 1, step: 0.01,
+                value: values?.[key] ?? '', disabled, style: S.numberInput,
+                onChange: event => update(key, event.target.value),
+              })),
+            h('p', { style: S.hint }, t(`settings.${key}Hint`)));
+        })),
+        h('div', { style: S.settingsActions },
+          h('button', { type: 'button', style: S.button, disabled: busy || !valid || !dirty || !writable, onClick: save }, t('settings.save')),
+          h('button', {
+            type: 'button', style: S.button, disabled: busy || !dirty || savedValues === null,
+            onClick: () => { setValues(savedValues); setNotice({ kind: 'ready', message: null }); },
+          }, t('settings.reset')),
+          h('button', { type: 'button', style: S.button, disabled: busy, onClick: load }, t('settings.reload'))),
+        statusText ? h('p', {
+          role: 'status',
+          style: { ...S.settingsStatus, ...(notice.kind === 'error' || !valid ? { color: 'var(--dsw-alias-state-error-primary)' } : {}) },
+        }, statusText) : null,
+        h('p', { style: S.settingsStatus }, fmt(t('settings.calibration'), { status: calibrationStatus })));
     }
 
     function PanelIcon({ size = 18, active = false }) {
@@ -510,6 +648,7 @@ window.__ModuleLoader__.load({
                 h(KV, { label: t('band.protect'), value: pct(policy.protect) }),
                 h(KV, { label: t('band.max'), value: formatNumber(policy.maxPerBatch) }),
                 h(KV, { label: t('band.min'), value: formatNumber(policy.minAction) }))),
+            h(MemorySettings, { t }),
             h(Card, { title: t('projection.title'), hint: t('projection.hint') },
               h(Projection, { t, projection: data?.projection ?? null })),
             h(Card, { title: t('runtime.title'), hint: t('runtime.hint') },

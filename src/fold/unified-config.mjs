@@ -10,9 +10,9 @@ import path from 'node:path';
  * Semantics:
  * - no localConfig file: public config applies (normally disabled)
  * - localConfig file: whitelisted keys override the public config
- * - local overlay must specify a non-empty sessionIds array to enable
- * - [] explicitly denies all sessions; omitted ids in an overlay is an error
- * - a missing/malformed overlay fails closed (missing returns null, malformed throws)
+ * - local overlay must specify a sessionIds array to enable
+ * - [] starts with no authorized sessions and can be auto-enrolled by preset selection
+ * - omitted ids in an overlay is an error; missing/malformed overlays fail closed
  */
 export function resolveUnifiedFoldConfig(config, { home = process.cwd() } = {}) {
   if (!config || typeof config !== 'object') return null;
@@ -32,6 +32,5 @@ export function resolveUnifiedFoldConfig(config, { home = process.cwd() } = {}) 
   }
   if (!Array.isArray(ids)) throw new Error('unified-fold sessionIds must be an array');
   ids = [...new Set(ids.map(String).filter((id) => id.length > 0))];
-  if (ids.length === 0) return null;
   return { ...merged, sessionIds: new Set(ids) };
 }

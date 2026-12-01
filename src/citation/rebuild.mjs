@@ -1,0 +1,493 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID, createHash } from 'node:crypto';
+import { buildCitationFoldPlans, CITATION_PROMPT_VERSION } from './fold.mjs';
+import { CITATION_ALIGNMENT_VERSION, citationContextHash } from './alignment-v2.mjs';
+import { SENTENCE_CITATION_SCHEMA_VERSION } from './parse.mjs';
+import { citationTruncationFailure, citationProjectionFailure, citationHostInput, generateCitationSummary } from './generate.mjs';
+import { replaceCitationFoldProjections, readCitationShadow } from './store.mjs';
+import { acquireLock } from '../fullseed/storage.mjs';
+import { forgottenDigest, forgottenForFold, hydrateForgotten } from './forgotten.mjs';
+import { applyForgottenAfterGeneration } from './forgotten-mapping.mjs';
+import { atomicWriteJson } from './atomic-file.mjs';
+
+const activeJobs = new Map();
+const ACTIVE_STATES = new Set(['queued', 'running', 'cancelling']);
+const now = () => new Date().toISOString();
+const sha256 = value => createHash('sha256').update(String(value), 'utf8').digest('hex');
+const REVIEWED_STATUS = 'complete-with-review';
+const emptyReview = () => ({ required: false, reasons: [], reviewUnits: 0, coverageIncomplete: 0, warningCount: 0, folds: [] });
+
+const atomicJson = atomicWriteJson;
+function persist(job) {
+  const { promise, cancelRequested, ...fields } = job;
+  atomicJson(path.join(job.workRoot, 'job.json'), { ...fields, cancelRequested: Boolean(cancelRequested) });
+}
+function reviewSummary(review) {
+  if (!review) return null;
+  return {
+    required: Boolean(review.required),
+    reasons: review.reasons ?? [],
+    reviewUnits: review.reviewUnits ?? 0,
+    coverageIncomplete: review.coverageIncomplete ?? 0,
+    warningCount: review.warningCount ?? (review.warnings ?? []).length,
+    folds: review.folds ?? [],
+  };
+}
+function publicState(job) {
+  if (!job) return { status: 'none' };
+  return {
+    jobId: job.jobId, sessionId: job.sessionId, status: job.status,
+    engine: 'host-ctx.llm', mode: 'citation-shadow', provider: job.providerName, model: job.model,
+    checkpoint: job.checkpoint, latestCheckpoint: job.latestCheckpoint ?? null,
+    totalFolds: job.totalFolds, completedFolds: job.completedFolds ?? 0,
+    acceptedUnits: job.acceptedUnits ?? 0, invalidReferences: job.invalidReferences ?? 0,
+    schemaVersion: job.schemaVersion, alignmentVersion: job.alignmentVersion, promptVersion: job.promptVersion,
+    review: reviewSummary(job.review),
+    createdAt: job.createdAt, updatedAt: job.updatedAt, completedAt: job.completedAt ?? null,
+    shadowRoot: job.shadowRoot, error: job.error ?? null, failure: job.failure ?? null,
+  };
+}
+function readJob(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } }
+function latestJob(root, sessionId) {
+  const dir = path.join(root, 'citation-rebuild-jobs');
+  if (!fs.existsSync(dir)) return null;
+  return fs.readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory())
+    .map(entry => readJob(path.join(dir, entry.name, 'job.json')))
+    .filter(job => job?.sessionId === sessionId)
+    .sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt)))[0] ?? null;
+}
+export function findActiveCitationRebuild(root, sessionId) {
+  const dir = path.join(root, 'citation-rebuild-jobs');
+  if (!fs.existsSync(dir)) return null;
+  const candidates = fs.readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory())
+    .map(entry => ({ file: path.join(dir, entry.name, 'job.json'), job: readJob(path.join(dir, entry.name, 'job.json')) }))
+    .filter(({ job }) => job?.sessionId === String(sessionId) && ACTIVE_STATES.has(job.status));
+  for (const { file, job } of candidates) {
+    const memory = activeJobs.get(job.jobId);
+    if (memory?.sessionId === String(sessionId) && ACTIVE_STATES.has(memory.status)) return job;
+    // A persisted active state without its in-process execution body is a
+    // crashed / restarted job, not a lock that should block edits forever.
+    job.status = 'interrupted';
+    job.updatedAt = now();
+    job.error ??= 'memory_rebuild: host execution is no longer present';
+    atomicJson(file, job);
+  }
+  return null;
+}
+function snapshotEvents(snapshot) {
+  const events = Array.isArray(snapshot?.events) ? snapshot.events : [];
+  const lastSeq = Number(events.at(-1)?.seq);
+  if (!Number.isInteger(lastSeq)) throw new Error('memory_rebuild: no valid history checkpoint');
+  return { events, checkpoint: lastSeq + 1 };
+}
+
+function incompleteCitationError(foldId, truncation) {
+  return truncation ? `memory_rebuild: incomplete citation summary for ${foldId}: ${truncation}` : null;
+}
+
+function rebuildCitationFailure(foldId, failure) {
+  const text = String(failure ?? 'unknown failure');
+  return `memory_rebuild: invalid citation summary for ${foldId}: ${text}`;
+}
+
+/** Current cache identity: a staged fold is reusable only when every part matches. */
+export function citationFoldCacheKey({ sourceViewSha256, previousContextHash, promptVersion = CITATION_PROMPT_VERSION, forgottenSha256 = null }) {
+  return sha256(JSON.stringify({
+    rawViewSha256: sourceViewSha256,
+    previousContextHash,
+    promptVersion,
+    alignmentVersion: CITATION_ALIGNMENT_VERSION,
+    schemaVersion: SENTENCE_CITATION_SCHEMA_VERSION,
+    ...(forgottenSha256 ? { forgottenSha256, forgottenSchema: 'memory-forgotten/v2', mappingSchema: 'memory-forget-mapping/v1' } : {}),
+  }));
+}
+
+export function createCitationRebuildService({
+  home, sessionQuery, provider, embedder, allowedSessionIds = null,
+  providerName = 'deepseek-official', model = 'deepseek-flash', maxAttempts = 3, maxTokens = 4096,
+  embedding = { model: 'Xenova/bge-small-zh-v1.5', revision: 'local-q8-cls-l2', dimensions: 512 },
+  generator = generateCitationSummary, promptVersion = CITATION_PROMPT_VERSION,
+}) {
+  if (typeof sessionQuery?.readSession !== 'function') throw new Error('memory_rebuild: Host sessionQuery required');
+  if (typeof provider !== 'function' || typeof embedder !== 'function') throw new Error('memory_rebuild: Host provider/embedder required');
+  if (!Number.isInteger(maxTokens) || maxTokens <= 0) throw new Error('memory_rebuild: citation maxTokens must be a positive integer');
+  const shadowRoot = sessionId => path.join(home, 'sessions', String(sessionId), 'turn-ping', 'citation-shadow');
+  const jobRoot = sessionId => path.join(shadowRoot(sessionId), 'citation-rebuild-jobs');
+  const stagedPath = (job, plan) => path.join(job.workRoot, 'folds', `${sha256(plan.foldId)}.json`);
+
+  function readStaged(job, plan, cacheKey) {
+    const file = stagedPath(job, plan);
+    if (!fs.existsSync(file)) return null;
+    let staged = null;
+    try { staged = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+    if (!staged || staged.cacheKey !== cacheKey) return null;
+    if (staged.sourceViewSha256 !== plan.sourceViewSha256) return null;
+    if (!Array.isArray(staged.projection?.units)) return null;
+    const validEmpty = staged.projection.forgottenEmpty === true
+      && (staged.projection.forgottenExclusions?.count > 0 || Array.isArray(staged.projection.forgottenMappings?.forgottenIds));
+    if (staged.projection.units.length === 0 && !validEmpty) return null;
+    if (!Array.isArray(staged.projection.errors) || !Array.isArray(staged.projection.topics) || !staged.projection.stats) return null;
+    if (!Array.isArray(staged.projection.backgrounds) || !/^[0-9a-f]{64}$/.test(staged.projection.contextHash ?? '')) return null;
+    if (staged.projection.contextHash !== citationContextHash(staged.projection.backgrounds)) return null;
+    if (staged.projection.promptVersion !== promptVersion) return null;
+    if (staged.projection.alignmentVersion !== CITATION_ALIGNMENT_VERSION) return null;
+    if (citationProjectionFailure(staged.projection)) return null;
+    return staged;
+  }
+
+  async function projectPlan(job, plan, events, chunks, cacheKey, previousBackgrounds = [], forgotten = []) {
+    const stagedFile = stagedPath(job, plan);
+    const reusable = readStaged(job, plan, cacheKey);
+    if (reusable) return reusable.projection;
+    const hostInput = citationHostInput({ sourceView: plan.sourceView, previousBackgrounds });
+    const forgottenSha256 = forgottenDigest(forgotten);
+    let generated = null;
+    let error = null;
+    try {
+      generated = await generator({
+        provider, embedder, sessionId: job.sessionId, foldId: plan.foldId, events, chunks,
+        turnDocs: plan.turnDocs, sourceView: plan.sourceView, previousBackgrounds, forgotten: [],
+        softUnitTarget: plan.softUnitTarget, from: plan.from, to: plan.to, maxAttempts, maxTokens,
+      });
+    } catch (failure) {
+      error = failure;
+    }
+    const attempts = generated?.attempts ?? error?.attempts ?? [];
+    for (const evidence of attempts) {
+      atomicJson(path.join(job.workRoot, 'attempts', `${sha256(plan.foldId)}-${evidence.attempt}.json`), {
+        foldId: plan.foldId,
+        previousContextHash: citationContextHash(previousBackgrounds),
+        hostInputSha256: sha256(hostInput), forgottenSha256,
+        forgottenIds: forgotten.map(entry => entry.id),
+        ...evidence,
+        summaryText: evidence.responseText,
+        materializedText: generated && evidence.ok ? generated.text : null,
+      });
+    }
+    if (!generated) {
+      const truncation = attempts.map(attempt => attempt.error).find(value => citationTruncationFailure(value));
+      const failureText = String(error?.message ?? error).replace(/^citation fold: invalid summary for [^:]+: /, '');
+      const reported = incompleteCitationError(plan.foldId, truncation)
+        ?? rebuildCitationFailure(plan.foldId, failureText);
+      job.failure = { foldId: plan.foldId, attempts, error: reported };
+      job.updatedAt = now(); persist(job);
+      throw new Error(reported);
+    }
+    const projection = generated.projection;
+    await applyForgottenAfterGeneration({
+      provider, projection, forgotten, sessionId: job.sessionId, foldId: plan.foldId, promptVersion,
+    });
+    for (const unit of projection.units) {
+      if (unit.forgotten === true) { unit.vector = null; continue; }
+      const vector = await embedder(unit.embeddingText, 'document');
+      if (!Array.isArray(vector) || vector.length !== embedding.dimensions || !vector.every(Number.isFinite)) {
+        throw new Error(`memory_rebuild: invalid vector for ${unit.unitId}`);
+      }
+      unit.vector = vector;
+    }
+    for (const background of projection.backgrounds) {
+      if (background.forgotten === true) { background.vector = null; continue; }
+      const vector = await embedder(background.text, 'document');
+      if (!Array.isArray(vector) || vector.length !== embedding.dimensions || !vector.every(Number.isFinite)) {
+        throw new Error(`memory_rebuild: invalid background vector for ${background.backgroundKey}`);
+      }
+      background.vector = vector;
+    }
+    projection.previousContextHash = citationContextHash(previousBackgrounds);
+    projection.hostInputSha256 = generated.stageHostInputSha256 ?? sha256(hostInput);
+    projection.attempts = generated.attempts;
+    projection.provider = generated.response?.provider ?? providerName;
+    projection.model = generated.response?.model ?? model;
+    projection.promptVersion = promptVersion;
+    projection.alignmentVersion = CITATION_ALIGNMENT_VERSION;
+    atomicJson(stagedFile, {
+      cacheKey, sourceViewSha256: plan.sourceViewSha256, hostInputSha256: sha256(hostInput), forgottenSha256, projection,
+      materializedText: generated.text, backgrounds: generated.backgrounds, coverage: generated.coverage,
+    });
+    return projection;
+  }
+
+  function accumulateReview(job, plan, projection) {
+    const review = projection.review ?? emptyReview();
+    job.review ??= emptyReview();
+    job.review.warningCount += (review.warnings ?? []).length;
+    if (!review.required) return;
+    job.review.required = true;
+    job.review.reviewUnits += review.reviewUnits ?? 0;
+    job.review.coverageIncomplete += review.coverageIncomplete ?? 0;
+    for (const reason of review.reasons ?? []) if (!job.review.reasons.includes(reason)) job.review.reasons.push(reason);
+    job.review.folds.push(plan.foldId);
+  }
+
+  async function runPlans(job, plans, events, chunks, startIndex = 0) {
+    let previous = null;
+    const root = shadowRoot(job.sessionId);
+    const priorState = fs.existsSync(path.join(root, 'state.json'))
+      ? readCitationShadow(root, { expectedSessionId: job.sessionId }) : null;
+    for (let index = 0; index < plans.length; index += 1) {
+      const plan = plans[index];
+      const previousBackgrounds = index === 0 ? [] : (previous?.backgrounds ?? [])
+        .filter(background => background.forgotten !== true);
+      const previousContextHash = citationContextHash(previousBackgrounds);
+      const storedForgotten = forgottenForFold(root, job.sessionId, plan.foldId);
+      const forgottenSha256 = forgottenDigest(storedForgotten);
+      const forgotten = hydrateForgotten(storedForgotten, priorState);
+      const cacheKey = citationFoldCacheKey({ sourceViewSha256: plan.sourceViewSha256, previousContextHash, promptVersion, forgottenSha256 });
+      if (index < startIndex) {
+        const staged = readStaged(job, plan, cacheKey);
+        if (!staged) throw new Error(`memory_rebuild: citation staging missing for ${plan.foldId}`);
+        previous = staged.projection;
+        continue;
+      }
+      if (job.cancelRequested) throw new Error('citation rebuild cancelled');
+      const projection = await projectPlan(job, plan, events, chunks, cacheKey, previousBackgrounds, forgotten);
+      previous = projection;
+      job.completedFolds = index + 1;
+      job.acceptedUnits += projection.units.length;
+      job.invalidReferences += projection.errors.length;
+      accumulateReview(job, plan, projection);
+      job.updatedAt = now(); persist(job);
+    }
+    return { acceptedUnits: job.acceptedUnits, invalidReferences: job.invalidReferences };
+  }
+
+  async function execute(job, initial) {
+    job.status = job.cancelRequested ? 'cancelling' : 'running'; job.updatedAt = now(); persist(job);
+    await runPlans(job, initial.plans, initial.events, initial.chunks, job.completedFolds ?? 0);
+    const latestSnapshot = snapshotEvents(await sessionQuery.readSession(job.sessionId));
+    const latest = { ...latestSnapshot, ...buildCitationFoldPlans({ sessionId: job.sessionId, events: latestSnapshot.events }) };
+    job.latestCheckpoint = latest.checkpoint;
+    job.totalFolds = latest.plans.length;
+    await runPlans(job, latest.plans, latest.events, latest.chunks, job.completedFolds ?? 0);
+    if (job.completedFolds !== latest.plans.length) throw new Error('memory_rebuild: citation fold coverage mismatch');
+
+    const folds = latest.plans.map(plan => {
+      const stagedFile = stagedPath(job, plan);
+      const staged = JSON.parse(fs.readFileSync(stagedFile, 'utf8'));
+      return {
+        foldId: plan.foldId, from: plan.from, to: plan.to,
+        availableCutoff: plan.compactionSeq, projection: staged.projection,
+      };
+    });
+    replaceCitationFoldProjections(job.shadowRoot, {
+      sessionId: job.sessionId, checkpoint: latest.checkpoint, embedding, folds,
+    });
+    const verified = readCitationShadow(job.shadowRoot, { expectedSessionId: job.sessionId, expectedEmbedding: embedding });
+    if (verified.folds.length !== latest.plans.length || verified.checkpoint !== latest.checkpoint) {
+      throw new Error('memory_rebuild: citation shadow verification mismatch');
+    }
+    // Deliberately no fullseed activate(), no liveBaseId and no live writes.
+    job.status = job.review?.required ? REVIEWED_STATUS : 'complete';
+    job.completedAt = now(); job.updatedAt = job.completedAt; persist(job);
+  }
+
+  function launch(job, initial) {
+    const lock = acquireLock(job.shadowRoot);
+    try {
+      const existing = [...activeJobs.values()].find(candidate => candidate.sessionId === job.sessionId && ACTIVE_STATES.has(candidate.status));
+      if (existing) return publicState(existing);
+      activeJobs.set(job.jobId, job);
+      persist(job);
+    } finally {
+      lock.release();
+    }
+    job.promise = execute(job, initial).catch(error => {
+      job.status = job.cancelRequested ? 'cancelled' : 'failed';
+      job.error = String(error?.message ?? error);
+      job.failure = error?.forgottenMapping ?? job.failure ?? null;
+      job.updatedAt = now(); persist(job);
+    });
+    return publicState(job);
+  }
+  async function initialFor(sessionId, events, checkpoint) {
+    return { events, checkpoint, ...buildCitationFoldPlans({ sessionId, events }) };
+  }
+
+  async function prepareFold(sessionId, events, chunks, foldId, plan, promptOverride = null) {
+    const root = shadowRoot(sessionId);
+    const storedForgotten = forgottenForFold(root, sessionId, foldId);
+    const priorState = fs.existsSync(path.join(root, 'state.json'))
+      ? readCitationShadow(root, { expectedSessionId: sessionId }) : null;
+    const forgotten = hydrateForgotten(storedForgotten, priorState);
+    const generated = await generator({
+      provider, embedder, sessionId, foldId, events, chunks, forgotten: [],
+      turnDocs: plan.turnDocs, sourceView: plan.sourceView, softUnitTarget: plan.softUnitTarget,
+      from: plan.from, to: plan.to, maxAttempts: 1, maxTokens, promptOverride,
+    });
+    await applyForgottenAfterGeneration({
+      provider, projection: generated.projection, forgotten, sessionId, foldId, promptVersion,
+    });
+    return generated;
+  }
+
+  return {
+    async probe(sessionId, { foldId = null, snapshotPath = null, promptOverride = null } = {}) {
+      sessionId = String(sessionId);
+      if (allowedSessionIds && !allowedSessionIds.has(sessionId)) return { status: 'not-authorized', sessionId };
+      let snapshot;
+      let plans;
+      let chunks;
+      if (snapshotPath) {
+        const saved = JSON.parse(fs.readFileSync(path.resolve(snapshotPath), 'utf8'));
+        if (!saved || typeof saved.sourceView !== 'string' || !Array.isArray(saved.turnDocs)) {
+          return { status: 'failed', sessionId, mode: 'citation-shadow', writes: 0, error: 'invalid-guideline-snapshot' };
+        }
+        if (foldId && saved.foldId !== foldId) {
+          return { status: 'failed', sessionId, mode: 'citation-shadow', writes: 0, error: 'guideline-snapshot-fold-mismatch' };
+        }
+        snapshot = { events: [], surface: { nodes: [] } };
+        plans = [saved];
+        chunks = [];
+      } else {
+        snapshot = snapshotEvents(await sessionQuery.readSession(sessionId));
+        ({ plans, chunks } = buildCitationFoldPlans({ sessionId, events: snapshot.events }));
+      }
+      if (plans.length === 0) return { status: 'failed', sessionId, mode: 'citation-shadow', writes: 0, error: 'no-completed-folds' };
+      const plan = foldId ? plans.find(candidate => candidate.foldId === foldId) : plans[0];
+      if (!plan) return { status: 'failed', sessionId, mode: 'citation-shadow', writes: 0, error: 'fold-not-found', foldId };
+      try {
+        const generated = await prepareFold(sessionId, snapshot.events, chunks, plan.foldId, plan, promptOverride);
+        const projection = generated.projection;
+        const review = projection.review;
+        return {
+          status: review.required ? REVIEWED_STATUS : 'complete', sessionId, mode: 'citation-shadow',
+          engine: 'host-ctx.llm', provider: providerName, model, foldId: plan.foldId, writes: 0,
+          acceptedUnits: projection.units.length, invalidReferences: projection.errors.length,
+          topics: projection.stats.topics, scopeOnlyEvidenceUnits: 0,
+          rejectedUnits: projection.stats.rejectedUnits, incompleteReferences: projection.stats.incompleteReferences,
+          unreferencedBlocks: projection.stats.unreferencedBlocks,
+          multiTurn: projection.stats.multiTurn, multiTurnCandidates: projection.stats.multiTurnCandidates,
+          coverageIncomplete: projection.stats.coverageIncomplete, reviewUnits: projection.stats.reviewUnits,
+          reviewReasons: review.reasons, coverage: projection.coverage,
+          warnings: review.warnings ?? [], warningCount: (review.warnings ?? []).length,
+          alignmentVersion: CITATION_ALIGNMENT_VERSION, promptVersion,
+          errors: projection.errors,
+          responseText: generated.responseText, summaryText: generated.text, materializedText: generated.text,
+          turnMappings: 0, usage: generated.response?.usage ?? null,
+          maxTokens, finishReason: generated.response?.finishReason ?? null,
+          ...(snapshotPath ? {
+            experiment: { snapshotPath: path.resolve(snapshotPath), promptSha256: sha256(promptOverride ?? '') },
+            projection: {
+              units: projection.units,
+              topics: (projection.topics?.length ? projection.topics : projection.backgrounds).map(topic => ({
+                slot: topic.slot, topicKey: topic.topicKey ?? topic.backgroundKey,
+                text: topic.text, memberCount: topic.memberCount, vector: topic.vector,
+              })),
+              errors: projection.errors,
+            },
+          } : {}),
+        };
+      } catch (error) {
+        const attempts = error?.attempts ?? [];
+        const truncation = attempts.map(attempt => attempt.error).find(value => citationTruncationFailure(value));
+        const reported = incompleteCitationError(plan.foldId, truncation)
+          ?? rebuildCitationFailure(plan.foldId, String(error?.message ?? error).replace(/^citation fold: invalid summary for [^:]+: /, ''));
+        return {
+          status: 'failed', sessionId, mode: 'citation-shadow', foldId: plan.foldId, writes: 0,
+          error: reported,
+          acceptedUnits: attempts.at(-1)?.acceptedUnits ?? 0,
+          invalidReferences: attempts.at(-1)?.invalidReferences ?? 0,
+          incompleteReferences: 0, unreferencedBlocks: 0, topics: attempts.at(-1)?.backgrounds ?? 0,
+          attempts,
+          ...(error?.forgottenMapping ? { forgottenMapping: error.forgottenMapping } : {}),
+        };
+      }
+    },
+    async start(sessionId, { resume = false, jobId = null } = {}) {
+      sessionId = String(sessionId);
+      if (allowedSessionIds && !allowedSessionIds.has(sessionId)) return { status: 'not-authorized', sessionId };
+      for (const job of activeJobs.values()) if (job.sessionId === sessionId && ACTIVE_STATES.has(job.status)) return publicState(job);
+      if (resume) {
+        const saved = jobId ? readJob(path.join(jobRoot(sessionId), String(jobId), 'job.json')) : latestJob(shadowRoot(sessionId), sessionId);
+        if (!saved) return { status: 'none', sessionId };
+        const incompatible = [
+          ['schemaVersion', SENTENCE_CITATION_SCHEMA_VERSION],
+          ['alignmentVersion', CITATION_ALIGNMENT_VERSION],
+          ['promptVersion', promptVersion],
+        ].filter(([field, current]) => saved[field] !== current);
+        if (incompatible.length > 0) {
+          return {
+            status: 'incompatible-job', sessionId, jobId: saved.jobId,
+            required: {
+              schemaVersion: SENTENCE_CITATION_SCHEMA_VERSION,
+              alignmentVersion: CITATION_ALIGNMENT_VERSION,
+              promptVersion,
+            },
+            job: {
+              schemaVersion: saved.schemaVersion ?? null,
+              alignmentVersion: saved.alignmentVersion ?? null,
+              promptVersion: saved.promptVersion ?? null,
+            },
+            error: `memory_rebuild: cannot resume citation job ${saved.jobId}; incompatible ${incompatible
+              .map(([field, current]) => `${field} ${saved[field] ?? 'unknown'} != ${current}`).join(', ')}`,
+          };
+        }
+        const snapshot = snapshotEvents(await sessionQuery.readSession(sessionId));
+        const initial = await initialFor(sessionId, snapshot.events.filter(event => Number(event.seq) < saved.checkpoint), saved.checkpoint);
+        const job = {
+          ...saved, workRoot: path.join(jobRoot(sessionId), saved.jobId), cancelRequested: false, error: null, failure: null,
+        };
+        let completedFolds = 0;
+        let acceptedUnits = 0;
+        let previous = null;
+        job.review = emptyReview();
+        for (const plan of initial.plans) {
+          const previousBackgrounds = completedFolds === 0 ? [] : previous?.backgrounds ?? [];
+          const previousContextHash = citationContextHash(previousBackgrounds);
+          const cacheKey = citationFoldCacheKey({ sourceViewSha256: plan.sourceViewSha256, previousContextHash, promptVersion });
+          const staged = readStaged(job, plan, cacheKey);
+          if (!staged) break;
+          completedFolds += 1;
+          acceptedUnits += staged.projection.units.length;
+          previous = staged.projection;
+          accumulateReview(job, plan, staged.projection);
+        }
+        job.completedFolds = completedFolds;
+        job.acceptedUnits = acceptedUnits;
+        job.invalidReferences = 0;
+        return launch(job, initial);
+      }
+      const snapshot = snapshotEvents(await sessionQuery.readSession(sessionId));
+      const initial = await initialFor(sessionId, snapshot.events, snapshot.checkpoint);
+      if (initial.plans.length === 0) return { status: 'failed', sessionId, mode: 'citation-shadow', error: 'no-completed-folds' };
+      const newJobId = `citation-${Date.now()}-${randomUUID().slice(0, 8)}`;
+      const job = {
+        jobId: newJobId, sessionId, status: 'queued', engine: 'host-ctx.llm', providerName, model,
+        checkpoint: snapshot.checkpoint, totalFolds: initial.plans.length, completedFolds: 0,
+        acceptedUnits: 0, invalidReferences: 0, createdAt: now(), updatedAt: now(),
+        schemaVersion: SENTENCE_CITATION_SCHEMA_VERSION,
+        alignmentVersion: CITATION_ALIGNMENT_VERSION,
+        promptVersion,
+        review: emptyReview(),
+        shadowRoot: shadowRoot(sessionId), workRoot: path.join(jobRoot(sessionId), newJobId), cancelRequested: false,
+      };
+      return launch(job, initial);
+    },
+    async status(sessionId, jobId = null) {
+      sessionId = String(sessionId);
+      const candidate = jobId ? activeJobs.get(jobId) : [...activeJobs.values()].find(job => job.sessionId === sessionId && ACTIVE_STATES.has(job.status));
+      const memory = candidate?.sessionId === sessionId ? candidate : null;
+      const saved = memory ?? (jobId ? readJob(path.join(jobRoot(sessionId), String(jobId), 'job.json')) : latestJob(shadowRoot(sessionId), sessionId));
+      if (!saved || saved.sessionId !== sessionId) return { status: 'none', sessionId };
+      if (!memory && ACTIVE_STATES.has(saved.status)) {
+        saved.status = 'interrupted'; saved.updatedAt = now();
+        atomicJson(path.join(jobRoot(sessionId), saved.jobId, 'job.json'), saved);
+      }
+      return publicState(saved);
+    },
+    async cancel(sessionId, jobId = null) {
+      sessionId = String(sessionId);
+      const candidate = jobId ? activeJobs.get(jobId) : [...activeJobs.values()].find(job => job.sessionId === sessionId && ACTIVE_STATES.has(job.status));
+      const job = candidate?.sessionId === sessionId ? candidate : null;
+      if (!job) return { status: 'not-running', sessionId };
+      job.cancelRequested = true; job.status = 'cancelling'; job.updatedAt = now(); persist(job);
+      return publicState(job);
+    },
+    async wait(jobId) {
+      const job = activeJobs.get(jobId);
+      if (job?.promise) await job.promise;
+      return publicState(job);
+    },
+  };
+}

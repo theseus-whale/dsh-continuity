@@ -7,6 +7,7 @@ import { extractVisibleMemoryIds, hasMemoryIntent, readQuietConfig } from './qui
 import { continuityHome, readRules, readHabits } from '../threads-store.mjs';
 import { createBgeEmbedder } from './host-adapters.mjs';
 import { findRulesCarrierSeqs, planRulesLifecycle, rulesCarrierSignature } from '../rules-lifecycle.mjs';
+import { citationCueBeforeAnswer } from '../citation/registry.mjs';
 import {
   appendRuleCueLog, isRuleCueMessage, markRuleCueHistory, parseRuleBlocks, readRuleCueConfig, recentRuleCueIds,
   retiredRuleCueMessage, ruleCueMessage, scoreRuleBlocks, selectNovelRuleHits, stripRuleCueTransportEnvelope,
@@ -144,6 +145,39 @@ export function installTurnPingPreStep({ ctx, config = {}, beforeAnswer, context
       debug({ kind: 'legacy-cue-detected', sessionId: session?.id ?? null, count: legacyCues.length, seqs: legacyCues, action: 'detected-not-retired' });
     }
     try {
+      // Citation retrieval runs on every real user turn. Record-only remains the
+      // default; live delivery requires both the global boundary and a per-session opt-in.
+      const citationInfo = turnPingQueryInfo(decision?.messages ?? []);
+      const citationCutoff = Number(session?.surface?.nodes?.at(-1));
+      const citationSettings = config.citationShadow ?? {};
+      const citationLiveSelected = citationSettings.cueMode === 'live'
+        && Array.isArray(citationSettings.liveSessionIds)
+        && citationSettings.liveSessionIds.includes(String(session?.id));
+      const citationLiveInjection = citationLiveSelected && config.boundaries?.allowLiveInjection === true;
+      let citationDecision = null;
+      if (citationInfo.text && Number.isInteger(citationCutoff)) {
+        if (citationLiveSelected) {
+          const retired = clearPings(session, { kind: 'citation-cue-ttl' });
+          decision.messages = (decision.messages ?? []).filter(message => !isMemoryCueMessage(message));
+          if (retired.length > 0) debug({ kind: 'citation-cue-ttl', sessionId: session?.id ?? null, retiredSeqs: retired.map(item => item.seq) });
+        }
+        citationDecision = await citationCueBeforeAnswer({
+          sessionId: String(session?.id ?? ''), query: citationInfo.text, cutoff: citationCutoff,
+          liveInjection: citationLiveInjection,
+        });
+        if (citationDecision?.injected === true && typeof citationDecision.injectionText === 'string') {
+          decision.messages = [...(decision.messages ?? []), memoryCueMessage(citationDecision.injectionText)];
+        }
+        debug({
+          kind: 'citation-shadow-cue', recorded: Boolean(citationDecision),
+          wouldInject: citationDecision?.wouldInject === true,
+          injected: citationDecision?.injected === true,
+          injectionMode: citationDecision?.injectionMode ?? null,
+          originalCount, returnedCount: decision.messages?.length ?? 0,
+          lastSourceKind: decision.messages?.at(-1)?.source?.kind ?? null,
+          providerRequestMessages: 'not-covered',
+        });
+      }
       if (config.mode === 'opt-in' && config.boundaries?.allowLiveInjection !== true) {
         const retiredRuleCues = clearRulePings(session, { kind: 'rule-cue-ttl' });
         if (retiredRuleCues.length > 0) debug({ kind: 'rule-cue-ttl', sessionId: session?.id ?? null, retiredSeqs: retiredRuleCues });
@@ -165,6 +199,18 @@ export function installTurnPingPreStep({ ctx, config = {}, beforeAnswer, context
       if (liveInjection && cue?.liveInjection === true && Array.isArray(cue.selected) && cue.selected.length > 0) {
         decision.messages = [...(decision.messages ?? []), ruleCueMessage(cue.selected)];
       }
+      // An explicitly selected citation-live session has one automatic memory
+      // owner. Never add a second legacy cue when citation hits or misses.
+      if (citationLiveSelected) {
+        debug({
+          kind: 'return', reason: citationDecision?.injected === true ? 'citation-cue-injected' : 'citation-cue-no-injection',
+          originalCount, returnedCount: decision.messages?.length ?? 0,
+          appended: citationDecision?.injected === true,
+          lastSourceKind: decision.messages?.at(-1)?.source?.kind ?? null,
+          providerRequestMessages: 'not-covered',
+        });
+        return decision;
+      }
       const quiet = readQuietConfig(config);
       const visibleMemoryIds = new Set(pingSeqs(session).flatMap(item => [...extractVisibleMemoryIds(item.text)]));
       debug({ kind: 'auto-recall-mode', sessionId: session?.id ?? null, mode: quiet.mode, visibleMemoryIds: visibleMemoryIds.size });
@@ -172,10 +218,8 @@ export function installTurnPingPreStep({ ctx, config = {}, beforeAnswer, context
         clearPings(session, { kind: 'quiet-off' });
         return decision;
       }
-      if (quiet.mode === 'quiet' && !hasMemoryIntent(text)) {
-        clearPings(session, { kind: 'no-memory-intent' });
-        return decision;
-      }
+      const memoryIntent = hasMemoryIntent(text);
+      debug({ kind: 'auto-recall-intent', sessionId: session?.id ?? null, mode: quiet.mode, memoryIntent });
       const allowed = Array.isArray(config.sessionIds) && config.sessionIds.length > 0 ? new Set(config.sessionIds.map(String)) : null;
       if (allowed && !allowed.has(String(session?.id))) {
         debug({ kind: 'skipped', reason: 'session-not-allowed', sessionId: session?.id ?? null });
@@ -200,7 +244,7 @@ export function installTurnPingPreStep({ ctx, config = {}, beforeAnswer, context
         return decision;
       }
       const events = typeof session?.snapshotEvents === 'function' ? session.snapshotEvents() : [];
-      const result = await beforeAnswer({ sessionId: String(session.id), query: text, cutoff, events, quiet: quiet.mode === 'quiet', visibleMemoryIds });
+      const result = await beforeAnswer({ sessionId: String(session.id), query: text, cutoff, events, quiet: quiet.mode === 'quiet', memoryIntent, visibleMemoryIds });
       debug({
         kind: 'before-answer',
         enabled: result?.enabled === true,

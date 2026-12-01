@@ -43,6 +43,15 @@
           coverage:
             enabled: false
             autoActivate: false
+          # Citation shadow is record-only and never activates a live index.
+          # Enable it explicitly in the local memory-resonance overlay.
+          citationShadow:
+            enabled: false
+            cueEnabled: true
+            rankBy: cosine
+            maxAttempts: 3
+            calibration:
+              status: un-calibrated
         panel:
           enabled: true
           path: /dsh-continuity/state.json
@@ -113,8 +122,16 @@
             name: '@theseus-whale/dsh-continuity/read-raw-chunk-tool'
           - id: memory-recall-tool
             name: '@theseus-whale/dsh-continuity/memory-recall-tool'
+          - id: memory-correction-tool
+            name: '@theseus-whale/dsh-continuity/memory-correction-tool'
+          - id: memory-forget-tool
+            name: '@theseus-whale/dsh-continuity/memory-forget-tool'
+          - id: memory-restore-tool
+            name: '@theseus-whale/dsh-continuity/memory-restore-tool'
           - id: memory-rebuild-tool
             name: '@theseus-whale/dsh-continuity/memory-rebuild-tool'
+          - id: memory-related-tool
+            name: '@theseus-whale/dsh-continuity/memory-related-tool'
           - id: command-goal
             name: '@deepseek-ai/dsh-command-goal'
           - id: tool-goal
@@ -218,6 +235,12 @@
                     enabled: false
                     localConfig: ./local/unified-fold.json
                     embeddingModel: ./models/Xenova/bge-small-zh-v1.5
+                    # The same local overlay enables citation folds for its
+                    # allowlisted sessions. Their single Host summary call uses
+                    # the citation prompt; other sessions retain unified fold.
+                    citationShadow:
+                      enabled: false
+                      embeddingModel: ./models/Xenova/bge-small-zh-v1.5
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner
@@ -329,8 +352,16 @@
             name: '@theseus-whale/dsh-continuity/read-raw-chunk-tool'
           - id: memory-recall-tool
             name: '@theseus-whale/dsh-continuity/memory-recall-tool'
+          - id: memory-correction-tool
+            name: '@theseus-whale/dsh-continuity/memory-correction-tool'
+          - id: memory-forget-tool
+            name: '@theseus-whale/dsh-continuity/memory-forget-tool'
+          - id: memory-restore-tool
+            name: '@theseus-whale/dsh-continuity/memory-restore-tool'
           - id: memory-rebuild-tool
             name: '@theseus-whale/dsh-continuity/memory-rebuild-tool'
+          - id: memory-related-tool
+            name: '@theseus-whale/dsh-continuity/memory-related-tool'
           - id: command-goal
             name: '@deepseek-ai/dsh-command-goal'
           - id: tool-goal
@@ -434,6 +465,12 @@
                     enabled: false
                     localConfig: ./local/unified-fold.json
                     embeddingModel: ./models/Xenova/bge-small-zh-v1.5
+                    # The same local overlay enables citation folds for its
+                    # allowlisted sessions. Their single Host summary call uses
+                    # the citation prompt; other sessions retain unified fold.
+                    citationShadow:
+                      enabled: false
+                      embeddingModel: ./models/Xenova/bge-small-zh-v1.5
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner

@@ -83,7 +83,7 @@ test('rule cue evaluator never writes the surface directly; lifecycle is handler
   assert.equal(retiredRuleCueMessage().source.kind, 'rule-cue-retired');
 });
 
-test('pre-step uses the current decision text and runs before quiet-mode early return', async () => {
+test('pre-step uses the current decision text for both Rule Cue and ordinary memory retrieval', async () => {
   const listeners = new Map();
   const ctx = { on: (name, fn) => listeners.set(name, fn) };
   const seen = [];
@@ -102,7 +102,7 @@ test('pre-step uses the current decision text and runs before quiet-mode early r
   assert.equal(seen.length, 1);
   assert.equal(seen[0].text, '我要改程序了，先别重启');
   assert.equal(seen[0].sourceKind, 'user');
-  assert.equal(memoryCalls, 0);
+  assert.equal(memoryCalls, 1);
   assert.equal(decision.messages.length, 2);
 });
 
@@ -119,7 +119,7 @@ function makeLiveRuleCueHarness({ sessionId = 'continuity', liveSessionIds = ['c
       ruleCue: { mode: 'live', liveSessionIds },
     },
     ruleCueTurn: async args => { seen.push(args); return result; },
-    beforeAnswer: async () => { throw new Error('quiet early return must not retrieve memories'); },
+    beforeAnswer: async () => ({ enabled: true, H: 0, ping: { text: '' } }),
     log: { warn() {} },
   });
   const nodes = [1];

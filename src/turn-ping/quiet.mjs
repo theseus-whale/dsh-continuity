@@ -12,12 +12,15 @@ export function hasMemoryIntent(text) {
 
 export function readQuietConfig(config) {
   const value = config?.autoRecall ?? {};
+  const tau = Number.isFinite(value.tau) && value.tau >= 0 && value.tau <= 1 ? value.tau : DEFAULT_QUIET_RECALL.tau;
   return {
     mode: ['quiet', 'off', 'legacy'].includes(value.mode) ? value.mode : DEFAULT_QUIET_RECALL.mode,
-    tau: Number.isFinite(value.tau) && value.tau >= 0 && value.tau <= 1 ? value.tau : DEFAULT_QUIET_RECALL.tau,
+    tau,
+    contentTau: Number.isFinite(value.contentTau) && value.contentTau >= 0 && value.contentTau <= 1 ? value.contentTau : tau,
     delta: Number.isFinite(value.delta) && value.delta >= 0 && value.delta <= 1 ? value.delta : DEFAULT_QUIET_RECALL.delta,
     noveltyThreshold: Number.isFinite(value.noveltyThreshold) && value.noveltyThreshold > 0 && value.noveltyThreshold <= 1 ? value.noveltyThreshold : DEFAULT_QUIET_RECALL.noveltyThreshold,
     historyWindowMs: Number.isFinite(value.historyWindowMs) && value.historyWindowMs >= 0 ? value.historyWindowMs : DEFAULT_QUIET_RECALL.historyWindowMs,
+    maxContentHits: Number.isInteger(value.maxContentHits) && value.maxContentHits > 0 ? value.maxContentHits : 1,
   };
 }
 

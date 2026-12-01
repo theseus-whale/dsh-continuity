@@ -13,8 +13,9 @@
 - 收到 `[记忆共振]` 时，选取与当前问题相关的 HIT，将 gist 作为定位线索。
 - 回答历史细节、原话、精确状态或证据前，按相关 HIT 的 `fromSeq/toSeq` 调用 `read_seq_range`；native 模式直接调用，PTC 模式在 `run_code` 中执行 `await tools.read_seq_range({ fromSeq, toSeq })`。
 - 回读显示截断时，缩小 seq 范围；单条事件仍截断时，将结论限定在已返回内容并注明未读全。
-- 环境提供 `memory_search` 时，用它发现当前会话的原文摘录；引用结果时标明 turn 和“原文摘录”。
-- ping 的 `turn-*` 按起始 seq 解释，`memory_search` 的 turn 按 DSH `turn/start` 解释；各自使用对应坐标。
+- 需要找回历史细节时，用 `memory_recall` 检索 Topic／Fact；需要相邻自然轮时，用 `memory_related` 的 `before/after`，再用 `read_seq_range` 核对原文。
+- 召回内容有误时先读原始证据，再用 `memory_correction` 修正 Fact；不希望继续召回某条 Fact 或整个 Topic 时，用 `memory_forget` 软遗忘。遗忘不会删除原始会话。
+- 需要恢复软遗忘内容时，用 `memory_restore` 先 `search`、只核对最高分候选，再以返回的 `forgottenId` 执行 `restore`；不匹配就调整 query。恢复 Fact 会带上父 Topic，恢复 Topic 会带上全部成员 Facts；恢复会移除遗忘记录、重算向量，不需要 rebuild。
 - 简单接续可采用相关候选；需要更高精度时先补充检索或说明缺口。
 
 ## 3. 工作方式

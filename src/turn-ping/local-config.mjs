@@ -10,7 +10,8 @@ import path from 'node:path';
  * Public config normally: enabled=false, localConfig=./local/memory-resonance.json
  * Missing overlay -> public config (disabled).
  * Malformed overlay -> throw.
- * Enabled overlay requires a non-empty sessionIds allowlist.
+ * Enabled overlay requires a sessionIds array; [] starts with no authorized
+ * sessions and can be filled by the Continuity preset's auto-enrollment path.
  */
 export function resolveTurnPingConfig(config = {}, { home = process.cwd() } = {}) {
   if (!config || typeof config !== 'object') return config;
@@ -21,11 +22,10 @@ export function resolveTurnPingConfig(config = {}, { home = process.cwd() } = {}
   if (!local || typeof local !== 'object' || Array.isArray(local)) throw new Error('turn-ping local config must be a JSON object');
   const merged = { ...config, ...local };
   if (merged.enabled === true) {
-    if (!Array.isArray(merged.sessionIds) || merged.sessionIds.length === 0) {
-      throw new Error('turn-ping local config: enabled=true requires a non-empty sessionIds allowlist');
+    if (!Array.isArray(merged.sessionIds)) {
+      throw new Error('turn-ping local config: enabled=true requires a sessionIds array');
     }
     merged.sessionIds = [...new Set(merged.sessionIds.map(String).filter((id) => id.length > 0))];
-    if (merged.sessionIds.length === 0) throw new Error('turn-ping local config: empty sessionIds allowlist');
   }
   if (merged.mode !== undefined && merged.mode !== 'shadow' && merged.mode !== 'opt-in') {
     throw new Error('turn-ping local config: mode must be shadow or opt-in');

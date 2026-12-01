@@ -5,7 +5,7 @@ import { CLUE_NOTE as legacyNote } from '../src/turn-ping/ping.mjs';
 import { memoryCueMessage } from '../src/memory-cue.mjs';
 import { createMemoryRecallTool } from '../src/turn-ping/memory-recall-tool.mjs';
 
-const expected = '摘要仅作定位：按 seq 回读；追溯用原文措辞＋beforeSeq 查更早。无命中≠不存在。';
+const expected = '摘要仅作定位：按 seq 回读；追溯用原文措辞＋beforeSeq 查更早。无命中≠不存在。\n工具：memory_recall 找回忆点；memory_related 按 turnId/seq 找相近；再按 seq 回读原文。';
 
 test('automatic cue and manual memory_recall share the same concise guidance', async () => {
   assert.equal(fullseedNote, expected);

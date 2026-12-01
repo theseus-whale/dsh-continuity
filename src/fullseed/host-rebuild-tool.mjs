@@ -1,3 +1,8 @@
+import { continuityToolDescription } from '../tool-help.mjs';
+
+const HELP = `让 Host 从当前 session 已完成折及其原始自然轮生成 Topic／Fact；调用方 LLM 不逐折写摘要。仅在记忆格式升级后做一次全量重建，不作为例行维护；完整验证后启用独立 citation state，不替换 legacy fullseed base。
+参数：action=help 返回本说明；probe 只运行生产生成器且不写状态；start 创建一次后台任务，返回后用同一 jobId 调 status；status 查询进度；cancel 请求取消并保留 staging；resume 续跑。生产操作不要传 snapshotPath 或 promptOverride 等实验参数。`;
+
 let activeService = null;
 let unavailableReason = { code: 'host-rebuild-not-ready', message: 'turn-ping Host installation has not completed' };
 export function setHostRebuildService(service) {
@@ -17,12 +22,16 @@ export function getHostRebuildService() { return activeService; }
 export function createMemoryRebuildTool({ resolveService = () => activeService, resolveUnavailableReason = () => unavailableReason } = {}) {
   return {
     name: 'memory_rebuild',
-    description: 'Ask the DSH Host to rebuild this session\'s full semantic memory index from the first eligible raw turn. The Host—not the calling LLM—writes every summary using its configured flash engine and local BGE. start/resume returns a background job ID; status reports progress; cancel stops shadow work without changing the previous live index. No API key or new session is required.',
+    help: HELP,
+    description: continuityToolDescription(HELP),
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
-        action: { type: 'string', enum: ['start', 'status', 'cancel', 'resume', 'probe'], description: 'probe one summary without writes; start/resume a full job; query progress; or cancel shadow work.' },
+        action: { type: 'string', enum: ['help', 'start', 'status', 'cancel', 'resume', 'probe'], description: 'help returns usage without side effects; probe one summary without writes; start/resume a full job; query progress; or cancel shadow work.' },
         jobId: { type: 'string', description: 'Optional job ID for status/cancel/resume; defaults to the latest job for this session.' },
+        foldId: { type: 'string', description: 'Optional fold ID for an isolated probe; omitted probes use the first fold.' },
+        snapshotPath: { type: 'string', description: 'Optional verified snapshot JSON for an isolated read-only guideline experiment.' },
+        promptOverride: { type: 'string', description: 'Optional complete system prompt for an isolated experiment; production prompts remain unchanged.' },
       },
       required: ['action'],
     },
@@ -30,6 +39,7 @@ export function createMemoryRebuildTool({ resolveService = () => activeService, 
     timeoutMs: 120_000,
     isConcurrencySafe: () => false,
     async execute(args = {}, exec = {}) {
+      if (args.action === 'help') return HELP;
       const sessionId = exec?.agent?.session?.id;
       if (!sessionId) throw new Error('memory_rebuild: no current session');
       const service = resolveService(exec);
@@ -43,7 +53,11 @@ export function createMemoryRebuildTool({ resolveService = () => activeService, 
       let result;
       if (action === 'start') result = await service.start(String(sessionId));
       else if (action === 'resume') result = await service.start(String(sessionId), { resume: true, jobId });
-      else if (action === 'probe') result = await service.probe(String(sessionId));
+      else if (action === 'probe') result = await service.probe(String(sessionId), {
+        foldId: typeof args.foldId === 'string' && args.foldId ? args.foldId : null,
+        snapshotPath: typeof args.snapshotPath === 'string' && args.snapshotPath ? args.snapshotPath : null,
+        promptOverride: typeof args.promptOverride === 'string' && args.promptOverride ? args.promptOverride : null,
+      });
       else if (action === 'status') result = await service.status(String(sessionId), jobId);
       else if (action === 'cancel') result = await service.cancel(String(sessionId), jobId);
       else throw new Error(`memory_rebuild: unknown action ${action}`);

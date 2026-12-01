@@ -1,6 +1,13 @@
 import { join } from 'node:path';
 import { assetMarker, readAssetIndex, writeAsset, writeChildAsset } from './assets.mjs';
 import { eventContentBlocks } from './tool-preview.mjs';
+import { continuityToolDescription } from './tool-help.mjs';
+
+const SESSION_HELP = `查找当前会话已折叠的非文本附件，返回登记路径和元数据，不把文件内容塞进上下文。
+参数：action=help 返回本说明；action=get 需要 seq 或 path，action=list 可用 limit。`;
+
+const CHILD_HELP = `读取子会话／PTC 交给父会话的产物登记信息，保持父子会话边界。
+参数：action=help 返回本说明；action=get／list 可用 childSessionId、runId、seq、path 或 limit 定位。`;
 
 export const name = 'dsh-continuity/asset-tool';
 
@@ -10,7 +17,7 @@ const PARAMETERS = {
   properties: {
     action: {
       type: 'string',
-      enum: ['get', 'list'],
+      enum: ['help', 'get', 'list'],
       description: 'get = one parent-session asset; list = recent parent-session assets.',
     },
     seq: {
@@ -35,7 +42,7 @@ const CHILD_PARAMETERS = {
   properties: {
     action: {
       type: 'string',
-      enum: ['get', 'list'],
+      enum: ['help', 'get', 'list'],
       description: 'get = one child-session/PTC artifact; list = recent child artifacts.',
     },
     childSessionId: {
@@ -77,9 +84,8 @@ function formatChildRow(row) {
 export function createSessionAssetTool({ home = defaultHome(), sessionQuery = null } = {}) {
   return {
     name: 'session_asset',
-    description: 'Retrieve a folded non-text payload from the current session assets. '
-      + 'Use after session_log shows an [asset-parent ...] marker. '
-      + 'The payload is outside the context; this returns its registered path and metadata, not the bytes.',
+    help: SESSION_HELP,
+    description: continuityToolDescription(SESSION_HELP),
     parameters: PARAMETERS,
     output: {
       schema: { type: 'string' },
@@ -89,6 +95,7 @@ export function createSessionAssetTool({ home = defaultHome(), sessionQuery = nu
     isConcurrencySafe: () => true,
     async execute(args, exec) {
       const input = args !== null && typeof args === 'object' ? args : {};
+      if (input.action === 'help') return SESSION_HELP;
       const action = input.action;
       if (action !== 'get' && action !== 'list') {
         throw new Error('session_asset: action must be "get" or "list".');
@@ -155,9 +162,8 @@ export function createSessionAssetTool({ home = defaultHome(), sessionQuery = nu
 export function createChildAssetTool({ home = defaultHome(), sessionQuery = null } = {}) {
   return {
     name: 'child_asset',
-    description: 'Retrieve a folded child/PTC artifact from the parent session assets. '
-      + 'Use after session_log shows an [asset-child ...] marker. '
-      + 'This returns the registered path and metadata, not the bytes.',
+    help: CHILD_HELP,
+    description: continuityToolDescription(CHILD_HELP),
     parameters: CHILD_PARAMETERS,
     output: {
       schema: { type: 'string' },
@@ -167,6 +173,7 @@ export function createChildAssetTool({ home = defaultHome(), sessionQuery = null
     isConcurrencySafe: () => true,
     async execute(args, exec) {
       const input = args !== null && typeof args === 'object' ? args : {};
+      if (input.action === 'help') return CHILD_HELP;
       const action = input.action;
       if (action !== 'get' && action !== 'list') {
         throw new Error('child_asset: action must be "get" or "list".');

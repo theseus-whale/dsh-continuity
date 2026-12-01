@@ -99,10 +99,11 @@ export function createTurnPingHost({ config: overrides = {}, home, provider, emb
     return { enabled: true, ...result };
   }
 
-  async function beforeAnswer({ sessionId, query, cutoff, turns, events, quiet = false, visibleMemoryIds = new Set(), cursor = null, beforeSeq = null }) {
+  async function beforeAnswer({ sessionId, query, cutoff, turns, events, quiet = false, memoryIntent = true, visibleMemoryIds = new Set(), cursor = null, beforeSeq = null }) {
     if (!config.enabled || !allowedSession(sessionId)) return { enabled: false, ping: null, H: 0 };
     const empty = { text: '', bytes: 0, sha256: sha256(''), clipped: false, omittedHigh: 0 };
     const quietConfig = readQuietConfig(config);
+    const effectiveTau = quiet && !memoryIntent ? quietConfig.contentTau : quietConfig.tau;
     const prototype = readRetrievalPrototype(config);
     const useHighQuality = prototype.enabled;
     const usePrototype = useHighQuality && !quiet;
@@ -118,7 +119,7 @@ export function createTurnPingHost({ config: overrides = {}, home, provider, emb
       if (!quiet) return [];
       const shownIds = ping?.text ? [...extractVisibleMemoryIds(ping.text)] : [];
       recordCueDecision(historyRoot, {
-        mode: quietConfig.mode, query, injected: Boolean(ping?.text),
+        mode: quietConfig.mode, memoryIntent, query, injected: Boolean(ping?.text),
         candidates: candidates.map(hit => ({ id: memoryIdentity(hit.summary ?? hit), score: hit.score })),
         referenceIds: [...referenceIds], acceptedIds: shownIds,
         reason: candidates.length === 0 ? 'no-candidate' : shownIds.length === 0 ? 'duplicate-or-not-novel' : 'accepted',
@@ -162,7 +163,7 @@ export function createTurnPingHost({ config: overrides = {}, home, provider, emb
         const candidateLimit = useHighQuality ? eligible.length : config.retrieval.maxCandidatesPerFacet;
         const scored = await queryIndex({ index, embedder, query, limit: candidateLimit });
         let top = scored[0]?.score ?? 0;
-        const tau = quiet ? quietConfig.tau : Number(config.retrieval.tau ?? 0);
+        const tau = quiet ? effectiveTau : Number(config.retrieval.tau ?? 0);
         const delta = quiet ? quietConfig.delta : Number(config.retrieval.delta ?? 0);
         let threshold = Math.max(tau, top - delta);
         let high = scored.filter((row) => row.score >= threshold);
@@ -173,7 +174,7 @@ export function createTurnPingHost({ config: overrides = {}, home, provider, emb
             ...config,
             retrieval: {
               ...config.retrieval,
-              tau: quietConfig.tau,
+              tau: effectiveTau,
               delta: quietConfig.delta,
               prototype: { ...config.retrieval.prototype, noveltyThreshold: quietConfig.noveltyThreshold },
             },
@@ -193,6 +194,7 @@ export function createTurnPingHost({ config: overrides = {}, home, provider, emb
           const references = eligible.filter(row => referenceIds.has(memoryIdentity(row.summary)) || referenceIds.has(row.summary.turnId)).map(row => row.vector);
           high = selectNovelHits(high.filter(row => !referenceIds.has(memoryIdentity(row.summary)) && !referenceIds.has(row.summary.turnId)), references, quietConfig.noveltyThreshold);
         }
+        if (quiet && !memoryIntent) high = high.slice(0, quietConfig.maxContentHits);
         const ping = buildChunkPing({ summaries: eligible.map((row) => row.summary), scored: high, cutoff: effectiveCutoff, config });
         const shownIds = finishQuiet({ ping, candidates: high });
         const hasMoreRelevant = Boolean(usePrototype && page
@@ -229,7 +231,18 @@ export function createTurnPingHost({ config: overrides = {}, home, provider, emb
     if (summaries.length === 0) return rawFallback() ?? { enabled: true, ping: empty, H: 0 };
     const records = await storage.vectors();
     if (records.length === 0) return rawFallback() ?? { enabled: true, ping: empty, H: 0 };
-    const activeConfig = quiet ? { ...config, retrieval: { ...config.retrieval, tau: quietConfig.tau, delta: quietConfig.delta } } : config;
+    const activeConfig = quiet ? {
+      ...config,
+      retrieval: {
+        ...config.retrieval,
+        tau: effectiveTau,
+        delta: quietConfig.delta,
+        ...(!memoryIntent ? {
+          maxSummariesPerFacet: Math.min(config.retrieval.maxSummariesPerFacet, quietConfig.maxContentHits),
+          maxSummariesGlobal: Math.min(config.retrieval.maxSummariesGlobal, quietConfig.maxContentHits),
+        } : {}),
+      },
+    } : config;
     const index = createVectorIndex({ config: activeConfig, embedder, records });
     const retrieval = await retrieve({
       query, cutoff, index, config: activeConfig,

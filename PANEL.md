@@ -1,7 +1,24 @@
 # Continuity panel
 
-The panel is read-only and reads `/dsh-continuity/state.json` from the Host.
-It does not write indexes or raw records, call a provider, or approve a migration.
+Runtime indicators are read-only and read `/dsh-continuity/state.json` from the Host.
+The only panel write operation is saving the three memory thresholds below. The
+panel never writes indexes or raw records, calls a provider, or approves a migration.
+
+## Memory thresholds
+
+`/dsh-continuity/memory-settings.json` exposes independent slider + numeric-input
+controls for Recall τ (manual recall display filtering), Cue τ (automatic injection
+minimum score), and Cue δ (automatic injection minimum top1-minus-top2 margin).
+Recall has no δ control. Cue's internal 0.55 presentation prefilter is fixed and
+does not follow Recall τ.
+
+Saving writes only `citationShadow.recallTau`, `citationShadow.calibration.tau`,
+and `citationShadow.calibration.delta` to the configured local JSON overlay using
+a temporary file and rename, then mutates the already-resolved runtime object so
+the current Host observes the values without a restart. Other configuration,
+including calibration status and injection enablement, is preserved. The panel
+shows save errors and whether the running process accepted the update. Values are
+loaded on mount and on explicit reload/save, not polled over in-progress edits.
 
 ## Preserved working sections
 
@@ -25,10 +42,14 @@ call; existing vectors are not presented as a fresh embedding probe.
 
 ### Tool catalog
 
-Always lists the tools provided by this package, with Chinese usage notes and
-parameter guidance. Host schemas only add current session visibility. When no
-live schema is observed, the static catalog remains visible and visibility is
-marked "not observed"; the catalog never disappears for lack of observation.
+Lists only Continuity tools actually observed in Host schemas. Each row reads
+its Chinese `help`, description, and parameter names from that registered tool;
+there is no handwritten tool-name list or parallel usage-note table. If the Host
+omits the custom `help` field, the same text is recovered from the standardized
+`[dsh-continuity]` description prefix. With no observed Continuity schema the
+catalog is intentionally empty rather than displaying stale placeholder tools.
+Every listed tool also accepts `action="help"` and returns the same help text
+without reading a session, calling a provider/embedder, or writing state.
 
 ## Session-local history stays out of the global panel
 

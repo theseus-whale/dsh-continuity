@@ -1,6 +1,6 @@
 import { sha256 } from './chunks.mjs';
 
-export const CLUE_NOTE = '摘要仅作定位：按 seq 回读；追溯用原文措辞＋beforeSeq 查更早。无命中≠不存在。';
+export const CLUE_NOTE = '摘要仅作定位：按 seq 回读；追溯用原文措辞＋beforeSeq 查更早。无命中≠不存在。\n工具：memory_recall 找回忆点；memory_related 按 turnId/seq 找相近；再按 seq 回读原文。';
 
 /**
  * Build a chunk-level ping from active summaries only. No raw-turn rebuild and

@@ -6,6 +6,9 @@ import { buildIdentity, loadStaging, runSeed } from './seed.mjs';
 import { SUMMARY_PROMPT, PROMPT_TEXT_SHA256, EXTRACTION_RULE_SHA256 } from './summary.mjs';
 import { acquireLock, activate, verifyArtifact } from './storage.mjs';
 import { loadActiveIndex } from './cache.mjs';
+import { createCitationRebuildService } from '../citation/rebuild.mjs';
+import { generateTopicCitationSummary } from '../citation/topic-steps.mjs';
+import { TOPIC_CITATION_PROMPT_VERSION } from '../citation/fold.mjs';
 
 const activeJobs = new Map();
 const ACTIVE_STATES = new Set(['queued', 'running', 'cancelling']);
@@ -64,8 +67,18 @@ export function isHostRebuildActive(sessionId) {
 
 export function createHostRebuildService({
   home, sessionQuery, provider, embedder, allowedSessionIds = null, concurrency = 2,
-  providerName = 'deepseek-official', model = 'deepseek-flash',
+  providerName = 'deepseek-official', model = 'deepseek-flash', citationShadow = null,
 }) {
+  if (citationShadow?.enabled === true) {
+    return createCitationRebuildService({
+      home, sessionQuery, provider, embedder, allowedSessionIds, providerName, model,
+      maxAttempts: citationShadow.maxAttempts ?? 3,
+      maxTokens: citationShadow.maxTokens ?? 4096,
+      embedding: citationShadow.embedding ?? undefined,
+      generator: generateTopicCitationSummary,
+      promptVersion: TOPIC_CITATION_PROMPT_VERSION,
+    });
+  }
   if (typeof sessionQuery?.readSession !== 'function') throw new Error('memory_rebuild: Host sessionQuery required');
   if (typeof provider !== 'function' || typeof embedder !== 'function') throw new Error('memory_rebuild: Host provider/embedder required');
   const rootFor = sessionId => path.join(home, 'sessions', sessionId, 'turn-ping', 'fullseed');

@@ -1,4 +1,4 @@
-# API notes — 5.0.2
+# API notes — 5.1.4
 
 ## Web routes
 
@@ -7,24 +7,57 @@ GET /dsh-continuity/current.json
 GET /dsh-continuity/state.json        diagnostic state
 GET /dsh-continuity/bc.json           legacy, not used by panel
 GET /dsh-continuity/facets.json       legacy, not used by panel
+GET|HEAD|POST /dsh-continuity/memory-settings.json
 ```
 
-The current panel uses `/dsh-continuity/state.json`; routes are read-only and never start provider work.
+The current panel uses `/dsh-continuity/state.json` for read-only runtime state.
+The memory-settings route is the sole threshold editor and never starts provider
+work. `POST` accepts a JSON object containing only finite `[0,1]` numbers under
+`recallTau`, `cueTau`, and `cueDelta` (one or more fields). It preserves every
+other local-overlay field, writes the JSON atomically, and applies the resulting
+three values to the mounted runtime. It cannot enable injection, alter calibration
+status, select a provider, rebuild memory, or modify raw history.
 
 ## Host tools
 
+Every registered Continuity tool accepts:
+
 ```text
-memory_recall({ query })
+{ action: "help" }
+```
+
+It returns the Chinese `HELP` text owned by that tool's implementation module before resolving session, rebuild, provider, embedder, or storage dependencies. Help performs no Host generation, embedding, session read, or state write. The standardized Host description and the dynamic panel catalog use the same text. Normal operation schemas retain their own required fields; complete, mutually exclusive `oneOf` object branches add help without making ordinary arguments optional. The schemas use only the Host-enforced JSON Schema subset; range and identity details remain documented and are enforced by tool implementations where necessary.
+
+```text
+memory_recall({ query, beforeSeq?, citationExpand: 1|3 })
+memory_related({ turnId | seq, before: 0..20, after: 0..20 })
+memory_correction({ unitId, text, turnIds })
+memory_forget({ targetType: "fact", unitId, expectedFoldId? })
+memory_forget({ targetType: "topic", topicKey, expectedFoldId? })
+memory_restore({ action: "search", query })
+memory_restore({ action: "restore", forgottenId })
 memory_rebuild({ action: "probe" })
 memory_rebuild({ action: "start" })
 memory_rebuild({ action: "status", jobId? })
 memory_rebuild({ action: "cancel", jobId? })
 memory_rebuild({ action: "resume", jobId? })
-read_seq_range({ fromSeq, toSeq, maxBytes? })
+read_seq_range({ fromSeq, toSeq })
 read_raw_chunk({ chunkId, byteOffset?, maxBytes? })
 ```
 
-`memory_rebuild` is scoped to the calling session and delegates all summary generation to Host `ctx.llm`. `probe` writes nothing. `start` creates one shadow job; complete catch-up coverage is required before live activation. There is no Node CLI or external provider module boundary.
+`read_seq_range` byte limits are factory/runtime configuration, not a tool input. `read_raw_chunk` retains its shown compatibility inputs. `session_log`, `session_asset`, `child_asset`, and `ptc_handoff` also support help; consult their own returned text and actual schemas for operation-specific fields.
+
+`memory_rebuild` is scoped to the calling session and delegates all summary generation to Host `ctx.llm`. `probe` writes nothing. `start` creates one shadow job; after complete catch-up coverage, it writes and enables the independent `citation-shadow/state.json` without replacing the legacy fullseed base. There is no Node CLI or external provider module boundary.
+
+## Recall/cue presentation
+
+Citation recall and cue headers include measured `performance.now()` elapsed time in seconds with two decimals; if timing is unavailable they say it was not recorded rather than displaying zero. Cue decisions also persist `elapsedMs`. Hit and no-hit recall output use the same header and short footer. The footer names only `memory_rebuild`, `memory_recall`, `memory_related`, `read_seq_range`, `memory_correction`, `memory_forget`, and `memory_restore`, and directs the caller to `action="help"`; full tutorials are not repeated after every retrieval.
+
+## Citation-shadow storage and forgetting flags
+
+Each session stores its projected Topics and Facts in `sessions/<sessionId>/turn-ping/citation-shadow/state.json` under the configured DSH home. Inside the versioned payload, each fold has `topics[]` for Topic text, identity, vectors, and membership accounting, and `units[]` for Fact text, identity, source references, parent TopicKey, and vectors. The adjacent `forgotten.json` is the intention journal used by restore and rebuild; `topic-bundles/` contains disposable presentation caches. Neither is the primary Topic/Fact store.
+
+For both Topics and Facts, an omitted `forgotten` field and `forgotten: false` mean active. Normal incremental observation and newly generated rebuild projections may omit the flag; writers do not need to add `false` to every entry. A forgotten target must have `forgotten: true` and `vector: null`. Restore explicitly writes `forgotten: false`, recomputes the vector, and removes the selected intention history so later rebuilds do not reapply it. Explicitly filling every active flag is valid but has no retrieval benefit and needlessly rewrites and enlarges the state file.
 
 ## Host state fields
 
