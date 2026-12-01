@@ -1,6 +1,6 @@
 {
   "name": "@theseus-whale/dsh-continuity",
-  "version": "5.1.10",
+  "version": "5.1.11",
   "description": "Continuity host core with default-off citation-fold shadow, bounded raw retrieval, and DSH fold/session adapters",
   "type": "module",
   "license": "MIT",
@@ -106,7 +106,7 @@
     "src",
     "client.js",
     "cordis.patch.yml",
-    "locale/*.json",
+    "locale/*.json", "guides/*.md",
     "icon.svg",
     "README.md",
     "RELEASE-NOTES.md",

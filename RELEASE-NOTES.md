@@ -1,3 +1,12 @@
+# Release notes — 5.1.11
+
+## Documentation refresh and bundled guides; no memory-chain behavior change
+
+- Refresh the documents that still described 5.1.4: the README and INSTALL now name 5.1.11, the v31 generation prompt (`citation-fold-shadow-v31-identity`), equal-weight hybrid recall with Recall τ applied to the best candidate only, the 5.1.7 rebuild semantics, the five-field overlay migration for 5.1.7-or-earlier overlays, and the rebuild matrix for 5.0.x, 5.1.1–5.1.4 (prompt v28), and 5.1.5-or-later installations. API notes and PORTABILITY say the same about Recall τ and hybrid ranking.
+- Ship four Chinese guides under `guides/` (`INSTALL-AND-UPGRADE.md`, `TOOLS-AND-RUNTIME-SELFCHECK.md`, `MEMORY-REBUILD-OPERATIONS.md`, `VERIFICATION-REPORT.md`). They are the community guides, re-based on 5.0.x as the previous community release; the report inside the package refers to the published `SHA256SUMS.txt` for the tarball's own bytes and hash.
+- Fix the three panel threshold hints in `client.js` that still said "(hybrid 0.90)" and "(cosine)"; the cue hint now points at `cueHybridWeight`. No other code changed: `src/` is byte-identical to 5.1.10.
+- Validation in the real DSH Electron Node environment (ASAR enabled): `npm run check` PASS, `check:citation` PASS, citation suite **210/210 PASS**, serial full suite **232/232 PASS**; the release test now pins the bundled guides and the corrected hints.
+
 # Release notes — 5.1.10
 
 ## Restored the `./memory/pre-turn` export

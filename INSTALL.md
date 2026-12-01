@@ -1,4 +1,4 @@
-# Install and operate 5.1.4
+# Install and operate 5.1.11
 
 This guide covers the scoped `@theseus-whale/dsh-continuity` package. The goal is one Continuity package, one Host bundle, and one client entry, with code installation and memory-format upgrade accepted separately.
 
@@ -7,7 +7,7 @@ This guide covers the scoped `@theseus-whale/dsh-continuity` package. The goal i
 - DSH desktop with the declared Host peer packages.
 - Node.js >=22 and npm >=11 for installation and validation.
 - An absolute local `Xenova/bge-small-zh-v1.5` model directory for embedding-enabled features; model weights are not bundled.
-- A reviewed local `theseus-whale-dsh-continuity-5.1.4.tgz` and its matching `SHA256SUMS.txt`.
+- A reviewed local `theseus-whale-dsh-continuity-5.1.11.tgz` and its matching `SHA256SUMS.txt`.
 
 Before changing an installation:
 
@@ -25,7 +25,7 @@ Remove obsolete unscoped dependency and bundle references, then install without 
 
 ```text
 npm uninstall dsh-continuity --ignore-scripts --no-audit --no-fund
-npm install <path-to-theseus-whale-dsh-continuity-5.1.4.tgz> --ignore-scripts --no-audit --no-fund
+npm install <path-to-theseus-whale-dsh-continuity-5.1.11.tgz> --ignore-scripts --no-audit --no-fund
 ```
 
 Do not use `npm update`, `latest`, `--force`, or `--legacy-peer-deps` to bypass an error. Keep a Cordis patch row whose stable `id` is `dsh-continuity` when its `name` is `@theseus-whale/dsh-continuity`; that id is not a second package reference.
@@ -34,7 +34,7 @@ After installation, inspect the profile dependency, lockfile, `dsh.profile.bundl
 
 - exactly one `@theseus-whale/dsh-continuity` dependency and bundle reference;
 - no unscoped `dsh-continuity` dependency or bundle reference;
-- installed `package.json` name `@theseus-whale/dsh-continuity` and version `5.1.4`;
+- installed `package.json` name `@theseus-whale/dsh-continuity` and version `5.1.11`;
 - no duplicate factory registration or bundle execution;
 - only `@theseus-whale/dsh-continuity/client.js` requested by the client.
 
@@ -44,7 +44,7 @@ Keep any obsolete directory in a backup until the profile and lockfile are clean
 
 Cold-start DSH before enabling memory or running a probe. Verify:
 
-1. One Continuity plugin, version `5.1.4`, with the engine mounted.
+1. One Continuity plugin, version `5.1.11`, with the engine mounted.
 2. One visible schema each for `memory_recall`, `memory_related`, `memory_rebuild`, `memory_correction`, `memory_forget`, `memory_restore`, `read_seq_range`, and `read_raw_chunk` where the Continuity preset is active.
 3. The panel opens and shows the tool catalog plus Recall τ, Cue τ, and Cue δ.
 4. Call each visible Continuity tool with `{ action: "help" }`; it returns the tool module's Chinese usage text without session/provider/embedder access or writes. Confirm the panel catalog is generated from observed schemas and shows the same help and actual parameter names.
@@ -136,7 +136,9 @@ This guard covers only plugin-derived messages and does not gate the real user o
 
 | Starting point | New-memory action |
 |---|---|
-| 5.0.x or older, enabling 5.1.4 citation memory | One explicit full rebuild from completed folds and raw natural turns. |
+| 5.0.x or older, enabling 5.1.11 citation memory | One explicit full rebuild from completed folds and raw natural turns. |
+| 5.1.1–5.1.4 memory (generation prompt v28) | One explicit full rebuild to obtain v31 Topic / Fact content; older jobs report `incompatible-job` and must not be resumed. |
+| 5.1.5 or later on compatible `citation-shadow/v2` | Normally no rebuild; follow that release's notes. |
 | Installing code without enabling new memory | No rebuild; stop after cold-start acceptance. |
 | Changing recall / cue thresholds only | No rebuild. |
 | Routine read-side patch on compatible `citation-shadow/v2` | Normally no rebuild; follow that patch's release notes. |

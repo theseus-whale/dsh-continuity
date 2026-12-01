@@ -55,7 +55,7 @@ The following is the recommended starting point for a new citation-only installa
 
 The absolute local model directory must provide the required `Xenova/bge-small-zh-v1.5` files, including `config.json`, tokenizer files, and `onnx/model_quantized.onnx`. Model weights are never bundled. See [MODEL.md](MODEL.md).
 
-The thresholds `0.55 / 0.64 / 0.02` are validation starting points. Recall τ controls manual display filtering; Cue τ and Cue δ control automatic-cue acceptance. They are independent and are not universal quality guarantees.
+The thresholds `0.55 / 0.64 / 0.02` are validation starting points. Recall τ gates the best manual-recall candidate; Cue τ and Cue δ control automatic-cue acceptance. They are independent and are not universal quality guarantees.
 
 `record-only` logs hypothetical cue decisions with no automatic context delivery. It is the required mode for initial rebuild, retrieval, and cue-sample acceptance.
 
@@ -118,7 +118,7 @@ The observer consumes a summary already returned by Host compaction and makes no
 
 ## Legacy fullseed compatibility
 
-The older fullseed fields remain for installations that intentionally retain legacy behavior; they are not the 5.1.0 Topic / Fact main chain:
+The older fullseed fields remain for installations that intentionally retain legacy behavior; they are not the Topic / Fact main chain:
 
 ```json
 {
@@ -141,7 +141,7 @@ For a new citation-only installation, keep both legacy worker switches false. Pr
 
 ## Rebuild and storage boundary
 
-A 5.0.x fullseed summary cannot be used directly as a 5.1.0 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
+A 5.0.x fullseed summary cannot be used directly as a 5.1.11 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
 
 The rebuild writes only beneath the authorized session's `turn-ping/citation-shadow` area and preserves raw events and legacy bases. After complete verification it enables the independent citation state for recall and cue; it does not activate a legacy fullseed base.
 

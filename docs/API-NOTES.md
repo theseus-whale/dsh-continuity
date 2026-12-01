@@ -1,4 +1,4 @@
-# API notes — 5.1.4
+# API notes — 5.1.11
 
 ## Web routes
 
@@ -51,7 +51,7 @@ read_raw_chunk({ chunkId, byteOffset?, maxBytes? })
 
 ## Recall/cue presentation
 
-Citation recall and cue headers include measured `performance.now()` elapsed time in seconds with two decimals; if timing is unavailable they say it was not recorded rather than displaying zero. Cue decisions also persist `elapsedMs`. Hit and no-hit recall output use the same header and short footer. The footer names only `memory_rebuild`, `memory_recall`, `memory_related`, `read_seq_range`, `memory_correction`, `memory_forget`, and `memory_restore`, and directs the caller to `action="help"`; full tutorials are not repeated after every retrieval.
+Citation recall and cue headers include measured `performance.now()` elapsed time in seconds with two decimals; if timing is unavailable they say it was not recorded rather than displaying zero. Cue decisions also persist `elapsedMs`. Hit and no-hit recall output use the same header and short footer. The footer names only `memory_rebuild`, `memory_recall`, `memory_related`, `read_seq_range`, `memory_correction`, `memory_forget`, and `memory_restore`, and directs the caller to `action="help"`; full tutorials are not repeated after every retrieval. Recall and cue rank by equal-weight hybrid by default (`rankBy: hybrid`, `hybridWeight: 0.5`, `topicWeight: 0.35`; cue uses `cueRankBy` / `cueHybridWeight`); Recall τ applies to the best candidate only, and the fact-hit footer adds a TOP 5 evidence list with score, cosine, and bm25.
 
 ## Citation-shadow storage and forgetting flags
 

@@ -7,7 +7,7 @@ panel never writes indexes or raw records, calls a provider, or approves a migra
 ## Memory thresholds
 
 `/dsh-continuity/memory-settings.json` exposes independent slider + numeric-input
-controls for Recall τ (manual recall display filtering), Cue τ (automatic injection
+controls for Recall τ (minimum score for the best manual-recall candidate), Cue τ (automatic injection
 minimum score), and Cue δ (automatic injection minimum top1-minus-top2 margin).
 Recall has no δ control. Cue's internal 0.55 presentation prefilter is fixed and
 does not follow Recall τ.

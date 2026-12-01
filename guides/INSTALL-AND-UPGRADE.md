@@ -1,0 +1,492 @@
+# DSH Continuity 5.1.11 安全自安装与升级指南
+
+适用于🐋在本机安装、升级或回滚 Continuity。目标是：**任何时刻最多只有一个 Continuity 包、一个 Host 引用和一个客户端入口被加载；记忆格式升级与代码安装分开验收。**
+
+本次目标版本与安装包：
+
+```text
+@theseus-whale/dsh-continuity@5.1.11
+theseus-whale-dsh-continuity-5.1.11.tgz
+```
+
+## 5.0.x → 5.1.11：这次变了什么
+
+群友上一次拿到的是 5.0.10。5.1.x 换了记忆主体：**从逐块单行摘要（legacy fullseed）改为 Topic + Fact + 原始轮引用（`citation-shadow/v2`）**，旧 fullseed 索引不能直接变成新 Topic / Fact。因此：**从 5.0.x 升级并继续使用记忆，必须做一次全量 rebuild**；只装包、不启用新记忆则不需要。生成 prompt 在 5.1.5 定为 v31，之后没有再变；5.1.1–5.1.4 生成的记忆同样是旧 prompt（v28）的结果，升级后也要重建一次。各版本变化如下：
+
+| 版本 | 变化 | 对升级的影响 |
+|---|---|---|
+| 5.1.0 | 记忆主体改为 Topic + Fact + 原始轮引用（`citation-shadow/v2`）；`memory_rebuild` 做一次全量重建；选择 Continuity 预设时自动登记当前 session | **5.0.x 用户必须全量 rebuild** |
+| 5.1.1 | 显式 Fact 删除与 forgotten 语义排除（已被 5.1.2 的软遗忘取代） | 已被后续版本覆盖 |
+| 5.1.2 | `memory_correction` 只负责修正；删除改为独立的 `memory_forget`（软遗忘一条 Fact 或整个 Topic 及其成员） | 工具表多一个工具；旧脚本里的 `action: delete` 不再存在 |
+| 5.1.3 | 新增 `memory_restore`（先 `search` 再 `restore`，两阶段恢复软遗忘内容） | 工具表再多一个工具 |
+| 5.1.4 | 每个工具有统一的中文 HELP，全部支持 `action="help"`；输出头显示真实检索耗时；页脚改为紧凑索引 | 验收以 `action="help"` 返回的文本为准 |
+| 5.1.5 | 生成 prompt 升到 **v31**（Topic／Fact 改为最小充分命题、保留本质特征词、禁止自报统计）；Recall 展示从最多 3 条改为最多 4 条（最高分前 2 条 ＋ 分数带内最早／最晚各 1 条） | **从 5.1.1–5.1.4 升级需要全量 rebuild**；展示层仅是呈现变化 |
+| 5.1.6／5.1.7 | 重建：Facts 结构错误带反馈重试；预算复核无效时保留原始 Facts；Topic 超限重试后以 `complete-with-review` 放行；全部折验证后一次原子提交 | 重建更稳，提交前失败不再留下部分写入 |
+| 5.1.8 | **默认检索改为 cosine 与 BM25 等权 hybrid**；Recall τ 只判定最佳候选；help 要求 query 保留完整原句 | **老 overlay 必须手动迁移五个字段**（见 7.1），否则仍是旧的纯 cosine／0.9 配置 |
+| 5.1.9／5.1.10 | 删除 39 个从任何运行时入口都不可达的旧实验模块与 mood 运行路径；恢复 `./memory/pre-turn` 导出，公开接口与 5.1.1 相同 | 无配置变化；`mood.jsonl` 等旧文件不再增长，数据保留 |
+| 5.1.11 | 文档刷新：README／INSTALL／API 说明更新到当前事实；包内附带 4 份指南；面板阈值提示文字修正 | 无代码行为变化 |
+
+必须退役的旧包名：
+
+```text
+dsh-continuity
+```
+
+## 先看这里：这次为什么需要 rebuild
+
+5.1.11 的记忆主体是 **Topic + Fact + 原始轮引用**，不是 5.0.x 的逐块单行摘要。旧 fullseed 索引不能直接变成新 Topic / Fact，因此：
+
+| 当前情况 | 代码安装后是否需要全量 rebuild | 说明 |
+|---|---:|---|
+| 4.12.9／5.0.x → 5.1.11，并继续使用新记忆 | **需要** | 从当前 session 的原始历史生成 citation-shadow/v2；旧 fullseed 保留作回滚，不手改旧 JSON |
+| 只安装包，不启用新记忆 | 不需要 | 终点是冷启动验收，不自动 probe／start |
+| 只修改 recall／cue 阈值或规则文件 | 不需要 | 这些不是记忆格式变更 |
+| 5.1.1–5.1.4（生成 prompt v28）→ 5.1.11 | **需要** | 生成 prompt 已升到 v31；旧 state 可读但内容是旧 prompt 的结果；旧 job 为 `incompatible-job`，走 probe → 新 start，不 resume |
+| 5.1.5 及以后（已是 v31）→ 5.1.11 | 不需要 | 不改存储格式与生成 prompt；从 5.1.7 或更早升级还需迁移 7.1 的五个 hybrid 字段 |
+| 实验 shadow → 正式 5.1.11 | 不承诺直接续用旧 job | 先核对 schema、promptVersion 和 active state；旧 running／failed job 不得盲目 resume |
+
+**“5.0.x 升级后需要 rebuild”指新记忆启用流程，不是每轮维护，也不是每次启动都重建。**重建期间由🐋持续值守，完整流程见《Memory-Rebuild-5.1.11-安全操作与值守指南》。
+
+---
+
+## 一、不可违反的规则
+
+1. **先完整关闭，再修改安装。**关闭所有使用该 profile 或同一 `.dsh` 数据目录的 DSH、Harness 和 Host 进程；不在运行中覆盖 `node_modules`。
+2. **先备份，再改动。**备份 profile 和 `~/.dsh/continuity`；绝不删除原始 session、历史、旧索引、`rules.md` 或 `habits.md`。
+3. **先检查旧 job。**已有 `queued / running / cancelling` 重建时，不升级、不并发 start；先按重建指南处理到明确终态。
+4. **只使用指定包。**使用审核过的本地 `.tgz`；禁止 `npm update` 和 `latest`。
+5. **只允许新包名。**依赖、lockfile、profile bundles 和前端请求中不得再出现旧 `dsh-continuity`。
+6. **一次只改一层。**不要同时升级插件、改 provider、换模型、改鉴权和调阈值。格式升级所需的 rebuild 单独作为下一阶段。
+7. **安装成功不等于记忆升级成功。**冷启动验收通过后才能 probe；新记忆必须通过 rebuild 与原文回读验收。
+8. **异常即停。**重复插件、版本不符、工具重复、Host 服务缺失、401、非法引用时，不反复重装或重建。
+9. **不发布、不推送。**自安装不包含 `npm publish`、git commit 或 git push。
+10. **不泄露凭据。**不把 API Key 写入 overlay、日志或截图；provider 凭据由 DSH 自己管理。
+11. **不无差别杀进程。**只关闭确认属于相关 DSH／Host 的进程，不对全部 `node.exe` 强制结束。
+
+### 🐋的执行边界
+
+如果🐋运行在待升级的 DSH 内，它不能亲自完成“关闭自己 → 离线安装 → 冷启动”的全过程：
+
+1. 🐋完成只读预检、备份和命令准备。
+2. 用户或独立外部执行器关闭 DSH 并完成离线切换。
+3. 冷启动后，🐋继续做唯一性、版本、工具、面板和功能验收。
+4. 不启动无人监督的后台安装进程冒充安全自动化。
+
+---
+
+## 二、准备变量
+
+以下使用 Windows PowerShell。替换为本机真实路径，并在同一个 PowerShell 窗口执行：
+
+```powershell
+$ProfileRoot = 'C:\Users\<你的用户名>\.dsh\profiles\desktop'
+$Package = 'C:\path\to\theseus-whale-dsh-continuity-5.1.11.tgz'
+$ExpectedVersion = '5.1.11'
+
+if (-not (Test-Path -LiteralPath $ProfileRoot -PathType Container)) {
+  throw "Profile 不存在：$ProfileRoot"
+}
+if (-not (Test-Path -LiteralPath $Package -PathType Leaf)) {
+  throw "安装包不存在：$Package"
+}
+Set-Location -LiteralPath $ProfileRoot
+```
+
+确认当前目录确实是 DSH profile：
+
+```powershell
+Get-Location
+Get-Content -Raw -LiteralPath (Join-Path $ProfileRoot 'package.json') |
+  ConvertFrom-Json |
+  Select-Object -ExpandProperty dsh
+```
+
+没有 DSH profile 配置就停止，不在源码目录、桌面或用户根目录试装。
+
+---
+
+## 三、安装前预检与备份
+
+### 3.1 记录当前包和引用
+
+```powershell
+npm ls dsh-continuity @theseus-whale/dsh-continuity --all
+```
+
+`npm ls` 在包缺失或依赖异常时可能返回非零；保留输出，不用反复安装覆盖现场。
+
+```powershell
+node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));console.log(JSON.stringify({dependencies:p.dependencies,devDependencies:p.devDependencies,bundles:p.dsh?.profile?.bundles},null,2))"
+```
+
+检查：
+
+- 新旧包名是否同时存在；
+- `dsh.profile.bundles` 是否重复引用；
+- 是否有 `file:` 指向旧 tgz 或实验源码；
+- 是否有嵌套副本；
+- 是否存在 `@local/*-lab`、preset probe 等测试插件。它们不是 Continuity 5.1.11 的组成部分，不能用其输出替代正式工具验收。
+
+### 3.2 检查旧重建任务
+
+在每个已授权、准备升级的 session 中调用：
+
+```text
+memory_rebuild({ action: "status" })
+```
+
+- `none / complete / complete-with-review / failed / cancelled / interrupted`：记录 jobId 和状态，不自动处理旧 failed／interrupted。
+- `queued / running / cancelling`：停止升级流程，先按重建指南处理；不得通过重启或覆盖包“清掉”任务。
+
+### 3.3 核对安装包哈希
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath $Package
+```
+
+与本次发布随附的 `SHA256SUMS.txt` 对照。哈希不一致就停止，不使用另一个 shadow 包的哈希代替。
+
+### 3.4 完整关闭后备份
+
+```powershell
+$Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$Backup = Join-Path $env:USERPROFILE "DSH-continuity-backups\$Stamp"
+$ContinuityHome = Join-Path $env:USERPROFILE '.dsh\continuity'
+
+New-Item -ItemType Directory -Path $Backup -Force | Out-Null
+Copy-Item -LiteralPath $ProfileRoot -Destination (Join-Path $Backup 'profile') -Recurse -Force
+if (Test-Path -LiteralPath $ContinuityHome -PathType Container) {
+  Copy-Item -LiteralPath $ContinuityHome -Destination (Join-Path $Backup 'continuity') -Recurse -Force
+}
+Write-Host "备份位置：$Backup"
+```
+
+备份未完成、空间不足或复制报错时停止。保留备份目录，不覆盖上一次已知良好备份。
+
+---
+
+## 四、干净升级
+
+### 4.1 移除旧包名
+
+在已关闭 DSH 的 profile 根目录执行：
+
+```powershell
+Set-Location -LiteralPath $ProfileRoot
+npm uninstall dsh-continuity --ignore-scripts --no-audit --no-fund
+```
+
+检查 profile `package.json`，确保旧引用不存在：
+
+```text
+dependencies.dsh-continuity
+devDependencies.dsh-continuity
+dsh.profile.bundles 中的 dsh-continuity
+```
+
+不要误删 `@theseus-whale/dsh-continuity`。
+
+`cordis.patch.yml` 中下面的写法正常：
+
+```yaml
+- id: dsh-continuity
+  name: '@theseus-whale/dsh-continuity'
+```
+
+`id` 是稳定 patch 行标识，不能为了“看起来对齐”而修改它。
+
+### 4.2 安装唯一的新包
+
+```powershell
+npm install "$Package" --ignore-scripts --no-audit --no-fund
+```
+
+不要添加 `--force`，不要用 `--legacy-peer-deps` 绕过错误。出现 peer dependency 错误时保留完整输出并停止。
+
+### 4.3 保证 profile 只引用 scoped 包
+
+`dsh.profile.bundles` 应恰好包含一次：
+
+```text
+@theseus-whale/dsh-continuity
+```
+
+若安装器没有修正该字段，先确认备份，再只编辑这一处引用；不修改 overlay 或会话数据。
+
+---
+
+## 五、启动前硬性验收
+
+### 5.1 引用唯一
+
+```powershell
+node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));const bundles=p.dsh?.profile?.bundles??[];const deps={...p.dependencies,...p.devDependencies,...p.optionalDependencies};if(Object.hasOwn(deps,'dsh-continuity')||bundles.includes('dsh-continuity'))throw Error('旧 dsh-continuity 仍存在');if(!Object.hasOwn(deps,'@theseus-whale/dsh-continuity'))throw Error('新 scoped 依赖缺失');if(bundles.filter(x=>x==='@theseus-whale/dsh-continuity').length!==1)throw Error('新 scoped bundle 必须恰好出现一次');console.log('profile package identity: OK')"
+```
+
+### 5.2 实际版本正确
+
+```powershell
+$env:EXPECTED_VERSION = $ExpectedVersion
+node -e "const fs=require('fs');const path=require('path');const file=path.join('node_modules','@theseus-whale','dsh-continuity','package.json');const p=JSON.parse(fs.readFileSync(file,'utf8'));if(p.name!=='@theseus-whale/dsh-continuity')throw Error('包名错误：'+p.name);if(p.version!==process.env.EXPECTED_VERSION)throw Error('版本不符：'+p.version);console.log(p.name+'@'+p.version)"
+```
+
+```powershell
+npm ls dsh-continuity @theseus-whale/dsh-continuity --all
+```
+
+### 5.3 旧目录不直接删除
+
+```powershell
+$LegacyDir = Join-Path $ProfileRoot 'node_modules\dsh-continuity'
+if (Test-Path -LiteralPath $LegacyDir) {
+  Write-Host "仍存在旧目录：$LegacyDir"
+}
+```
+
+只有 profile 与 lockfile 已无旧引用时，才把残留目录移动到备份：
+
+```powershell
+if (Test-Path -LiteralPath $LegacyDir) {
+  Move-Item -LiteralPath $LegacyDir -Destination (Join-Path $Backup 'legacy-dsh-continuity')
+}
+```
+
+---
+
+## 六、第一次冷启动：只验收安装
+
+完整冷启动，不用热更新代替。依次检查：
+
+1. 插件列表只有一个 Continuity，版本为 `5.1.11`。
+2. Cordis 树只有一个 Continuity 实例，引擎正常挂载。
+3. 工具目录中以下工具各出现一次：
+   - `memory_recall`
+   - `memory_related`
+   - `memory_rebuild`
+   - `memory_correction`
+   - `memory_forget`
+   - `memory_restore`
+   - `read_seq_range`
+   - `read_raw_chunk`
+4. 面板可打开，“工具汇总”和 Recall τ／Cue τ／Cue δ 三项阈值可见。面板上 Cue τ 的提示文字目前仍写“hybrid 0.90”，这是过期文案，实际权重以 overlay 的 `cueHybridWeight` 为准。再调用一次 `memory_recall({ action: "help" })`：返回文本应包含“默认将 cosine 与 BM25 等权融合”“最多 4 条”“保留当前完整原句”，这是 5.1.8 以后的说明；若仍是旧文本，说明加载的不是 5.1.11。
+5. 控制台没有：
+   ```text
+   duplicate factory registration
+   bundle executed twice without invalidate
+   ```
+6. Network 只请求：
+   ```text
+   @theseus-whale/dsh-continuity/client.js
+   ```
+   不得同时请求旧 `dsh-continuity/client.js`。
+7. 未授权 session 不出现 Continuity memory cue、Rule Cue、history-map 或规则／习惯 carrier。
+8. `runtime-context`、`skill-catalog`、`time-context` 是 DSH 基础上下文，不误判为 Continuity。
+
+任何一项失败：停止，不进入 overlay 启用或 rebuild。
+
+`session_log` 是只读会话日志辅助工具，不是 Topic／Fact 记忆主链；`memory_search` 不是本包工具。如果其他插件提供 `memory_search`，验收正式 recall 时要识别其来源并隔离干扰，不能用它代替 `memory_recall`。
+
+---
+
+## 七、启用 citation 记忆的安全配置
+
+公开默认仍为 off。完成安装与冷启动验收后，在目标会话选择 Continuity，Host 会**自动把当前 sessionId 合并进两份 overlay 的 `sessionIds`，并同步更新运行中的 allowlist**，不需要额外确认、手动编辑 JSON 或再次重启。重复选择是幂等的；只修改 `sessionIds`，其他配置与 citation state 不变。
+
+仅当两份 overlay 都已 `enabled: true` 时自动授权；`sessionIds: []` 也可用于首次启用。缺文件、disabled 或 `autoEnroll: false` 时保持 off。第二份写入失败会回滚第一份。以下是用于理解配置和必要人工核对的示例；只有手工修改 overlay 时才需要备份并冷启动，不要把真实 session ID、模型路径或凭据写入分享包。
+
+### 7.1 `local/memory-resonance.json`
+
+以下是**新装或转入 citation-only**的最小示例。已有 overlay 先备份，再逐项合并，不整段覆盖无关配置：
+
+```json
+{
+  "enabled": true,
+  "mode": "opt-in",
+  "boundaries": {
+    "allowDefaultEnable": true,
+    "allowLiveInjection": false
+  },
+  "provider": "deepseek-official",
+  "model": "deepseek-flash",
+  "embeddingModel": "<绝对本地模型目录>",
+  "sessionIds": ["<当前 session ID>"],
+  "fullseedEnqueue": false,
+  "fullseedWorker": false,
+  "citationShadow": {
+    "enabled": true,
+    "cueEnabled": true,
+    "cueMode": "record-only",
+    "rankBy": "hybrid",
+    "hybridWeight": 0.5,
+    "topicWeight": 0.35,
+    "cueRankBy": "hybrid",
+    "cueHybridWeight": 0.5,
+    "recallTau": 0.55,
+    "calibration": {
+      "status": "un-calibrated",
+      "tau": 0.64,
+      "delta": 0.02
+    }
+  }
+}
+```
+
+说明：
+
+- `sessionIds` 必须显式列出，不会自动扩展到所有会话。
+- 初次升级关闭 legacy fullseed worker，避免旧逐轮摘要与新管线并行写入。
+- `allowLiveInjection: false` 与 `record-only` 用于重建和检索验收；此时只记录 cue，不向模型上下文自动注入。
+- 本地 BGE 目录必须包含 `config.json`、`tokenizer.json`、`tokenizer_config.json`、`onnx/model_quantized.onnx`；模型权重不随包提供。
+- `provider` 与 `model` 使用 DSH Host 已有配置；不添加 `credentials`、endpoint 或插件专用 API Key。
+- `0.55 / 0.64 / 0.02` 是当前验证起始值，不是所有会话永久最优值。先保留，完成样本评测后再调。
+- **从 5.1.7 或更早版本升级：**已有 overlay 里显式写的 `rankBy`、`hybridWeight`、`topicWeight`、`cueRankBy`、`cueHybridWeight` 会覆盖包默认值，升级包不会替你改。先备份，再只把这五个字段改成上面的值（手动 Recall 与自动 Cue 都改为等权 hybrid：`rankBy = "hybrid"`、`hybridWeight = 0.5`、`topicWeight = 0.35`、`cueRankBy = "hybrid"`、`cueHybridWeight = 0.5`），其余配置原样保留，改完冷启动。未迁移的表现是短关键词查询仍像旧版一样漏掉已知记忆。迁移字段本身不需要 rebuild（但 5.1.1–5.1.4 用户的全量 rebuild 是另一件必做的事，见前表），也不要靠调低 Recall τ 补救。
+
+### 7.2 `local/unified-fold.json`
+
+需要后续压缩折自动进入新记忆时，配置同一 session 与模型：
+
+```json
+{
+  "enabled": true,
+  "sessionIds": ["<当前 session ID>"],
+  "providerId": "deepseek-official",
+  "model": "deepseek-flash",
+  "embeddingModel": "<绝对本地模型目录>",
+  "citationShadow": {
+    "enabled": true,
+    "embeddingModel": "<绝对本地模型目录>"
+  }
+}
+```
+
+observer 消费 Host 已返回的折叠摘要，不为“想起”额外发起 LLM 调用；它会计算 Fact 与 Topic 向量。没有有效 Topic／引用结构时记录缺口，不把普通摘要伪造成 citation 结果。
+
+修改 overlay 后再次冷启动，检查面板 recent error 与：
+
+```text
+~/.dsh/continuity/gate-errors.jsonl
+~/.dsh/continuity/turn-ping-prestep-debug.jsonl
+```
+
+Host rebuild service、provider、embedder 或 sessionQuery 任一不可用，都先修安装与配置，不用 probe 反复试探。
+
+---
+
+## 八、进入重建与最终启用
+
+从 5.0.x 升级并启用新记忆，或从 5.1.1–5.1.4（v28）升级到 5.1.11 时，按《Memory-Rebuild-5.1.11-安全操作与值守指南》执行一次全量重建：
+
+```text
+status
+→ probe 一次并检查 Topic / Fact / references
+→ start 一次
+→ 同一 jobId 值守
+→ complete 或 complete-with-review 的字段验收
+→ active citation state 验收
+→ recall → related → read_seq_range 闭环
+→ record-only cue 样本验收
+→ 再决定是否开启 live injection
+```
+
+不要再用旧指南的 `formatErrors`、`completedChunks`、`totalChunks`、`liveBaseId` 或“单行第三人称摘要”作为 5.1.11 验收条件。
+
+### 开启自动 cue 的额外条件
+
+只有在重建、检索和 record-only 样本均已验收后，才为明确 session 开启：
+
+```json
+{
+  "boundaries": {
+    "allowLiveInjection": true
+  },
+  "citationShadow": {
+    "cueMode": "live",
+    "liveSessionIds": ["<当前 session ID>"],
+    "calibration": {
+      "status": "ready",
+      "tau": 0.64,
+      "delta": 0.02
+    }
+  }
+}
+```
+
+`wouldInject` 是质量决策，`injected` 是 hook 实际投递，两者不能混为一谈；日志有记录也不等于 provider 请求一定包含该消息。阈值面板只修改 Recall τ、Cue τ、Cue δ，不会替用户开启 live。
+
+---
+
+## 九、故障分诊
+
+### 两个 Continuity／duplicate factory registration
+
+检查新旧包名、profile bundles、lockfile、嵌套依赖和两条 `client.js` 请求。不要通过删除记忆数据解决。
+
+### 401
+
+这是 DSH provider 鉴权问题。检查 DSH 自己的 provider 和凭据；不删插件、不重建、不分享 API Key。
+
+### 引擎未挂载／工具缺失／Host rebuild service unavailable
+
+先确认实际包名、版本、Host peer、overlay 和启动日志；查看面板 recent error 与 `gate-errors.jsonl`。`tgz` 存在不等于 Host 服务已注册。
+
+### rebuild 前 recall 仍走旧结果
+
+5.0.x 旧 fullseed 可以在过渡阶段保留。完成新重建前，不把 legacy 命中当成 5.1.11 验收；新 citation state 启用后，recall 应为 citation-only，错误不得静默回退 legacy。
+
+### 未授权 session 出现记忆
+
+区分当前新增注入、旧原文残留、共用 `.dsh`／profile／Host，以及 DSH 基础上下文。没有原始事件与加载路径证据，不归因为跨实例注入，也不删除历史。
+
+### 短关键词查询找不到已知记忆，或 Recall 像旧版一样漏
+
+5.1.8 起默认检索是等权 hybrid，但老 overlay 里显式写的 `rankBy`、`hybridWeight`、`topicWeight`、`cueRankBy`、`cueHybridWeight` 会覆盖包默认值。按 7.1 只迁移这五个字段（手动 Recall 与自动 Cue 都改为 `hybrid`／`0.5`，`topicWeight = 0.35`），其余配置不动，冷启动后用一句完整原句再试。不要为此 rebuild，也不要先调低 Recall τ。
+
+### 测试工具干扰验收
+
+`memory_search` 来自独立插件，不属于 Continuity 5.1.11。若模型绕过 `memory_recall` 使用它，先记录工具来源；备份后停用对应测试插件并冷启动，不删除其他插件源码或共享数据。
+
+---
+
+## 十、安全回滚
+
+1. 完整关闭相关 DSH／Harness／Host。
+2. 保留故障现场、job、attempts 和日志，另存当前 profile；不覆盖最初备份。
+3. 只从已知良好备份恢复 profile 的 `package.json`、lockfile 和对应 `node_modules`。
+4. 若回滚到旧包名时代，最终仍只能有一个包和一个 bundle 引用。
+5. 不删除 `.dsh/continuity`、原始 session、旧 fullseed 或 citation state。
+6. 代码回滚与记忆 state 回滚是两件事；已激活 citation state 的恢复交给熟悉存储布局的人处理，不手改 `state.json` 或 `job.json`。
+7. 完整冷启动，重新执行第六节全部验收。
+
+禁止把“再装一个旧版覆盖上去”当作回滚。
+
+---
+
+## 十一、🐋报告模板
+
+```text
+目标版本：5.1.11
+安装包路径：
+SHA-256：
+ProfileRoot：
+备份路径：
+旧 job 状态：
+关闭的 DSH／Host：
+发现的旧包名及引用：
+启动前唯一性检查：
+冷启动插件数量与版本：
+client.js 请求：
+控制台错误：
+引擎与工具状态：
+overlay 启用范围：
+本地 BGE 检查：
+任务终点：仅安装／安装并升级记忆
+probe：未运行／结果与 foldId
+rebuild jobId 与最终状态：
+active citation state：formatVersion / checkpoint / folds
+recall → related → read_seq_range：
+cue：record-only／live，阈值与实际 decision
+内容审查项与剩余质量问题：
+异常与证据：
+```
+
+没有对应检查输出时，不写“应该好了”。只完成安装时不宣称新记忆已升级；只有重建与原文闭环完成后，才报告 5.1.11 记忆可用。

@@ -8,7 +8,7 @@ import { createMemoryRestoreTool } from '../src/citation/memory-restore-tool.mjs
 
 const read = name => fs.readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
-test('5.1.10 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
+test('5.1.11 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
   const pkg = JSON.parse(read('package.json'));
   const readme = read('README.md');
   const install = read('INSTALL.md');
@@ -23,14 +23,14 @@ test('5.1.10 docs, co-located help, short retrieval guidance, and dynamic panel 
   const host = read('src/index.mjs');
   const presentation = read('src/citation/presentation.mjs');
 
-  assert.equal(pkg.version, '5.1.10');
-  assert.match(readme, /dsh-continuity 5\.1\.4/);
+  assert.equal(pkg.version, '5.1.11');
+  assert.match(readme, /dsh-continuity 5\.1\.11/);
   assert.match(readme, /citation-shadow\/v2/);
   assert.match(readme, /forgotten\.json/);
   assert.match(readme, /one additional fold-local Host call/);
   assert.match(readme, /action: "help"/);
   assert.match(readme, /actual observed Host schemas/);
-  assert.match(install, /Install and operate 5\.1\.4/);
+  assert.match(install, /Install and operate 5\.1\.11/);
   assert.match(install, /targetType: "fact"/);
   assert.match(install, /action: "search"/);
   assert.match(install, /Restoration itself does not require rebuild/);
@@ -77,6 +77,13 @@ test('5.1.10 docs, co-located help, short retrieval guidance, and dynamic panel 
   assert.match(presentation, /CITATION_TOOLS_GUIDANCE = 'Tools: memory_rebuild, memory_recall, memory_related, read_seq_range, memory_correction, memory_forget, memory_restore；调用工具时传 action="help" 查看该工具说明。'/);
   assert.match(presentation, /回忆了 \$\{\(elapsedMs \/ 1000\)\.toFixed\(2\)\} 秒/);
   assert.match(notes, /Release notes — 5\.1\.4/);
+  assert.ok(pkg.files.includes('guides/*.md'), 'package ships guides/*.md');
+  for (const guide of ['INSTALL-AND-UPGRADE', 'TOOLS-AND-RUNTIME-SELFCHECK', 'MEMORY-REBUILD-OPERATIONS', 'VERIFICATION-REPORT']) {
+    const text = read(`guides/${guide}.md`);
+    assert.ok(text.includes('5.1.11'), `${guide} names 5.1.11`);
+    assert.doesNotMatch(text, /\{\{[A-Z_]+\}\}/, `${guide} has no unrendered placeholder`);
+  }
+  assert.doesNotMatch(client, /hybrid 0\.90|（cosine）/, 'panel hints are current');
   assert.match(notes, /Release notes — 5\.1\.3/);
 });
 

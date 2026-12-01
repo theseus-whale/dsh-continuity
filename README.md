@@ -1,4 +1,4 @@
-# @theseus-whale/dsh-continuity 5.1.4
+# @theseus-whale/dsh-continuity 5.1.11
 
 Continuity is a DSH Host plugin for explicit, session-scoped continuity memory. Public defaults are **off**. A local overlay must name every authorized session; installing the package does not enable retrieval, injection, archival, or rebuilding.
 
@@ -10,20 +10,20 @@ completed Host compaction fold
 → Facts with validated seq / turn references
 → Topic assignment and Topic update
 → separate local-BGE Fact and Topic vectors
-→ memory_recall semantic retrieval
+→ memory_recall hybrid retrieval (equal-weight cosine and BM25)
 → memory_related raw-natural-turn neighbors
 → read_seq_range exact raw evidence
 ```
 
-The persisted format is `citation-shadow/v2`; the production generation prompt is `citation-fold-shadow-v28-topic-steps`. Topics and Facts are locators, not substitutes for the original conversation. `citationShadow`, `citation-shadow`, and related log fields remain stable compatibility names.
+The persisted format is `citation-shadow/v2`; the production generation prompt is `citation-fold-shadow-v31-identity`. Topics and Facts are locators, not substitutes for the original conversation. `citationShadow`, `citation-shadow`, and related log fields remain stable compatibility names.
 
-Normal generation uses `01 Facts → 02 Topic Assignment → 03 Topic Update`. A Facts soft-budget overflow receives one bounded review; a remaining overflow is recorded as `fact-budget-exceeded` review evidence rather than silently hidden.
+Normal generation uses `01 Facts → 02 Topic Assignment → 03 Topic Update`, followed by one fold-local forgotten-mapping Host call only when forgotten records exist. A malformed Facts response is retried once with the previous error and output; a Facts soft-budget overflow receives one bounded review, and an invalid review keeps the original Facts (`fact-budget-review-invalid`); a remaining overflow is recorded as `fact-budget-exceeded` review evidence rather than silently hidden. A Topic assignment over the limit is retried once and then preserved with `topic-budget-exceeded`. A rebuild validates every fold in memory and commits the active state once, atomically.
 
 ## Tools
 
 | Tool | Current purpose |
 |---|---|
-| `memory_recall` | Semantic Topic / Fact retrieval. Citation mode is citation-only and reports errors explicitly. |
+| `memory_recall` | Hybrid Topic / Fact retrieval (equal-weight cosine and BM25 lexical evidence; a Fact's Topic text counts toward its lexical evidence). Keep the query as the full original sentence. Citation mode is citation-only and reports errors explicitly. |
 | `memory_related` | From a `turnId` or `seq`, rank neighboring **raw natural turns** with independent `before` / `after` bounds. |
 | `read_seq_range` | Read exact raw event text in an inclusive seq range, with an explicit byte limit. |
 | `memory_rebuild` | Probe, start, inspect, cancel, or resume an explicit Host rebuild for the current session. |
@@ -59,7 +59,7 @@ A surviving parent Topic summary may independently retain the meaning of a forgo
 
 Citation recall admits a bounded pool of 48 candidates and displays at most four hits. The two highest-scoring hits always come first, followed by the earliest and latest identities inside the inclusive `[best − 0.04, best]` score band. Duplicate identities collapse without backfilling weaker hits, so an early or late slot that duplicates the top two never displaces them or pulls in a lower-scoring filler.
 
-Topic hits include their member Facts, either inline or through a `topic-bundle/v2` JSON path. Fact hits include the parent Topic and `TopicKey`. The starting display threshold is Recall τ `0.55`; `beforeSeq` can impose a historical boundary. Legacy `cursor` pagination is rejected in citation mode.
+Topic hits include their member Facts, either inline or through a `topic-bundle/v2` JSON path. Fact hits include the parent Topic and `TopicKey`. Recall τ (`0.55` as the starting value) gates only the best candidate; once it passes, the two highest-scoring hits and then the earliest and latest identities in the band are shown. Fact hits end with a TOP 5 evidence list (score, cosine, bm25). `beforeSeq` can impose a historical boundary. Legacy `cursor` pagination is rejected in citation mode.
 
 `citationExpand` remains a compatibility input that expands one or three ranked Fact candidates before the current Topic / Fact presentation. It does not promise atomic-sentence output or a fixed coordinate-only result.
 
@@ -75,21 +75,23 @@ Live delivery requires all of the following: citation runtime enabled, cue enabl
 
 The panel exposes three independent values:
 
-- Recall τ: manual recall display cutoff, starting at `0.55`.
+- Recall τ: minimum score for the best manual-recall candidate, starting at `0.55`.
 - Cue τ: automatic cue minimum score, starting at `0.64`.
 - Cue δ: automatic cue minimum top1-minus-top2 margin, starting at `0.02`.
 
 These are validation starting points, not universal optima. Saving them does not start a rebuild, call a provider, or write raw history.
 
+Manual recall and automatic cue both default to equal-weight hybrid ranking (`rankBy: hybrid`, `hybridWeight: 0.5`, `topicWeight: 0.35`, `cueRankBy: hybrid`, `cueHybridWeight: 0.5`). An overlay written for 5.1.7 or earlier keeps its explicit cosine / 0.9 values until those five fields are migrated; see [INSTALL.md](INSTALL.md).
+
 ## Install and upgrade
 
 ```text
-npm install <path-to-theseus-whale-dsh-continuity-5.1.4.tgz> --ignore-scripts --no-audit --no-fund
+npm install <path-to-theseus-whale-dsh-continuity-5.1.11.tgz> --ignore-scripts --no-audit --no-fund
 ```
 
 Use only the scoped package `@theseus-whale/dsh-continuity`, with one Host bundle and one client entry. See [INSTALL.md](INSTALL.md) for backup, identity checks, cold-start acceptance, configuration, and rollback.
 
-A 5.0.x legacy fullseed summary is not a 5.1.4 Topic / Fact memory. Enabling the new memory after a 5.0.x upgrade requires one explicit full `memory_rebuild` from completed folds and their raw natural turns. Routine code upgrades do not automatically require another rebuild. A rebuild preserves the legacy fullseed base for rollback; after complete validation it writes and enables the independent `citation-shadow/state.json` used by citation recall and cue.
+A 5.0.x legacy fullseed summary is not a 5.1.11 Topic / Fact memory. Enabling the new memory after a 5.0.x upgrade requires one explicit full `memory_rebuild` from completed folds and their raw natural turns. Memory generated by 5.1.1–5.1.4 (prompt v28) also needs one rebuild to obtain v31 Topic / Fact content; 5.1.5 and later share the v31 prompt, and routine code upgrades from there do not require another rebuild. A rebuild preserves the legacy fullseed base for rollback; after complete validation it writes and enables the independent `citation-shadow/state.json` used by citation recall and cue.
 
 ## Automatic session enrollment on preset selection
 
@@ -104,6 +106,17 @@ Installing or cold-starting with disabled overlays still preserves public defaul
 The first **surface** event must be a `system/message`, not necessarily the first event in the raw log. Structural events such as `step/start` may precede it. Continuity's `injectThreadContext`, `ensureHistoryMap`, and first-run onboarding now wait instead of appending their own `user/message` before that protected head exists. A later legal step retries the injection; no pending bootstrap is marked complete.
 
 This is a per-session ordering guard, not a global feature switch and not a requirement that every message be a system message. It applies only to plugin-derived injections, not the actual user or Host events. It does not change recall, related, rebuild, correction, BGE, or the auto-enrollment behavior above.
+
+## Guides
+
+Four Chinese guides ship inside the package under `guides/`:
+
+- [Install and upgrade](guides/INSTALL-AND-UPGRADE.md): cold install, identity checks, overlay migration (the five hybrid fields), rollback.
+- [Tools and runtime self-check](guides/TOOLS-AND-RUNTIME-SELFCHECK.md): what the loaded 5.1.11 toolchain should look like.
+- [Memory rebuild operations](guides/MEMORY-REBUILD-OPERATIONS.md): probe, start, watch, accept; cancellation and recovery.
+- [Verification report](guides/VERIFICATION-REPORT.md): what was and was not verified for this release.
+
+[RELEASE-NOTES.md](RELEASE-NOTES.md) lists every change since 5.1.0. 5.0.x users should read the 5.1.0, 5.1.5, and 5.1.8 entries before upgrading.
 
 ## Host-only generation and storage boundary
 
@@ -121,4 +134,4 @@ npm >=11
 DSH Host supplies the declared peer packages
 ```
 
-The inherited candidate baseline was verified against DSH desktop runtime `0.2.2-rc.3`, Cordis `4.1.0`, and Host peer packages `0.2.2-rc.3`. This is a tested baseline, not a claim of support for every future Host. Formal-package verification is recorded in the accompanying release report; package integrity and structural tests do not prove retrieval answer quality.
+The inherited candidate baseline was verified against DSH desktop runtime `0.2.2-rc.3`, Cordis `4.1.0`, and Host peer packages `0.2.2-rc.3`; 5.1.11 was validated in the real DSH Electron Node environment (DSH 0.2.2-rc.5, Electron 44.7.0) with the citation suite 210/210 and the serial full suite 232/232. This is a tested baseline, not a claim of support for every future Host. Formal-package verification is recorded in the accompanying release report; package integrity and structural tests do not prove retrieval answer quality.
