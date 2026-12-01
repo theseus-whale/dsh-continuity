@@ -27,7 +27,6 @@ import { appendFileSync, existsSync, readFileSync, unlinkSync as fsUnlink, write
 import { readSkillsIndex, skillsForThreads, skillsForKeywords, buildSkillsBlock } from './skills.mjs';
 import { note, topCandidates, scanResults } from './learning.mjs';
 import { detectGroups, nameFromEvidence } from './groups.mjs';
-import { extractMood, parseMoodLog, selectMood, shouldRecord } from './mood.mjs';
 import { trainingMode, autoLearn } from './training.mjs';
 import { needsSkillInjection } from './inject-policy.mjs';
 import {
@@ -95,11 +94,17 @@ import { recordFold } from './folds-store.mjs';
 import { turnPingOnFold } from './turn-ping/registry.mjs';
 import { alignUnifiedFoldEnd, createUnifiedFoldBatch, recoverUnifiedPending, unifiedContentHash } from './fold/unified-fold.mjs';
 import { resolveUnifiedFoldConfig } from './fold/unified-config.mjs';
+import { hasProtectedSystemHead } from './session-format-guard.mjs';
 import { createUnifiedIndexAdapter } from './fold/index-adapter.mjs';
 import { buildTurnsFromEvents as buildUnifiedTurns } from './turn-ping/host.mjs';
 import { createTurnPingStorage, turnPingRoot } from './turn-ping/storage.mjs';
 import { createLlmSummaryProvider, createBgeEmbedder } from './turn-ping/host-adapters.mjs';
+import { createFullseedLlmProvider } from './fullseed/llm-adapter.mjs';
 import { readConfig as readTurnPingConfig } from './turn-ping/config.mjs';
+import { observeCitationFoldSummary } from './citation/observe.mjs';
+import { buildCitationRangePlan } from './citation/fold.mjs';
+import { citationFoldSessionAllowed } from './citation/generate.mjs';
+import { generateTopicCitationSummary } from './citation/topic-steps.mjs';
 import {
   activeCallIds,
   activePinSeqs,
@@ -330,6 +335,25 @@ export class ContinuityEngine extends BaseEngine {
       this.unifiedConfig = readTurnPingConfig({ ...(uf.turnPing ?? {}), enabled: true, mode: 'opt-in', boundaries: { ...(uf.turnPing?.boundaries ?? {}), allowDefaultEnable: true } });
       this.unifiedHome = uf.home ?? continuityHome();
     }
+    this.citationFoldShadow = config.citationFoldShadow ?? this.unifiedFold?.citationShadow ?? null;
+    this.citationFoldHome = this.citationFoldShadow?.home ?? this.unifiedHome ?? continuityHome();
+    this.citationFoldInputs = new WeakMap();
+    this.citationFoldProjections = new WeakMap();
+    if (this.citationFoldShadow?.enabled === true) {
+      const settings = this.citationFoldShadow;
+      const llm = typeof ctx.get === 'function' ? ctx.get('llm') : null;
+      this.citationFoldEmbedder = typeof settings.embedder === 'function'
+        ? settings.embedder
+        : this.unifiedEmbedder ?? createBgeEmbedder({ model: settings.embeddingModel ?? './models/Xenova/bge-small-zh-v1.5' });
+      this.citationFoldProvider = typeof settings.provider === 'function'
+        ? settings.provider
+        : createFullseedLlmProvider({
+          llm,
+          provider: settings.providerId ?? this.unifiedFold?.providerId ?? 'deepseek-official',
+          model: settings.model ?? this.unifiedFold?.model ?? 'deepseek-flash',
+          maxTokens: settings.maxTokens ?? 4096,
+        });
+    }
     /** Last turn whose active/rules line was injected, keyed by agent. */
     this.threadInjectTurn = new WeakMap();
     /** Last skill set injected into a turn, keyed by agent. */
@@ -370,9 +394,6 @@ export class ContinuityEngine extends BaseEngine {
     /** 回查状态持久化在 recheck-state.json，不再放在实例 Map 里。 */
     /** 存提醒：{ [threadId]: { toSeq, turns } } */
     this.segIdle = new Map();
-    /** mood：扫描游标与初始化标记。 */
-    this.moodCursor = 0;
-    this.moodInit = false;
     /** 回正测试：{ [threadId]: { turns, asked } } */
     this.rebuildTurns = new Map();
     /** 归拢提议：已问过的键，避免重复提问。 */
@@ -1467,49 +1488,6 @@ export class ContinuityEngine extends BaseEngine {
     this.learningInit = true;
   }
 
-  /** mood 扫描：从新的 assistant reasoning 里找带情绪的句子，追加到 mood.jsonl（只追加）。 */
-  scanMood(session) {
-    const nodes = session?.surface?.nodes ? [...session.surface.nodes] : [];
-    if (!this.moodInit) {
-      this.moodInit = true;
-      this.moodCursor = Math.max(0, nodes.length - 200);
-    }
-    const from = this.moodCursor;
-    const moodDir2 = join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity');
-    const moodFile = join(moodDir2, 'mood.jsonl');
-    const scanStateFile = join(moodDir2, 'mood-scan-state.json');
-    let cursorSeq = 0;
-    try { cursorSeq = Number(JSON.parse(readFileSync(scanStateFile, 'utf8'))?.lastSeq ?? 0) || 0; } catch { cursorSeq = 0; }
-    let maxSeq = cursorSeq;
-    for (let i = from; i < nodes.length; i += 1) {
-      let ev;
-      try { ev = session.eventAt(nodes[i]); } catch { continue; }
-      if (ev?.seq > maxSeq) maxSeq = ev.seq;
-      // 已处理过的 seq 不再重复追加（重启后重扫也不会重复）
-      if (Number(ev?.seq ?? 0) <= cursorSeq) continue;
-      if (ev?.type !== 'assistant/message') continue;
-      const parts = ev?.data?.message?.content;
-      if (!Array.isArray(parts)) continue;
-      const reasoning = parts.filter((x) => x?.type === 'reasoning').map((x) => x?.text ?? '').join(' ');
-      if (reasoning.length === 0) continue;
-      const hit = extractMood(reasoning);
-      if (hit.markers.length === 0) continue;
-      if (!shouldRecord(hit)) continue;
-      try {
-        appendFileSync(moodFile, JSON.stringify({
-          type: 'mood',
-          seq: ev.seq,
-          at: new Date().toISOString(),
-          markers: hit.markers,
-          excerpt: hit.excerpt,
-          origin: { kind: 'reasoning', by: 'self', at: new Date().toISOString(), markers: hit.markers },
-        }) + '\n', 'utf8');
-      } catch { /* 记不下不影响注入 */ }
-    }
-    this.moodCursor = nodes.length;
-    try { writeFileSync(scanStateFile, JSON.stringify({ lastSeq: maxSeq, at: Date.now() }), 'utf8'); } catch { /* 记不下下次会重复 */ }
-  }
-
   /** 分叉闸：统计“本轮工具回执有没有新内容”。全见过的原文 = 没有新信息。 */
   scanInfo(session) {
     const nodes = session?.surface?.nodes ? [...session.surface.nodes] : [];
@@ -1669,6 +1647,10 @@ export class ContinuityEngine extends BaseEngine {
       return;
     }
     const head = session.eventAt?.(nodes[0]);
+    if (!hasProtectedSystemHead(session)) {
+      finish('returned-protected-head-not-ready');
+      return;
+    }
     const firstHistoryIdx = head?.type === 'system/message' ? 1 : 0;
     const carriers = this.findHistoryMapCarriers(session);
     const front = nodes[firstHistoryIdx] ?? null;
@@ -1779,6 +1761,12 @@ export class ContinuityEngine extends BaseEngine {
   }
 
   async injectThreadContext(agent) {
+    const session = agent?.session;
+    if (session === undefined) return;
+    if (!hasProtectedSystemHead(session)) {
+      logInjectDiag('protected-head-not-ready', { sessionId: session.id });
+      return;
+    }
     // 一次性探针 2：注入时机还能看到什么（inbox / frozenMessages / surface 尾部）。
     if (!this.probe2Written) {
       this.probe2Written = true;
@@ -1880,8 +1868,6 @@ export class ContinuityEngine extends BaseEngine {
         writeFileSync(join(dir, 'probe.json'), JSON.stringify(shape, null, 2), 'utf8');
       } catch { /* 探针失败不影响注入 */ }
     }
-    const session = agent?.session;
-    if (session === undefined) return;
     const turn = Number.isInteger(agent?.lastTurn) ? agent.lastTurn : latestTurnStartSeq(session);
     const key = turn === null ? 'no-turn' : String(turn);
     if (this.threadInjectTurn.get(agent) === key) {
@@ -2256,71 +2242,6 @@ export class ContinuityEngine extends BaseEngine {
         }
       }
     } catch { /* 回正失败不影响注入 */ }
-    // mood：只要有“新的 episode”就念一次（每条只念一次）；没有新东西就安静。
-    try {
-      this.scanMood(session);
-      const moodDir = join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity');
-      const moodFile = join(moodDir, 'mood.jsonl');
-      const epFile = join(moodDir, 'mood-episodes.jsonl');
-      const epStateFile = join(moodDir, 'mood-episode-state.json');
-      const forceFile = join(moodDir, 'mood-force.json');
-      let forced = false;
-      try {
-        const force = JSON.parse(readFileSync(forceFile, 'utf8'));
-        if (force && force.test === true) forced = true;
-        try { fsUnlink(forceFile); } catch { /* 下次还会触发 */ }
-      } catch { /* 没有强制文件 */ }
-      let episode = null;
-      let say = false;
-      try {
-        const rows = readFileSync(epFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
-        let st = { lastIndex: 0, at: 0 };
-        try { st = JSON.parse(readFileSync(epStateFile, 'utf8')); } catch { st = { lastIndex: 0, at: 0 }; }
-        const lastIndex = Number.isInteger(st.lastIndex) ? st.lastIndex : 0;
-        const fresh = rows.slice(lastIndex);
-        // FIFO：有未念过的就念最早那条，游标只前进一格（后面的留着下次）
-        if (fresh.length > 0) {
-          episode = fresh[0];
-          say = true;
-        } else if (forced && rows.length > 0) {
-          episode = rows[rows.length - 1];
-          say = true;
-        }
-        if (say && episode !== null) {
-          const nextIndex = fresh.length > 0 ? lastIndex + 1 : rows.length;
-          writeFileSync(epStateFile, JSON.stringify({ lastIndex: nextIndex, at: Date.now() }), 'utf8');
-          try {
-            appendFileSync(join(moodDir, 'mood-ab.jsonl'), JSON.stringify({
-              at: Date.now(),
-              kind: 'episode',
-              baselineSeq: episode.baselineSeq,
-              label: episode.label,
-            }) + '\n', 'utf8');
-          } catch { /* 记不下不影响注入 */ }
-        }
-      } catch { episode = null; say = false; }
-      if (say && episode !== null) {
-        // 自动头部不再播报心境/痕迹；需要时由人主动查。
-      } else {
-        // 没有 episode 时退回摘句（旧路径，3 小时节流）
-        const gapFile = join(moodDir, 'mood-last-inject.json');
-        let lastAt = 0;
-        try { lastAt = Number(JSON.parse(readFileSync(gapFile, 'utf8'))?.at ?? 0) || 0; } catch { lastAt = 0; }
-        const tooSoon = !forced && Date.now() - lastAt < 3 * 3600 * 1000;
-        if (!tooSoon) {
-          let lines = [];
-          try { lines = readFileSync(moodFile, 'utf8').split('\n').slice(-2000); } catch { lines = []; }
-          const entries = parseMoodLog(lines);
-          const picked = forced ? entries.slice(-2) : selectMood(entries, { quota: 2 });
-          if (picked.length > 0) {
-            for (const one of picked) {
-              try { appendFileSync(moodFile, JSON.stringify({ type: 'injected', seq: one.seq, at: new Date().toISOString() }) + '\n', 'utf8'); } catch { /* 记不下不影响注入 */ }
-            }
-            try { writeFileSync(gapFile, JSON.stringify({ at: Date.now(), seqs: picked.map((p2) => p2.seq) }), 'utf8'); } catch { /* 记不下下次会重复 */ }
-          }
-        }
-      }
-    } catch { /* mood 失败不影响注入 */ }
 
     // 接手三问：save/load 之后的一次性提示（刚醒来的人视角）。
     try {
@@ -2951,6 +2872,25 @@ export class ContinuityEngine extends BaseEngine {
     return result;
   }
 
+  /** Observe the summary already produced by this compaction; never call an LLM. */
+  async observeCitationFold(result, agent, events, start, end) {
+    const settings = this.citationFoldShadow;
+    const sessionId = String(agent?.session?.id ?? '');
+    if (!citationFoldSessionAllowed(settings, this.unifiedFold, sessionId) || !this.citationFoldEmbedder || !result) return null;
+    try {
+      return await observeCitationFoldSummary({
+        root: join(this.citationFoldHome, 'sessions', sessionId, 'turn-ping', 'citation-shadow'),
+        sessionId, foldId: String(result.compactionId ?? `${start}-${end}`),
+        summaryBlocks: result.summary, events, from: start, to: end, checkpoint: Number(end) + 1, availableCutoff: Number(end),
+        projection: this.citationFoldProjections.get(agent) ?? null,
+        embedder: this.citationFoldEmbedder, embedding: settings.embedding ?? undefined,
+      });
+    } catch (error) {
+      this.ctx.logger?.warn?.(`[dsh-continuity] citation fold shadow skipped: ${error?.message ?? error}`);
+      return { status: 'error', error: String(error?.message ?? error), providerCalls: 0 };
+    }
+  }
+
   /**
    * Unified fold. The inherited compactSurfaceRegion transaction still owns
    * compaction/start, summary append, checkpoint replacement, and
@@ -2960,8 +2900,36 @@ export class ContinuityEngine extends BaseEngine {
   async compactRegion(start, end, agent, signal) {
     const uf = this.unifiedFold;
     const sessionId = String(agent?.session?.id ?? '');
+    const citation = this.citationFoldShadow;
+    const citationAllowed = citationFoldSessionAllowed(citation, uf, sessionId)
+      && this.citationFoldProvider && this.citationFoldEmbedder;
+    if (citationAllowed && !this.threadGist.has(agent) && !this.mechanicalNote) {
+      const events = typeof agent.session?.snapshotEvents === 'function' ? agent.session.snapshotEvents() : [];
+      if (uf && (uf.sessionIds === null || uf.sessionIds.has(sessionId))) {
+        const turns = buildUnifiedTurns(sessionId, events);
+        const aligned = alignUnifiedFoldEnd({
+          session: agent.session, sessionId, start, end, events, turns,
+          isBalancedAfter: (session, seq) => toolPairingBalancedAfter(session, seq),
+        });
+        if (!aligned.protectedTurn) end = aligned.end;
+      }
+      this.citationFoldInputs.set(agent, { sessionId, events, start, end });
+      try {
+        // The citation summary is the compaction summary itself: no parallel
+        // per-turn Host summary and no second provider call on the happy path.
+        const result = await super.compactRegion(start, end, agent, signal);
+        await this.observeCitationFold(result, agent, events, start, end);
+        return result;
+      } finally {
+        this.citationFoldInputs.delete(agent);
+        this.citationFoldProjections.delete(agent);
+      }
+    }
     if (!uf || (uf.sessionIds !== null && !uf.sessionIds.has(sessionId)) || this.threadGist.has(agent) || this.mechanicalNote) {
-      return super.compactRegion(start, end, agent, signal);
+      const result = await super.compactRegion(start, end, agent, signal);
+      const events = typeof agent.session?.snapshotEvents === 'function' ? agent.session.snapshotEvents() : [];
+      await this.observeCitationFold(result, agent, events, start, end);
+      return result;
     }
     if (!this.unifiedProvider || !this.unifiedEmbedder) throw new Error('unified fold: provider/embedder unavailable');
     const events = typeof agent.session?.snapshotEvents === 'function' ? agent.session.snapshotEvents() : [];
@@ -2996,6 +2964,7 @@ export class ContinuityEngine extends BaseEngine {
       const result = await super.compactRegion(start, end, agent, signal);
       const commit = await batch.commit(result);
       this.unifiedCommitted.set(agent, { compactionId: result.compactionId, result, commit });
+      await this.observeCitationFold(result, agent, events, start, end);
       return result;
     } catch (error) {
       await batch.fail(error);
@@ -3013,6 +2982,34 @@ export class ContinuityEngine extends BaseEngine {
   async summarize(input, agent, signal) {
     const unified = this.unifiedBatches.get(agent);
     if (unified) return unified.summarize();
+    const citationInput = this.citationFoldInputs.get(agent);
+    if (citationInput) {
+      const { sessionId, events, start, end } = citationInput;
+      const foldId = `fold-${start}-${end}`;
+      const plan = buildCitationRangePlan({ sessionId, events, foldId, from: start, to: end });
+      if (plan) {
+        try {
+          const generated = await generateTopicCitationSummary({
+            provider: this.citationFoldProvider, embedder: this.citationFoldEmbedder, sessionId, foldId, events,
+            sourceView: plan.sourceView, turnDocs: plan.turnDocs, softUnitTarget: plan.softUnitTarget, from: start, to: end,
+            maxAttempts: this.citationFoldShadow.maxAttempts ?? 3,
+            maxTokens: this.citationFoldShadow.maxTokens ?? 4096,
+          });
+          this.citationFoldProjections.set(agent, generated.projection);
+          return {
+            summary: [{ type: 'text', text: generated.text }],
+            provider: generated.response?.provider ?? this.citationFoldShadow.providerId ?? 'deepseek-official',
+            model: generated.response?.model ?? this.citationFoldShadow.model ?? 'deepseek-flash',
+            usage: generated.response?.usage ?? null,
+          };
+        } catch (error) {
+          // A shadow-format failure must not prevent the Host checkpoint. The
+          // ordinary inherited summary is a fallback only, never a second
+          // summary on a successful citation fold.
+          this.ctx.logger?.warn?.(`[dsh-continuity] citation fold ${foldId} failed; using inherited summary: ${error?.message ?? error}`);
+        }
+      }
+    }
     const threadText = this.threadGist.get(agent);
     if (typeof threadText === 'string' && threadText.length > 0) {
       const config = agent?.session?.requestHeader?.()?.config;

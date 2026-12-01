@@ -1,87 +1,124 @@
-# @theseus-whale/dsh-continuity 5.0.6
+# @theseus-whale/dsh-continuity 5.1.4
 
-DSH Host 内的连续性插件。公开默认均为 **off**；只有本地 overlay 中明确列出的会话才会启用记忆共振、轮末归档和统一折叠。
+Continuity is a DSH Host plugin for explicit, session-scoped continuity memory. Public defaults are **off**. A local overlay must name every authorized session; installing the package does not enable retrieval, injection, archival, or rebuilding.
 
-## 当前能力
+## Current memory chain
 
 ```text
-memory resonance    Host-turn summaries/vectors for allowlisted sessions
-memory_recall       LLM 主动调用同一语义共振路径
-memory_rebuild      Host 后台全量重建、补增量、验证并原子激活
-turn-end archival   stable queue + background worker + atomic deltas
-raw write index     canonical events 的即时词法指针，无需模型
-unified fold        精确证据复用，缺失覆盖在折叠时补齐
-exact readback      bounded seq reads and verified raw-chunk reads
-panel               waterlines, model window, runtime and tool catalog
+completed Host compaction fold
+→ raw natural turns from that fold
+→ Facts with validated seq / turn references
+→ Topic assignment and Topic update
+→ separate local-BGE Fact and Topic vectors
+→ memory_recall semantic retrieval
+→ memory_related raw-natural-turn neighbors
+→ read_seq_range exact raw evidence
 ```
 
-## Host-only 模型调用
+The persisted format is `citation-shadow/v2`; the production generation prompt is `citation-fold-shadow-v28-topic-steps`. Topics and Facts are locators, not substitutes for the original conversation. `citationShadow`, `citation-shadow`, and related log fields remain stable compatibility names.
 
-所有摘要请求都在 DSH Host 内通过 `ctx.llm` 发出，并使用宿主配置的 provider/model。`memory_rebuild` 的调用方只提交或控制任务，不逐条编写摘要，不创建子代理或额外会话。
+Normal generation uses `01 Facts → 02 Topic Assignment → 03 Topic Update`. A Facts soft-budget overflow receives one bounded review; a remaining overflow is recorded as `fact-budget-exceeded` review evidence rather than silently hidden.
 
-本包**不包含 Node CLI、独立 DeepSeek transport、external provider module 或 API Key 输入路径**。全量重建使用 shadow staging，补到最新 checkpoint 后才切换 live；失败或取消保留旧索引。
+## Tools
 
-## Public defaults
+| Tool | Current purpose |
+|---|---|
+| `memory_recall` | Semantic Topic / Fact retrieval. Citation mode is citation-only and reports errors explicitly. |
+| `memory_related` | From a `turnId` or `seq`, rank neighboring **raw natural turns** with independent `before` / `after` bounds. |
+| `read_seq_range` | Read exact raw event text in an inclusive seq range, with an explicit byte limit. |
+| `memory_rebuild` | Probe, start, inspect, cancel, or resume an explicit Host rebuild for the current session. |
+| `memory_correction` | Correct one active `bu-*` Fact after reading its evidence; it does not implicitly forget or restore. |
+| `memory_forget` | Soft-forget one Fact, or one Topic and all member Facts, with explicit cascade provenance. |
+| `memory_restore` | Search one best forgotten candidate, then confirm its `forgottenId` to restore it and recompute vectors. |
+| `read_raw_chunk` | Read legacy fullseed raw chunks; this is not the primary citation readback path. |
+| `session_log` | Read-only session log / gist assistance; it is not the Topic / Fact memory chain. |
 
-```yaml
-turnPing:
-  enabled: false
-  mode: shadow
-  localConfig: ./local/memory-resonance.json
+Every registered Continuity tool owns one Chinese help text in its implementation module. Call any of them with `{ action: "help" }` to receive that same text without reading a session, calling Host/provider or the embedder, or writing state. The panel's tool catalog is generated from actual observed Host schemas rather than a handwritten name list or separate usage notes; if no Continuity schema is observed, the catalog is empty instead of showing stale placeholders.
 
-unifiedFold:
-  enabled: false
-  localConfig: ./local/unified-fold.json
+Citation recall and cue end with only a short tool index: `memory_rebuild`, `memory_recall`, `memory_related`, `read_seq_range`, `memory_correction`, `memory_forget`, and `memory_restore`, plus the `action="help"` instruction. The long operating tutorial lives in each tool's help, not in every retrieval result.
+
+`memory_search` is not provided by this package. Legacy `window`, `chunkId`, and `chunkIndex` arguments belong to fullseed compatibility behavior, not citation `memory_related` calls.
+
+### Soft forgetting and forgotten memory
+
+`memory_correction` requires the complete `bu-*` unitId, full replacement text, and raw natural turnIds read inside that Fact's fold. It preserves Topic identity, recomputes the Fact vector, and invalidates the affected Topic bundle. It cannot correct a forgotten Fact or act as an implicit restore.
+
+Use `memory_forget({ targetType: "fact", unitId })` for one unwanted Fact, or `memory_forget({ targetType: "topic", topicKey })` for an entire Topic. Targets retain projection text but become `forgotten: true` with `vector: null`. A Fact operation that leaves its parent Topic without active Facts also soft-forgets that Topic. Topic operations cascade to every member Fact while preserving `explicit` versus `topic-cascade` provenance and `cascadeFromTopicKey` for audit.
+
+The session-local `forgotten.json` uses `memory-forgotten/v2` and stores operation identity, target, fold, cause, and time without duplicating soft-forgotten text. When content-derived Fact or Topic ids change during rebuild, the next rebuild rebinds the original journal id through the previous fold's `forgottenMappings` and hydrates projection text only in memory. Each mapped fold also persists `forgottenTexts[forgottenId]` as a fold-local source-text snapshot, so a legitimate empty or partial mapping whose old target disappeared cannot make the following rebuild fail for lack of source text. Legacy v1 physical-deletion records remain readable as audit and mapping input, but physically deleted Facts are not restorable. Raw sessions, backups, logs, and exact `read_seq_range` evidence remain unchanged: forgetting is not privacy erasure.
+
+Restore is deliberately two-stage. `memory_restore({ action: "search", query })` uses BM25 over currently restorable forgotten projection text and returns only the highest-scoring Fact or Topic candidate. If it is wrong, refine the query; if it is right, call `memory_restore({ action: "restore", forgottenId })` with that candidate's original journal id. Search does not call the embedder or expose the whole forgotten pool.
+
+Fact restore revives the Fact and its parent Topic. Topic restore revives the Topic and every member Fact, including a Fact explicitly forgotten before a later Topic cascade. Every restored target becomes `forgotten: false`, receives a freshly computed and validated vector, and has its affected Topic bundle invalidated after commit. All historical journal records for the restored intentions are removed, and their fold-local mapping/snapshot entries are cleaned up, so later rebuilds do not reapply them. Restore itself requires no rebuild. Legacy physical deletions and intentions without a currently forgotten projection equivalent are not restorable.
+
+Forgotten entries are excluded from cosine, BM25, hybrid, cue, recall, Topic member presentation, bundles, related auxiliary queries, and previous-Topic context for subsequent folds. Rebuild and probe generate normally first, then make one additional fold-local Host call only when forgotten records exist. The Host returns strict JSON mappings with `newUnitId` or `newTopicKey`, `matchedForgottenId`, and `forgotten: true`; the program validates identities and reapplies flags before computing new vectors or committing state. Invalid or ambiguous mappings fail closed without activating that fold. Mapping output budgets scale with the forgotten-record count up to 8192 tokens, and success/failure evidence retains the attempt, budget, usage, and finish reason. This is stronger than generation-time advice but still not an absolute semantic guarantee.
+
+A surviving parent Topic summary may independently retain the meaning of a forgotten Fact. Fact-level filtering removes that Fact from member results but does not rewrite the parent summary; use Topic-level forgetting or a separately reviewed correction when that residual meaning is unacceptable.
+
+### Recall presentation
+
+Citation recall admits a bounded pool of 48 candidates and displays at most four hits. The two highest-scoring hits always come first, followed by the earliest and latest identities inside the inclusive `[best − 0.04, best]` score band. Duplicate identities collapse without backfilling weaker hits, so an early or late slot that duplicates the top two never displaces them or pulls in a lower-scoring filler.
+
+Topic hits include their member Facts, either inline or through a `topic-bundle/v2` JSON path. Fact hits include the parent Topic and `TopicKey`. The starting display threshold is Recall τ `0.55`; `beforeSeq` can impose a historical boundary. Legacy `cursor` pagination is rejected in citation mode.
+
+`citationExpand` remains a compatibility input that expands one or three ranked Fact candidates before the current Topic / Fact presentation. It does not promise atomic-sentence output or a fixed coordinate-only result.
+
+### Related and exact evidence
+
+Citation `memory_related` accepts `before` and `after` from 0 through 20, defaulting to 5 each; they cannot both be zero. Raw text, anchor-linked Fact and Topic queries, BM25, local-BGE cosine, RRF, shared-Fact and shared-Topic bonuses assist ranking. Candidates remain raw natural turns. `nav.prev` and `nav.next` are chronological navigation, not a guarantee of narrative continuation.
+
+## Automatic cue and thresholds
+
+Automatic citation cue evaluates real user input without requiring explicit “remember” wording. The default `record-only` mode records decisions but does not inject context.
+
+Live delivery requires all of the following: citation runtime enabled, cue enabled, `cueMode: live`, the session in `liveSessionIds`, `boundaries.allowLiveInjection: true`, ready calibration, score and margin acceptance, and duplicate/other gates. `wouldInject` is the quality decision; `injected` is the actual hook delivery. Neither alone proves the downstream provider request contained the message.
+
+The panel exposes three independent values:
+
+- Recall τ: manual recall display cutoff, starting at `0.55`.
+- Cue τ: automatic cue minimum score, starting at `0.64`.
+- Cue δ: automatic cue minimum top1-minus-top2 margin, starting at `0.02`.
+
+These are validation starting points, not universal optima. Saving them does not start a rebuild, call a provider, or write raw history.
+
+## Install and upgrade
+
+```text
+npm install <path-to-theseus-whale-dsh-continuity-5.1.4.tgz> --ignore-scripts --no-audit --no-fund
 ```
 
-本地 overlay 缺失即禁用，格式错误会报告错误；启用时必须提供明确的 `sessionIds`，不会自动扩展到全部会话。
+Use only the scoped package `@theseus-whale/dsh-continuity`, with one Host bundle and one client entry. See [INSTALL.md](INSTALL.md) for backup, identity checks, cold-start acceptance, configuration, and rollback.
 
-## Quiet automatic recall
+A 5.0.x legacy fullseed summary is not a 5.1.4 Topic / Fact memory. Enabling the new memory after a 5.0.x upgrade requires one explicit full `memory_rebuild` from completed folds and their raw natural turns. Routine code upgrades do not automatically require another rebuild. A rebuild preserves the legacy fullseed base for rollback; after complete validation it writes and enables the independent `citation-shadow/state.json` used by citation recall and cue.
 
-自动共振默认使用 `quiet`：只有回溯意图明确的输入才检索；当前可见或近期推过的记忆会被去重；候选按向量新颖度动态筛选，不固定为一条。`autoRecall.mode` 支持 `quiet / off / legacy`，主动 `memory_recall` 不受影响。决策写入会话本地 `cue-decisions.jsonl`。
+## Automatic session enrollment on preset selection
 
-## Shared full-library retrieval
+Selecting the Continuity preset through the Host switch endpoint also authorizes that session for citation memory. The Host merges the current `sessionId` into both `memory-resonance.json` and `unified-fold.json`, updates the running allowlists, and returns an `enrolled` or `already-authorized` result. No second confirmation dialog or manual JSON edit is required.
 
-在已有 active fullseed 索引的会话中，可通过本地 overlay 的 `retrieval.prototype.enabled: true` 启用全库排序。手动 `memory_recall` 支持 `cursor` 分页与 `beforeSeq` 上限，并进行向量去重和时间探索；剩余候选全部低于 `tau` 时停止分页。自动 quiet cue 共用这套选择层，但继续使用自己的阈值、近期历史抑制、条数限制和意图门槛，不产生分页游标。该配置默认为 `false`；未启用时保留原检索路径，只应在已有 active fullseed 索引的会话中开启。
+This is session-scoped enablement, not cross-session memory sharing. Enrollment changes only `sessionIds`; provider, model, thresholds, cue mode, and unrelated configuration are preserved. Both overlays must already be `enabled: true` (empty `sessionIds` arrays are allowed). Missing or disabled overlays, or `autoEnroll: false`, keep the feature off. The two writes are atomic as a pair: if the second write fails, the first overlay is restored and live state is not changed.
 
-## Chronological chunk navigation
+Installing or cold-starting with disabled overlays still preserves public default-off behavior. A newly enrolled empty session has no memory until its first completed fold; enrollment alone is not a recall result.
 
-每个 fullseed HIT 可带一行精简的 `nav: prev A-B · next C-D`，指向同一 active 快照中前后相邻的可回读正文 chunk。只输出 seq 区间，不附邻居摘要或原文；首尾只显示存在的方向。导航遵守当前 cutoff 和 `beforeSeq` 边界，不改变索引，也不需要 rebuild。
+## Session-format protected-head guard
 
-## Relevant Rule Cue
+The first **surface** event must be a `system/message`, not necessarily the first event in the raw log. Structural events such as `step/start` may precede it. Continuity's `injectThreadContext`, `ensureHistoryMap`, and first-run onboarding now wait instead of appending their own `user/message` before that protected head exists. A later legal step retries the injection; no pending bootstrap is marked complete.
 
-`ruleCue` 可按当前用户输入匹配 `rules.md` / `habits.md` 的独立条目，补充相关规则的注意力；原有全文 carrier 保留，全文注入轮次不重复添加，无命中不注入。默认 `shadow` 只评估和记录；`live` 还必须设置 `boundaries.allowLiveInjection: true` 并显式配置 `ruleCue.liveSessionIds`，不会扩展到其他会话。局部提示在当前任务的工具步骤间保持，在下一条真实用户输入时退休，避免逐轮累积。
+This is a per-session ordering guard, not a global feature switch and not a requirement that every message be a system message. It applies only to plugin-derived injections, not the actual user or Host events. It does not change recall, related, rebuild, correction, BGE, or the auto-enrollment behavior above.
 
-## Requirements and verified Host
+## Host-only generation and storage boundary
+
+All generation uses DSH Host `ctx.llm` and its configured provider/model. The calling LLM controls a job; it does not write fold summaries, spawn subagents, or supply an API key. This package contains no Node CLI, independent provider transport, credentials, real session IDs, private overlays, test logs, or model weights.
+
+Rebuild reads only the authorized current session and writes staging, attempts, jobs, Topic bundles, and the independent citation state below that session's `turn-ping/citation-shadow` directory. Raw history and legacy bases are not deleted. Generation failures normally leave active state untouched; a failure during final activation still requires direct state inspection.
+
+Local BGE embeddings run locally. Model files must be supplied separately as described in [docs/MODEL.md](docs/MODEL.md). Local overlay examples and record-only/live boundaries are in [docs/PORTABILITY.md](docs/PORTABILITY.md).
+
+## Requirements and verification baseline
 
 ```text
 Node.js >=22
-DSH host supplies the peer packages
+npm >=11
+DSH Host supplies the declared peer packages
 ```
 
-Verified against the installed DSH desktop runtime `0.2.2-rc.3`, Cordis `4.1.0`, and Host peer packages `0.2.2-rc.3`. This is a tested baseline, not a claim of support for every future Host.
-
-## Install
-
-```text
-npm install <path-to-theseus-whale-dsh-continuity-5.0.6.tgz>
-```
-
-安装、备份、overlay、重建与回滚步骤见 [INSTALL.md](INSTALL.md)。
-
-## Vector-L 摘要约定
-
-生成提示要求一行、一个中文句子、目标约 100 字、256 字以内，可用分号；历史原文只作为待摘要资料，不作为当前对话回答。生产收录仍是软约束：超长、多行、多句会保留并记录警告，不重试、不拒绝；共振展示不截断。
-
-## Data and cost boundary
-
-```text
-raw write index           local derived full-text/pointer cache; no model call
-local BGE embedding       local model; no text leaves the machine for embedding
-turn-end summary worker   explicit opt-in; Host ctx.llm generates summaries
-unified fold              reuses exact coverage; generates missing/stale turns
-memory_rebuild            explicit tool action; Host writes shadow before activation
-panel                     read-only; never calls provider
-```
-
-公开包不含凭据、真实会话 ID、用户 home 路径、私有 overlay、测试或模型权重。模型准备见 [docs/MODEL.md](docs/MODEL.md)，本地配置见 [docs/PORTABILITY.md](docs/PORTABILITY.md)。
+The inherited candidate baseline was verified against DSH desktop runtime `0.2.2-rc.3`, Cordis `4.1.0`, and Host peer packages `0.2.2-rc.3`. This is a tested baseline, not a claim of support for every future Host. Formal-package verification is recorded in the accompanying release report; package integrity and structural tests do not prove retrieval answer quality.

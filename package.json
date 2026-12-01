@@ -1,7 +1,7 @@
 {
   "name": "@theseus-whale/dsh-continuity",
-  "version": "5.0.9",
-  "description": "Continuity host core with default-off turn-ping coverage, bounded raw retrieval, and DSH fold/session adapters",
+  "version": "5.1.10",
+  "description": "Continuity host core with default-off citation-fold shadow, bounded raw retrieval, and DSH fold/session adapters",
   "type": "module",
   "license": "MIT",
   "author": "theseus-whale",
@@ -75,8 +75,32 @@
     "./rules-lifecycle": "./src/rules-lifecycle.mjs",
     "./read-raw-chunk-tool": "./src/fullseed/read-raw-chunk-plugin.mjs",
     "./memory-recall-tool": "./src/turn-ping/memory-recall-tool.mjs",
+    "./memory-correction-tool": "./src/citation/memory-correction-tool.mjs",
+    "./memory-forget-tool": "./src/citation/memory-forget-tool.mjs",
+    "./memory-restore-tool": "./src/citation/memory-restore-tool.mjs",
     "./memory-rebuild-tool": "./src/fullseed/host-rebuild-tool.mjs",
-    "./raw-index": "./src/turn-ping/raw-index.mjs"
+    "./memory-related-tool": "./src/fullseed/memory-related-tool.mjs",
+    "./raw-index": "./src/turn-ping/raw-index.mjs",
+    "./citation/parse": "./src/citation/parse.mjs",
+    "./citation/background-first": "./src/citation/background-first.mjs",
+    "./citation/alignment-v2": "./src/citation/alignment-v2.mjs",
+    "./citation/store": "./src/citation/store.mjs",
+    "./citation/query": "./src/citation/query.mjs",
+    "./citation/related": "./src/citation/related.mjs",
+    "./citation/cue": "./src/citation/cue.mjs",
+    "./citation/fold": "./src/citation/fold.mjs",
+    "./citation/presentation": "./src/citation/presentation.mjs",
+    "./citation/topic-steps": "./src/citation/topic-steps.mjs",
+    "./citation/turn-align": "./src/citation/turn-align.mjs",
+    "./citation/rebuild": "./src/citation/rebuild.mjs",
+    "./citation/correction": "./src/citation/correction.mjs",
+    "./citation/forget": "./src/citation/forget.mjs",
+    "./citation/restore": "./src/citation/restore.mjs",
+    "./citation/forgotten": "./src/citation/forgotten.mjs",
+    "./citation/forgotten-mapping": "./src/citation/forgotten-mapping.mjs",
+    "./citation/runtime": "./src/citation/runtime.mjs",
+    "./citation/observe": "./src/citation/observe.mjs",
+    "./citation/migrate-v2": "./src/citation/migrate-v2.mjs"
   },
   "files": [
     "src",
@@ -120,26 +144,12 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "test:review": "node test/bc-calibration.test.mjs && node test/concept-propose-tool.test.mjs && node test/concept-trial-tool.test.mjs && node test/concept-quality.test.mjs && node test/memory-repair-tool.test.mjs && node test/bc-review-repair.test.mjs",
-    "check": "node --check src/index.mjs && node --check src/engine.mjs && node --check src/range.mjs && node --check src/state.mjs && node --check src/session-log.mjs && node --check src/session-log-tool.mjs && node --check src/threads.mjs && node --check src/threads-store.mjs && node --check src/threads-backend.mjs && node --check src/threads-core.mjs && node --check src/threads-tool.mjs && node --check src/tags.mjs && node --check src/tags-store.mjs && node --check src/folds-store.mjs && node --check src/deleted-store.mjs && node --check src/backfill.mjs && node --check src/save-start.mjs && node --check src/user-turn.mjs && node --check src/tag-reject.mjs && node --check src/tag-detect.mjs && node --check src/tool-preview.mjs && node --check client.js && node --check src/tag-maintenance.mjs && node --check src/facets/schema.mjs && node --check src/facets/extract.mjs && node --check src/facets/index.mjs && node --check src/facets/scanner.mjs && node --check bin/facet-mvp.mjs && node --check src/facets/classifier.mjs && node --check src/facets/hybrid.mjs && node --check bin/facet-validate.mjs && node --check bin/facet-scan.mjs && node --check bin/facet-train.mjs && node --check src/facets/worker.mjs && node --check src/facets/service.mjs && node --check src/facets/random.mjs && node --check bin/facet-random-validate.mjs && node --check src/facets/sensitivity.mjs && node --check bin/facet-curve.mjs && node --check src/facets/panel.mjs && node --check src/facets/panel-state.mjs && node --check bin/facet-panel.mjs && node --check src/facets/load.mjs && node --check bin/facet-load.mjs && node --check src/facets/fold-plan.mjs && node --check bin/facet-fold.mjs && node --check src/facets/online-knn.mjs && node --check bin/facet-online-validate.mjs && node --check src/facets/linear-probe.mjs && node --check src/facets/mlp-probe.mjs && node --check src/facets/mlp-worker.mjs && node --check src/facets/mlp-service.mjs && node --check bin/facet-mlp-scan.mjs && node --check src/memory/event-log.mjs && node --check src/memory/bm25.mjs && node --check src/memory/summary-tree.mjs && node --check src/memory/vector-index.mjs && node --check src/memory/planner.mjs && node --check src/memory/tokenize.mjs && node --check bin/memory-build.mjs && node --check bin/memory-build-summary.mjs && node --check bin/memory-build-vector.mjs && node --check bin/memory-query.mjs && node --check bin/memory-eval.mjs && node --check bin/memory-bench.mjs && node --check bin/memory-scale.mjs && node --check bin/memory-dry-run.mjs && node --check bin/memory-loop-test.mjs && node --check bin/memory-replay-hints.mjs && node --check bin/memory-load-gate-replay.mjs && node --check bin/memory-closed-loop.mjs && node --check bin/memory-scenario-test.mjs && node --check bin/memory-event-alias-test.mjs && node --check src/memory/event-model.mjs && node --check src/memory/term-extractor.mjs && node --check src/memory/referent-ledger.mjs && node --check src/memory/event-summary-tree.mjs && node --check src/memory/calibration.mjs && node --check bin/memory-calibration.mjs && node --check src/memory/pre-turn.mjs && node --check bin/memory-pre-turn-harness.mjs && node --check src/memory/language-router.mjs && node --check src/memory/extraction-core.mjs && node --check src/memory/extraction-score.mjs && node --check src/memory/referent-candidates.mjs && node --check src/memory/structured-adapters.mjs && node --check src/memory/extraction-adapter.mjs && node --check bin/memory-extraction-bench.mjs && node --check bin/memory-user-loop.mjs && node --check src/recall-tool.mjs && node --check src/memory/bc-recall.mjs && node --check src/memory/bc-label.mjs && node --check src/memory/bc-pre-step.mjs && node --check src/memory/bc-store.mjs && node --check src/memory/bc-index.mjs && node --check src/memory/bc-shift.mjs && node --check src/memory/bc-panel-state.mjs && node --check src/memory/recall-cue.mjs && node --check bin/plugin-integrity.mjs && node --check src/memory/special-keywords.mjs && node --check bin/bc-add-keywords.mjs && node --check bin/bc-ingest-index.mjs && node --check src/memory/cmap-file.mjs && node --check src/memory/bc-index-updater.mjs && node --check bin/eval-label-rules.mjs && node --check bin/relabel-dry-run.mjs && node -e \"import('./src/memory/relabel-migrate.mjs')\" && node --check src/recall-exact-tool.mjs",
-    "test:turn-ping": "node --test test/turn-ping-host.test.mjs",
+    "check": "node --check src/index.mjs && node --check src/engine.mjs && node --check src/range.mjs && node --check src/state.mjs && node --check src/session-log.mjs && node --check src/session-log-tool.mjs && node --check src/threads.mjs && node --check src/threads-store.mjs && node --check src/threads-backend.mjs && node --check src/threads-core.mjs && node --check src/threads-tool.mjs && node --check src/tags.mjs && node --check src/tags-store.mjs && node --check src/folds-store.mjs && node --check src/deleted-store.mjs && node --check src/backfill.mjs && node --check src/save-start.mjs && node --check src/user-turn.mjs && node --check src/tag-reject.mjs && node --check src/tag-detect.mjs && node --check src/tool-preview.mjs && node --check client.js && node --check src/tag-maintenance.mjs && node --check src/facets/schema.mjs && node --check src/facets/extract.mjs && node --check src/facets/index.mjs && node --check src/facets/scanner.mjs && node --check src/facets/classifier.mjs && node --check src/facets/hybrid.mjs && node --check src/facets/worker.mjs && node --check src/facets/service.mjs && node --check src/facets/random.mjs && node --check src/facets/sensitivity.mjs && node --check src/facets/panel-state.mjs && node --check src/facets/load.mjs && node --check src/facets/fold-plan.mjs && node --check src/memory/event-log.mjs && node --check src/memory/bm25.mjs && node --check src/memory/summary-tree.mjs && node --check src/memory/vector-index.mjs && node --check src/memory/planner.mjs && node --check src/memory/tokenize.mjs && node --check src/memory/event-model.mjs && node --check src/memory/term-extractor.mjs && node --check src/memory/referent-ledger.mjs && node --check src/memory/event-summary-tree.mjs && node --check src/memory/calibration.mjs && node --check src/memory/pre-turn.mjs && node --check src/memory/language-router.mjs && node --check src/memory/extraction-core.mjs && node --check src/memory/extraction-score.mjs && node --check src/memory/referent-candidates.mjs && node --check src/memory/structured-adapters.mjs && node --check src/memory/extraction-adapter.mjs && node --check src/recall-tool.mjs && node --check src/memory/bc-recall.mjs && node --check src/memory/bc-label.mjs && node --check src/memory/bc-pre-step.mjs && node --check src/memory/bc-store.mjs && node --check src/memory/bc-index.mjs && node --check src/memory/bc-panel-state.mjs && node --check src/memory/recall-cue.mjs && node --check src/memory/special-keywords.mjs && node --check src/memory/cmap-file.mjs && node --check src/memory/bc-index-updater.mjs && node -e \"import('./src/memory/relabel-migrate.mjs')\" && node --check src/recall-exact-tool.mjs",
+    "test:citation": "node --test test/citation-*.test.mjs",
+    "check:citation": "node --check src/tool-help.mjs && node --check src/turn-ping/read-tool.mjs && node --check src/fullseed/read-raw-chunk-canonical.mjs && node --check src/session-log-tool.mjs && node --check src/asset-tool.mjs && node --check src/handoff-tool.mjs && node --check src/citation/parse.mjs && node --check src/citation/background-first.mjs && node --check src/citation/alignment-v2.mjs && node --check src/citation/store.mjs && node --check src/citation/query.mjs && node --check src/citation/related.mjs && node --check src/fullseed/memory-related-tool.mjs && node --check src/citation/cue.mjs && node --check src/citation/fold.mjs && node --check src/citation/presentation.mjs && node --check src/citation/topic-steps.mjs && node --check src/citation/turn-align.mjs && node --check src/citation/generate.mjs && node --check src/citation/rebuild.mjs && node --check src/citation/forgotten.mjs && node --check src/citation/forgotten-mapping.mjs && node --check src/citation/correction.mjs && node --check src/citation/forget.mjs && node --check src/citation/memory-correction-tool.mjs && node --check src/citation/memory-forget-tool.mjs && node --check src/citation/restore.mjs && node --check src/citation/memory-restore-tool.mjs && node --check src/citation/runtime.mjs && node --check src/citation/registry.mjs && node --check src/citation/observe.mjs && node --check src/citation/migrate-v2.mjs && node --check src/session-format-guard.mjs && node --check src/session-enrollment.mjs && node --check src/citation/settings.mjs && node --check src/citation/settings-route.mjs && node --check client.js && node --check src/fullseed/host-rebuild.mjs && node --check src/fullseed/host-rebuild-tool.mjs && node --check src/fullseed/llm-adapter.mjs && node --check src/turn-ping/memory-recall-tool.mjs && node --check src/turn-ping/pre-step.mjs && node --check src/index.mjs && node --check src/engine.mjs",
     "check:turn-ping": "node --check src/turn-ping/host.mjs && node --check src/turn-ping/storage.mjs && node --check src/turn-ping/read-tool.mjs && node --check src/engine.mjs && node --check src/index.mjs",
-    "test:backfill": "node --test test/backfill.test.mjs",
-    "check:backfill": "node --check src/turn-ping/backfill/audit.mjs && node --check src/turn-ping/backfill/staging.mjs && node --check src/turn-ping/backfill/runner.mjs && node --check src/turn-ping/backfill/watermark.mjs && node --check src/turn-ping/backfill/verify.mjs",
-    "test:coverage": "node --test test/coverage.test.mjs",
-    "check:coverage": "node --check src/turn-ping/coverage/audit.mjs && node --check src/turn-ping/coverage/planner.mjs && node --check src/turn-ping/coverage/journal.mjs && node --check src/turn-ping/coverage/staging.mjs && node --check src/turn-ping/coverage/runner.mjs && node --check src/turn-ping/coverage/watermark.mjs && node --check src/turn-ping/coverage/verify.mjs && node --check src/turn-ping/coverage/index.mjs",
-    "test:coverage-negative": "node --test test/coverage-negative.test.mjs",
-    "test:coverage-boundary": "node --test test/coverage-boundary.test.mjs",
-    "test:coverage-lifecycle": "node --test test/coverage-lifecycle.test.mjs",
-    "test:coverage-host-wire": "node --test test/coverage-host-wire.test.mjs",
-    "test:host-wire": "node --test test/coverage-host-wire.test.mjs",
-    "test:package-config": "node --test test/package-config.test.mjs",
-    "test:peer-pre-step": "node --test test/peer-pre-step.test.mjs",
-    "test:prestep-diagnostics": "node --test test/prestep-diagnostics.test.mjs",
-    "test:prestep-ttl": "node --test test/prestep-ttl.test.mjs",
-    "test:read-tool-inject": "node --test test/read-tool-inject.test.mjs",
-    "test:read-tool-preset": "node --test test/read-tool-preset.test.mjs",
-    "test:rules-lifecycle": "node --test test/rules-lifecycle.test.mjs"
+    "check:backfill": "node --check src/turn-ping/backfill/audit.mjs && node --check src/turn-ping/backfill/staging.mjs",
+    "check:coverage": "node --check src/turn-ping/coverage/audit.mjs && node --check src/turn-ping/coverage/planner.mjs && node --check src/turn-ping/coverage/journal.mjs && node --check src/turn-ping/coverage/staging.mjs && node --check src/turn-ping/coverage/runner.mjs && node --check src/turn-ping/coverage/verify.mjs && node --check src/turn-ping/coverage/index.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.1.0 <5",
@@ -194,3 +204,4 @@
     "sharp": "^0.35.5"
   }
 }
+

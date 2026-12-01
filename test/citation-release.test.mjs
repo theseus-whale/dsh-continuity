@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createMemoryRebuildTool } from '../src/fullseed/host-rebuild-tool.mjs';
+import { createMemoryRecallTool } from '../src/turn-ping/memory-recall-tool.mjs';
+import { createMemoryRelatedTool } from '../src/fullseed/memory-related-tool.mjs';
+import { createMemoryRestoreTool } from '../src/citation/memory-restore-tool.mjs';
+
+const read = name => fs.readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
+
+test('5.1.10 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
+  const pkg = JSON.parse(read('package.json'));
+  const readme = read('README.md');
+  const install = read('INSTALL.md');
+  const rebuild = read('templates/rebuild.md');
+  const rules = read('templates/rules.md');
+  const rulesSafe = read('templates/rules-safe.md');
+  const portability = read('docs/PORTABILITY.md');
+  const api = read('docs/API-NOTES.md');
+  const panel = read('PANEL.md');
+  const notes = read('RELEASE-NOTES.md');
+  const client = read('client.js');
+  const host = read('src/index.mjs');
+  const presentation = read('src/citation/presentation.mjs');
+
+  assert.equal(pkg.version, '5.1.10');
+  assert.match(readme, /dsh-continuity 5\.1\.4/);
+  assert.match(readme, /citation-shadow\/v2/);
+  assert.match(readme, /forgotten\.json/);
+  assert.match(readme, /one additional fold-local Host call/);
+  assert.match(readme, /action: "help"/);
+  assert.match(readme, /actual observed Host schemas/);
+  assert.match(install, /Install and operate 5\.1\.4/);
+  assert.match(install, /targetType: "fact"/);
+  assert.match(install, /action: "search"/);
+  assert.match(install, /Restoration itself does not require rebuild/);
+  assert.match(install, /post-generation Host mapping/);
+  assert.match(install, /action: "help"/);
+  assert.doesNotMatch(install, /5\.1\.0-shadow\.5|5\.0\.6|atomic sentences|top-5 scored|completedChunks|totalChunks|liveBaseId|formatErrors/);
+
+  assert.match(rebuild, /memory_rebuild/);
+  assert.match(rebuild, /citation-shadow\/v2/);
+  assert.doesNotMatch(rebuild, /bc-relabel|node bin\/|A／C／K|手工索引替换/);
+  for (const text of [rules, rulesSafe]) {
+    assert.match(text, /memory_forget/);
+    assert.match(text, /memory_restore/);
+    assert.doesNotMatch(text, /memory_search/);
+  }
+  assert.match(portability, /Current citation minimum: record-only/);
+  assert.match(portability, /"cueMode": "record-only"/);
+  assert.match(api, /Every registered Continuity tool accepts/);
+  assert.match(api, /read_seq_range\(\{ fromSeq, toSeq \}\)/);
+  assert.doesNotMatch(api, /read_seq_range\(\{ fromSeq, toSeq, maxBytes\?/);
+  assert.match(panel, /actually observed in Host schemas/);
+  assert.match(panel, /intentionally empty/);
+
+  const rebuildTool = createMemoryRebuildTool();
+  assert.match(rebuildTool.help, /原始自然轮/);
+  assert.match(rebuildTool.help, /不替换 legacy fullseed base/);
+  assert.equal(rebuildTool.description, `[dsh-continuity] ${rebuildTool.help}`);
+  const recallTool = createMemoryRecallTool();
+  assert.match(recallTool.help, /真实检索耗时/);
+  assert.match(recallTool.help, /最多 4 条/);
+  const relatedTool = createMemoryRelatedTool();
+  assert.match(relatedTool.help, /原始自然轮/);
+  assert.match(relatedTool.help, /0–20/);
+  const restoreTool = createMemoryRestoreTool();
+  assert.match(restoreTool.help, /两阶段恢复软遗忘内容/);
+  assert.match(restoreTool.help, /forgotten=false/);
+  assert.deepEqual(restoreTool.parameters.properties.action.enum, ['help', 'search', 'restore']);
+  assert.deepEqual(restoreTool.parameters.required, ['action']);
+
+  assert.match(client, /tool\.help/);
+  assert.doesNotMatch(client, /TOOL_NOTES/);
+  assert.doesNotMatch(host, /PANEL_TOOL_NAMES/);
+  assert.match(host, /observedToolHelp/);
+  assert.match(presentation, /CITATION_TOOLS_GUIDANCE = 'Tools: memory_rebuild, memory_recall, memory_related, read_seq_range, memory_correction, memory_forget, memory_restore；调用工具时传 action="help" 查看该工具说明。'/);
+  assert.match(presentation, /回忆了 \$\{\(elapsedMs \/ 1000\)\.toFixed\(2\)\} 秒/);
+  assert.match(notes, /Release notes — 5\.1\.4/);
+  assert.match(notes, /Release notes — 5\.1\.3/);
+});
+

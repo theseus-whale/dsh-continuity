@@ -1,6 +1,6 @@
 import { sha256 } from './config.mjs';
 
-export const CLUE_NOTE = '摘要仅作定位：按 seq 回读；追溯用原文措辞＋beforeSeq 查更早。无命中≠不存在。';
+export const CLUE_NOTE = '摘要仅作定位：按 seq 回读；追溯用原文措辞＋beforeSeq 查更早。无命中≠不存在。\n工具：memory_recall 找回忆点；memory_related 按 turnId/seq 找相近；再按 seq 回读原文。';
 
 const turnIndex = (turns) => {
   const sorted = [...turns].sort((a, b) => a.seqStart - b.seqStart);

@@ -1,6 +1,395 @@
-# Release notes — 5.0.9
+# Release notes — 5.1.10
 
-## Compact chronological chunk navigation
+## Restored the `./memory/pre-turn` export
+
+- 5.1.9 removed the public export `./memory/pre-turn` together with its only dependency `src/memory/load-gate.mjs`. An independent review flagged it as the only public-interface change in the cleanup line: the module is unreachable from runtime entries and has no known consumer, but a published subpath is a promise. Both files are restored byte-identical to their 5.1.8 content (SHA-256 `fec279e614f9ace318a4ea55ffed4276e99679cef78035d0b83396f64d0253cd` and `2055b37b92ea957eab1dc62ac5ac6a823d29225973c41ab9fd540e0de12eaf97`), the export is back at its original position in `package.json`, and the `check` script lists the module again. The cleanup line now has no public-interface change; the two files join the sixteen other exported-but-unreachable modules that remain for a separate compatibility decision.
+- Nothing else changes: 199 modules, the same 180 runtime-reachable modules as 5.1.9, the mood runtime path stays removed, no configuration or data change.
+- Validation in the real DSH Electron Node environment (ASAR enabled): `npm run check` PASS, `check:citation` PASS, citation suite **210/210 PASS**, serial full suite **232/232 PASS**; `import('./src/memory/pre-turn.mjs')` loads in that environment and exports `PreTurnController`.
+
+# Release notes — 5.1.9
+
+## Dead-code cleanup; no change to the memory chain
+
+- Removed 37 modules that were unreachable from every runtime entry (`src/index.mjs`, `client.js`, and the tool and engine entries declared in `cordis.patch.yml`) and had no public export: the facets embedding, MLP, online and panel experiments; the superseded `fullseed` seed, index, increment and read-raw-chunk path; early memory experiment modules; the superseded `turn-ping` index, adapter, manifest, provider and shadow path together with its retired backfill and coverage helpers; the legacy cue audit; and the peer pair. One of them, `src/memory/load-gate.mjs`, was removed together with its only importer `src/memory/pre-turn.mjs` and that module's `./memory/pre-turn` export — the single public-interface change. The remaining exported experimental modules and the default-off ABCK, extraction and B+C branches are unchanged. `src/facets/worker.mjs` is kept deliberately because the still-exported `./facets/service` references it.
+- Removed the mood runtime path (`src/mood.mjs`, the engine's `scanMood`, and the pre-step mood block). That block had already stopped broadcasting: its announce branch was empty and it only appended bookkeeping records to `mood.jsonl`, `mood-scan-state.json`, and `mood-last-inject.json`, which nothing in the package or in co-installed plugins read. Existing `~/.dsh/continuity/mood*` data files are left untouched; the engine simply stops appending.
+- Removed the unused `lastUserText` import from `src/index.mjs`. Pruned `package.json` scripts whose targets do not exist in this package: sixteen `test:*` entries pointing at absent test files, and the commands in `check`, `check:backfill`, and `check:coverage` that referenced absent `bin/` scripts or removed modules. `check` is runnable again.
+- Reachability was audited with the 5.1.7 method, re-validated against that audit's results before applying anything: 236 modules with 181 reachable and 55 unreachable before cleanup; 197 modules with 180 reachable after, the only unreachable module without an export being the deliberately kept `src/facets/worker.mjs`. Sixteen exported modules remain unreachable from runtime entries and are left for a separate compatibility decision, as are the 28 modules exclusive to the default-off branches.
+- Validation in the real DSH Electron Node environment (ASAR enabled) on the cleaned package: `npm run check` PASS, `check:citation` PASS, citation suite **210/210 PASS**, serial full suite **232/232 PASS**. No test imported a removed module, so the suite counts are unchanged from 5.1.8.
+
+# Release notes — 5.1.8
+
+## Effective hybrid recall and threshold-aware four-slot presentation
+
+- Default manual Recall and automatic Cue to equal-weight hybrid ranking (`0.5` cosine + `0.5` lexical evidence), with `topicWeight = 0.35`. Explicit live `rankBy`, `hybridWeight`, and Cue values must be migrated during installation; changing package defaults alone cannot override an existing configuration file.
+- Repair the v3 Fact lexical channel by resolving Topic text through `topicKey`; the previous `unit.topicText` lookup produced an empty Topic BM25 index for v3 Facts. Chinese tokenization now respects spaces, digits, and punctuation boundaries, and concrete/unknown layer quantities share normalized terms without duplicate tokens.
+- Apply Recall τ only to the best candidate. Once it is usable, present the top two plus earliest/latest identities in the inclusive `[best − 0.04, best]` band; zero-score and out-of-band candidates never backfill empty slots.
+- `memory_recall` help now requires the complete original sentence rather than isolated keywords. Frozen live-state verification covers nine short and long queries: all use hybrid, the formerly missed floor-40 death Fact is displayed by all five tower queries, and `记忆 重建` no longer returns `no-selection`.
+- This is a query-side release. It does not change the v31 generation prompt and does not require a rebuild. A rebuild completed after the frozen state's checkpoint cannot appear in that snapshot until a later incremental fold incorporates it.
+- Validation in the real DSH Electron Node environment (ASAR enabled): protected-head **6/6 PASS**, citation suite **210/210 PASS**, serial full suite **232/232 PASS**, and `check:citation` PASS. Frozen-state hybrid verification: **9/9 queries completed**, report SHA-256 `0d9d1e621ededfdec26bc821cd911b8ad1ec9cb986602ba2d986f003a4066f5c`.
+
+# Release notes — 5.1.7
+
+## Facts structure retry and budget-review fallback
+
+- The `01-facts` stage now uses stage-local retry feedback: a malformed Facts response is retried with the prior validation error and prior output, plus a multiline `[Facts]` / `[Fact 1]` / `[Fact 2]` / `[Fact N]` example while preserving every fact's meaning and count. Unparseable prose is never accepted as valid Fact data.
+- `01r-budget-review` gets a bounded retry with JSON-only feedback. Review may merge facts under the original rules but every reviewed id must belong to the candidate set; invented ids are rejected. If both review attempts are malformed, the fold keeps the original complete Facts, records `factBudgetReview.reviewInvalid` with `attempts = 1 + actual review calls`, and adds the `fact-budget-review-invalid` review warning instead of failing or dropping facts.
+- A first over-limit Topic assignment is retried with the exact `Topics limit: N > limit` error, the complete prior invalid output, and an instruction to merge within the limit without losing, duplicating, or inventing Facts. If the second valid assignment still exceeds the limit, every Topic and Fact is preserved and the fold finishes `complete-with-review` with `topic-budget-exceeded`. Structural errors remain retryable; the v31 generation prompt is unchanged.
+- Commit atomicity: rebuild validates every generated fold in memory first and then calls `replaceCitationFoldProjections` once, which sorts, validates, and performs a single atomic state write. A failure on a later fold leaves the old state byte-identical; no per-fold live writes during the generation loop.
+- Audit of Host stages: `03-topic-update` keeps its existing missing-field fallback and gets no new hard failure.
+- All citation-local JSON and snapshot replacements now share one atomic-file implementation: state, forgotten journal and rollback snapshots, rebuild jobs and staging, Topic bundles, settings, and v1→v2 migration. Windows `EPERM`/`EBUSY` renames retry up to five times with 10–40 ms increasing delays; other errors throw immediately, persistent failures leave old files untouched, and temporary files are cleaned up.
+- Regression includes the real prose Facts response from the failed 5.1.6 job, a malformed budget-review case that preserves 18 original Facts, an invented-id review case, and a second-invalid-fold state-unchanged case. Topic coverage includes 6→5 correction with exact retry evidence and persistent 7→7 preservation with all 11 Facts. Atomic-write coverage includes transient and persistent state failures plus the previously uncovered forgotten-journal transient `EPERM` path.
+- Validation after the shared atomic-file and Topic-retry fixes: citation suite **207/207 PASS**, serial full suite **229/229 PASS**, concurrent full suite **229/229 PASS**, targeted store/forget/rebuild/migration suite **67/67 PASS**, and `check:citation` PASS. Serial execution is not claimed as the fix.
+
+# Release notes — 5.1.6
+
+## Topic budget is a review target, not a parse failure
+
+- Stop treating `assignments.length > topicLimit` as invalid. The parser now preserves every returned Topic and Fact, records `topicBudgetReview` (`exceeded`, `attempts`, `initialCount`, `finalCount`), adds the `topic-budget-exceeded` review reason, and still completes with review.
+- Quantity over budget no longer triggers an assignment retry or fails the fold. Structural errors remain fail-closed/retryable: missing fields, invalid extends, lost/duplicate/unknown Facts still go through the existing bounded retry with stage-local feedback.
+- Use the real 11-Fact / 6-Topic response as a regression fixture: one assignment call, all six Topics retained, all eleven Facts covered exactly once, no assignment failure, and `topic-budget-exceeded` in the review. A persistent seven-Topic case also completes with review rather than failing.
+- Validation: citation suite **201/201 PASS**, full suite **223/223 PASS**, `check:citation` PASS.
+
+# Release notes — 5.1.5
+
+## Four-slot recall presentation
+
+- Extend temporal selection from three to four slots: the two highest-scoring hits always come first, followed by the earliest and latest identities inside the inclusive `[best − 0.04, best]` band. Duplicate Fact unitIds or Topic topicKeys collapse; missing or duplicate early/late slots are not backfilled with weaker candidates.
+- Keep the 48-candidate pool, Recall τ `0.55`, the `0.04` band, and Fact/Topic/cue parity unchanged. `citationExpand` still expands one or three ranked Fact candidates before presentation; it is not the number of displayed hits.
+- Update `memory_recall` help, README, and the release regression that pins the help text. Add four-slot coverage for top-two retention, early/late ordering, identity deduplication, forgotten filtering, no low-score backfill, Topic and Fact routes, and cue packaging.
+- Validation: citation suite **199/199 PASS**, full suite **221/221 PASS**, `check:citation` PASS. This is a presentation-only release; no memory-generation, forgetting/restoration, storage, or live-state migration is implied.
+
+# Release notes — 5.1.4
+
+## Co-located tool help, dynamic catalog, and measured recall presentation
+
+- Give every registered Continuity tool one Chinese `HELP` text in its own implementation module. The standardized Host description, `action="help"` response, and panel catalog all use that same text; help returns before resolving session, rebuild, provider, embedder, or storage dependencies and performs no writes.
+- Preserve normal operation requirements in tool schemas. Tools with several operation shapes use complete, mutually exclusive `oneOf` object branches supported by the real Host rather than deleting required fields or using unsupported `anyOf`; every tool named by the short citation footer supports `action="help"`.
+- Replace the handwritten panel tool-name allowlist and `TOOL_NOTES` whiteboard with dynamic enumeration of actual observed Host schemas. Parameter names come from each schema, with description-only fallback when the Host drops custom `help`; no observation means an intentionally empty catalog instead of stale placeholders.
+- Add real `performance.now()` elapsed time to citation recall and cue presentation and decision audit. Hit and no-hit output now use the same header; missing timing is reported as unrecorded rather than fabricated as zero.
+- Replace the long citation Tools tutorial with a compact index for `memory_rebuild`, `memory_recall`, `memory_related`, `read_seq_range`, `memory_correction`, `memory_forget`, and `memory_restore`, directing callers to `action="help"` for authoritative instructions. Memory generation, retrieval ranking, forgetting/restoration semantics, and live defaults are unchanged; no rebuild is required for this read-side release.
+
+# Release notes — 5.1.3
+
+## Two-stage forgotten-memory search and restore
+
+- Add `memory_restore({ action: "search", query })`. The program ranks currently restorable soft-forgotten Facts and Topics with BM25 over their resolved projection text and returns only the highest-scoring candidate, not the whole `forgotten.json` pool. A wrong candidate is rejected by refining the query; search does not call the embedder or mutate state.
+- Add `memory_restore({ action: "restore", forgottenId })` only after the caller confirms the returned candidate. Fact restore revives that Fact and its parent Topic. Topic restore revives the Topic and every member Fact, including members explicitly forgotten before a later Topic cascade.
+- Restore preserves projection text and raw history, sets every restored target to `forgotten: false`, recomputes and validates its vector, refreshes active counts, and invalidates affected Topic bundles only after state commit. No rebuild is required for the restoration itself.
+- Remove every journal record matching each restored intention from `memory-forgotten/v2`; do not append a restore tombstone. Resolved content-derived ids are mapped back to their original journal identities before removal, and stale candidates fail closed. Later rebuilds therefore do not map removed intentions.
+- Search skips legacy physical-deletion records and intentions with no currently forgotten projection equivalent. Embedder, identity, or state-commit failures preserve the prior state and journal; post-commit bundle invalidation follows the same transaction boundary as forgetting.
+- Add the tool to both Continuity presets, runtime/registry dispatch, panel “工具汇总”, shared retrieval guidance, API notes, and operating rules. Validation uses isolated synthetic homes and includes Fact/parent restore, Topic/member restore, id-changing rebuilds, restore→rebuild, restore→forget, rollback, and tool-schema coverage; no live restore, forget, correction, rebuild, or probe is performed by development tests.
+- Real-Host hardening: when a forgotten Topic has a valid new equivalent, redundant mappings from its cascade Facts to merged members of that same new Topic are absorbed by the Topic cascade instead of being rejected as independent identity conflicts. Moved-elsewhere links remain intact, and many-to-one mappings between independent explicit Facts still fail closed. Rebuild acceptance permits the Host to change member counts by merging or splitting Facts.
+
+# Release notes — 5.1.2
+
+## Soft forgetting, Topic cascades, and post-generation mapping
+
+- Split responsibilities: `memory_correction` now only corrects one active Fact and requires `unitId`, full replacement `text`, and evidence `turnIds`. Its former `action: delete` is removed; `memory_forget` is the explicit forgetting tool.
+- Add `memory_forget({ targetType: "fact", unitId })` and `memory_forget({ targetType: "topic", topicKey })`, with optional `expectedFoldId`. Targets retain projection text but become `forgotten: true` with `vector: null`; raw history is unchanged. Fact operations never call the embedder, and a Topic left without active Facts is soft-forgotten automatically.
+- Topic forgetting cascades to all member Facts. `explicit`, `topic-cascade`, and `no-active-facts` provenance is retained, including `cascadeFromTopicKey`, so a future restore can avoid reviving Facts explicitly forgotten before the cascade. Restore is not implicitly performed by correction or forgetting.
+- Filter forgotten identities from cosine, BM25, hybrid, cue, recall, Topic member presentation, bundles, related auxiliary queries, and previous-Topic context for later folds. Raw natural turns remain readable through `read_seq_range`; this is not privacy erasure.
+- Replace generation-time semantic exclusions with normal generation followed by one fold-local Host mapping call only when forgotten records exist. Strict JSON rows use `newUnitId` or `newTopicKey`, `matchedForgottenId`, and `forgotten: true`. Program-side validation and cascade rules run before new vectors or final state writes; invalid JSON, unknown/mismatched ids, duplicate target claims, multiple targets for one forgotten identity, or `unresolved` entries fail the fold without activating it. Mapping budgets scale with entry count up to 8192 tokens, with success/failure attempt evidence.
+- Upgrade the operation journal to `memory-forgotten/v2`. Soft-forget records store identity and provenance without duplicating sensitive text; rebuild hydrates text from the previous projection or its persisted `forgottenMappings` when content-derived ids changed, only in memory. A fold-local `forgottenTexts[forgottenId]` snapshot preserves the last hydrated source text for legitimate empty or partial mappings whose old target disappeared, preventing the following rebuild from failing closed merely because no current target exists. Successive wording changes therefore do not strand the original journal identity. Legacy v1 physical-deletion records remain readable as audit/mapping input but do not make physically deleted Facts restorable.
+- Review hardening: an already-forgotten explicit Topic is never relabelled `no-active-facts` by a later member operation; repeated forgets report unchanged state without deleting caches; bundle invalidation occurs only after state commit; persisted running/cancelling jobs without an in-memory execution body become `interrupted` instead of blocking correction/forget forever; recall and related defensively exclude members of a forgotten Topic even in inconsistent imported state.
+- Validation uses isolated synthetic homes only. The citation suite covers Fact/Topic forgetting, mixed explicit/cascade provenance, all retrieval rankings, related filtering, state/journal/bundle transaction rollback, stale-job recovery, repeated-operation idempotence, successive id-changing rebuilds with successful, empty, and partial mappings, tool dispatch, Topic rebuild cascades, production post-generation mapping, fail-closed invalid/ambiguous mapping, and legacy journal reads. No live delete, probe, rebuild, or state write is performed by development tests.
+- Semantic boundary: forgetting a Fact does not automatically rewrite a surviving parent Topic summary. If that summary independently contains the same unwanted meaning, Topic-level forgetting or a separate reviewed correction is required; Host semantic mapping is not an absolute guarantee.
+
+# Release notes — 5.1.1
+
+## Explicit Fact deletion and semantic forgotten exclusions
+
+- Extend `memory_correction` with `action: correct | delete`. Existing calls remain `correct` by default and still require full replacement text. Delete requires the complete `bu-*` id and previously read raw `turnIds`, and rejects `text`.
+- Delete the current Fact and its vector without calling the embedder. Remove only Topics with zero remaining Facts; preserve surviving Topic text/vectors, raw history, fold coordinates, and checkpoints. Invalidate affected Topic bundles and rebuild BM25 on the next read.
+- Persist deleted Fact text and automatically emptied Topic text in the session-local `forgotten.json`. Writes share the citation state lock, with ordinary-failure rollback when the Fact remains present. The file intentionally retains deleted text even though active-state Fact versions are not retained.
+- Production rebuild and probe pass forgotten records only to their matching fold as data-only semantic exclusions across Facts extraction, Topic assignment, and Topic update. Hashes are used only for integrity, record deduplication, and cache isolation—not semantic equality.
+- Include the forgotten digest in the fold cache key only when entries exist, preserving legacy cache identity otherwise. Record exclusion ids/digests in attempts and fold evidence.
+- Permit the explicit `(none after forgotten exclusions)` result only through the narrow forgotten-empty path. Keep a reviewed empty fold, skip Host Topic stages and all vector work, and retain `forgotten-empty-fold` evidence. Ordinary empty output remains invalid.
+- Document the boundary: raw history, backups, and logs are unchanged; Host semantic exclusion is advisory and recreation remains possible. No real deletion acceptance is claimed.
+- Validation: citation suite **175/175 PASS**, full suite **193/193 PASS**, and `check:citation` PASS. Eight dedicated deletion/forgotten tests cover transactions, empty Topics/folds, tool compatibility, runtime dispatch, production rebuild stages, cache identity, and fold isolation.
+
+# Release notes — 5.1.0
+
+## Formal Topic / Fact release
+
+- Guard early carrier, history-map, and onboarding injections until the first **surface** event is a `system/message`. Structural events such as `step/start` are allowed before it. Missing protected heads now skip and retry instead of risking an unrestorable session; the real user and Host are not gated.
+- Automatically enroll the current session when the Host switch endpoint selects Continuity: atomically merge its id into both local overlays, update live allowlists, preserve all other settings, and roll back the first write if the second fails. Empty initial allowlists are supported; disabled/missing overlays and `autoEnroll: false` remain off. Already-started sessions whose current preset is Continuity skip Host reselection, avoiding `This session has already started`; repeat selection returns `already-authorized` without rewriting either overlay. This is per-session enablement, not cross-session memory sharing.
+- Promote the validated `5.1.0-shadow.44.9` candidate to formal package identity `@theseus-whale/dsh-continuity@5.1.0`, tarball `theseus-whale-dsh-continuity-5.1.0.tgz`. Keep `citationShadow`, `citation-shadow`, and related log fields as compatibility names.
+- Current memory is `citation-shadow/v2`: completed-fold raw natural turns → Facts with validated references → Topic assignment/update → separate local-BGE Fact and Topic vectors → recall → raw-turn related → exact seq readback. Production generation remains `citation-fold-shadow-v28-topic-steps`.
+- Rewrite README, installation, portability, and rebuild guidance for the current Topic / Fact chain, one-time 5.0.x format rebuild, record-only/live boundary, current tool arguments, cancellation/interruption handling, and independent structural versus content-quality acceptance. Remove the obsolete CLI/A/C/K rebuild procedure.
+- Clarify that citation rebuild does not activate or replace the legacy fullseed base, but does write and enable the independent `citation-shadow/state.json` after complete validation for citation recall and cue.
+- Update recall schema and Chinese panel guidance for Topic / Fact presentation and best-first temporal selection; update related guidance for raw natural turns with citation `before` / `after` and legacy-only chunk/window compatibility. Add read-only `session_log` to the panel catalog without making it part of the memory chain.
+- Formal-source validation: citation suite **167/167 PASS**, full suite **185/185 PASS**, and `check:citation` PASS. Package, manifest, unpack, isolation-smoke, and archive hashes are recorded in the accompanying formal release verification report.
+- Known quality boundary: package integrity, structural acceptance, retrieval functionality, and answer/injection quality are separate gates. Earlier frozen-sample results and correction experiments do not prove universal retrieval quality.
+
+The entries below are historical development notes. Where their experimental shadow semantics, tool arguments, thresholds, activation wording, or test counts differ from this formal 5.1.0 summary and the current README/INSTALL documents, the formal summary and current documents govern.
+
+# Release notes — 5.1.0-shadow.44.9
+
+## Best-first temporal hits and wrong-hit correction guidance
+
+- Display the global best-scoring hit first, then the earliest and latest hits inside the inclusive `[best − 0.04, best]` score band. The existing τ and 48-candidate pool remain unchanged; identity duplicates collapse without backfilling weaker hits.
+- Apply the same ordering to Fact and Topic presentations, keeping cue's scoring candidate aligned with its first displayed hit.
+- Append shared Tools guidance to citation recall and cue: semantic recall, raw-turn neighbors, exact raw readback, and directional wrong-hit correction. The correction instructions preserve approximate Fact meaning and length while reducing wording similarity to the triggering user/recall query.
+- Document the ordering and correction direction in the Continuity panel's “工具汇总”. Citation tests: 151/151; full suite: 169/169.
+
+# Release notes — 5.1.0-shadow.44.8.1
+
+## Preserve observed schemas in the panel tool catalog
+
+- Merge live tool details into predeclared panel entries instead of letting the placeholder name suppress the observed description and parameter schema. The Chinese “工具汇总” notes remain unchanged.
+- Add a runtime regression for `memory_correction` covering description, parameters, and visible-session aggregation. Citation tests: 151/151; full suite: 169/169.
+
+# Release notes — 5.1.0-shadow.44.8
+
+## Explicit single-Fact memory correction
+
+- Add preset-scoped `memory_correction` for one complete `bu-*` Fact id, full replacement text, and raw natural `turnIds` read inside that Fact's fold. Topic identity, raw history, source provenance hashes, and Fact counts remain unchanged; no old Fact text versions are retained.
+- Store declared and program-aligned references separately, recompute and validate the Fact vector, invalidate the corresponding Topic bundle, and let the next recall rebuild BM25 from the corrected state. Reference disagreement is explicit review evidence.
+- Serialize correction with the citation state lock, reject writes while a rebuild is queued/running/cancelling, coordinate rebuild launch with the same lock, and verify the atomic readback. Invalid targets, evidence, vectors, and immutable-field tampering leave the original state untouched.
+- Add the tool and its Chinese usage/parameter notes to the Continuity panel's “工具汇总”. Citation tests: 151/151; full suite: 169/169.
+
+# Release notes — 5.1.0-shadow.44.7
+
+## Independent memory threshold controls
+
+- Add slider + numeric-input controls for Recall τ, Cue τ, and Cue δ. Manual recall and automatic cue injection retain separate scoring paths and thresholds; Cue's internal 0.55 presentation prefilter remains fixed.
+- Save only the three corresponding local-overlay fields with atomic JSON replacement, preserve all other configuration and calibration status, and apply the update to the mounted runtime without another restart.
+- Reject unknown, non-numeric, non-finite, or out-of-range fields. The panel reports persistence/runtime errors and never writes raw history or starts provider/rebuild work.
+
+# Release notes — 5.1.0-shadow.44.6.3
+
+## Apply Topic identity during duplicate checks
+
+- `recent-duplicate` now tests `candidate.topicKey ?? candidate.unitId`, matching the identity collected by `recentCitationUnitIds`; Topic hits cannot bypass deduplication when `unitId` is null.
+- Add a regression that records a Topic decision and proves the next identical hit is rejected by `topicKey`.
+
+# Release notes — 5.1.0-shadow.44.6.2
+
+## Keep Topic and Fact identities distinct
+
+- Topic-matched cue candidates now use `unitId: null`; only Fact-matched candidates retain a Fact `unitId`. `topicKey` remains the Topic identity.
+- Recent-duplicate suppression uses `topicKey` first, so Topic injections remain deduplicated even without a Fact unit id.
+
+# Release notes — 5.1.0-shadow.44.6.1
+
+## Expose topicKey in recall and cue
+
+- Topic and Fact presentations now include `TopicKey` so callers can verify identity without opening state or a bundle.
+- cue candidates expose `topicKey` explicitly alongside the existing Fact `unitId`, `topicText`, and `topicHeader`; no state migration is required.
+
+# Release notes — 5.1.0-shadow.44.6
+
+## citation-shadow/v2: Topic storage and deterministic migration
+
+- Upgrade the persisted shadow envelope to `citation-shadow/v2` with `topics`, `topicKey`, and `topicSlot`; legacy v1 is normalized at read time without changing Facts, references, vectors, or raw history.
+- recall, cue, related and topic bundles use Topic identifiers and match kinds throughout; Topic bundles use `topic-bundle/v2`.
+- Add an atomic migration utility that verifies the source payload hash, writes a byte-identical backup, validates all normalized folds and invariants, then renames the v2 state into place. Failed validation leaves the original state untouched and never calls a Host.
+- Add migration and recall regression coverage, including idempotent repeat runs and source-hash failure preservation.
+
+# Release notes — 5.1.0-shadow.44.5.1
+
+## Report the actual Topic count
+
+- Probe and projection statistics now report the number of materialized Topics instead of the legacy disabled topic-block count of zero; the storage-only `projection.topics=[]` compatibility gate is unchanged.
+
+# Release notes — 5.1.0-shadow.44.5
+
+## Materialize Topic instead of Background
+
+- Convert the three-step generator's final compaction and probe output from `[Background N]` to `[Topic N]`; the internal citation-unit/v3 `backgrounds` field remains only a storage compatibility detail.
+- Teach the fold observer to consume materialized Topic summaries by normalizing them only at the parser boundary, then computing Fact and Topic vectors normally.
+- Add regression coverage proving that generated text and re-consumed summaries both use Topic without losing projections.
+
+# Release notes — 5.1.0-shadow.44.4
+
+## Topic bundle threshold and cue metadata
+
+- Limit inline Topic-plus-Facts presentation to 1500 characters by default; longer Topics now return their full member Facts through the deterministic JSON bundle instead of remaining inline.
+- cue decisions expose `matchKind: topic | fact` and populate `topicText` and `topicHeader` consistently with the displayed parent Topic.
+
+# Release notes — 5.1.0-shadow.44.3
+
+## Topic-native recall, cue and related presentation
+
+- Incremental fold observers now compute and validate vectors for both Facts and Topics; a new Topic cannot silently disappear from retrieval candidates.
+- recall and cue share one presentation builder. Topic hits show `[Topic Match]` and either all member Facts or a deterministic JSON bundle path; Fact hits show their parent Topic and retain legacy topic headers.
+- Candidate admission uses `score >= 0.55`, then a pool of 48. Display selection is earliest / highest / latest with identity deduplication and no backfill; at most 3 hits are shown.
+- related ranks raw turns using raw, Fact and Topic channels with RRF, then applies a 30% shared-Fact and 15% shared-Topic relation bonus while preserving chronological navigation.
+- No generation prompt, citation-unit/v3 storage schema, raw history or full rebuild is changed. Existing full rebuild state remains usable.
+
+# Release notes — 5.1.0-shadow.44.2
+
+## Accept structured budget-review Facts
+
+- Accept a JSON array in `01r-budget-review` only when every row has `id`, `status: PASS`, and non-empty `evidence`; use `evidence` as the reviewed Fact text and preserve numeric order. Other statuses and malformed rows remain invalid.
+- Keep the prompt and `citation-fold-shadow-v28-topic-steps` unchanged so the same v28 job can resume with its existing staging.
+
+# Release notes — 5.1.0-shadow.44.1
+
+## Accept Markdown Facts lists
+
+- Accept `- `, `* `, or `+ ` Fact rows only inside an explicit `[Facts]` section, assigning stable sequential ids. Unsectioned Markdown lists remain invalid.
+- Keep the three-step prompt and `citation-fold-shadow-v28-topic-steps` unchanged so the interrupted v28 job can resume after the parser-only fix.
+
+# Release notes — 5.1.0-shadow.44
+
+## Three-step Topic generation with soft Facts budget
+
+- Replace the production fold generator with `01 Facts → 02 Topic Assignment → 03 Topic Update`; normal folds use three Host calls and retain bounded structural retries.
+- Use logarithmic caps: `B_F(N)=round(4+2.4 ln N)` and `B_T(N)=round(1+1.5 ln N)`; zero raw turns yields zero. Facts overage triggers one budget review, and a second overage is accepted with `fact-budget-exceeded` review evidence instead of failing the rebuild.
+- Assemble the three-step result into the existing citation-unit/v3 Background/Facts projection, then reuse alignment-v2, vector persistence, staging, resume, verification and atomic shadow activation. No correction tool or experimental declared-reference path is enabled.
+- Production rebuild and incremental citation folds default to `citation-fold-shadow-v28-topic-steps`. The legacy generator remains available only as an explicit compatibility option for older fixtures.
+
+# Release notes — 5.1.0-shadow.43
+
+## Fact identity is content-based, not punctuation-based
+
+- Allow one Fact line to contain complementary sentences, such as a stopgap procedure followed by its limitation. Splitting on every full stop would detach that meaning.
+- Preserve complete-sentence termination checks and all coordinate validation. The actual failed fold 9b320199 line is now a regression fixture.
+- Guidelines v27 and alignment-v2 remain unchanged; this is a parser fix discovered by the final rebuild.
+
+# Release notes — 5.1.0-shadow.42
+
+## Best measured Guidelines become the production prompt
+
+- Adopt prompt v27 from the frozen ten-fold laboratory's v2 candidate, the only reviewed round to satisfy all 20 target mappings.
+- Use a concise positive `[Guidelines]` section without examples, prohibition-heavy wording, or an `[Output]` marker that could be echoed as content.
+- Preserve isolated probe options and all existing parser/alignment behavior. The final rebuild still requires fresh target acceptance; the laboratory result is not treated as a guarantee.
+
+# Release notes — 5.1.0-shadow.41
+
+## Isolated guideline laboratory
+
+- `memory_rebuild(action=probe)` optionally accepts `foldId`, `snapshotPath`, and `promptOverride` for a single-fold, read-only experiment.
+- Snapshot probes use the saved sourceView/turnDocs without reading the current session, and never write citation state or activate a live index.
+- Existing probe/start/resume behavior and production prompts remain unchanged when the optional fields are omitted.
+
+# Release notes — 5.1.0-shadow.40
+
+## Keep searchable claims out of Background
+
+- Prompt v26 limits Current to phase/state and forbids placing new insights, root causes, conclusions, parameters or discoveries only in Activity/Current/Next.
+- Every independently retrievable claim must enter `[Facts]`; the fish-fold real rebuild showed why the earlier `Current: 新形成的关键认识` wording was counterproductive.
+- No wire marker, parser, retrieval, threshold, or active-recall changes are intended.
+
+# Release notes — 5.1.0-shadow.39
+
+## Facts include progress, not only conclusions
+
+- Replace the sole Host fact-section marker with `[Facts]`; both `[Conclusion]` and the former Chinese markers fail as legacy formats.
+- Prompt v25 explicitly preserves facts, progress, conclusions, decisions, failure causes, blockers and pending work. Unfinished and observed-only findings must not be omitted merely because no final conclusion exists.
+- Add a regression fixture from the real fish-style fold that shadow.37 generated without its prior causal finding. The fixture must pass before any real rebuild.
+- No retrieval, cue threshold, or active-recall path changes are intended.
+
+# Release notes — 5.1.0-shadow.38
+
+## Citation-only active recall
+
+- When citation shadow is available, `memory_recall` returns citation results only and never invokes legacy `beforeAnswer`; this removes the previous dual-path output.
+- Citation errors are returned explicitly and never hidden by a legacy fallback. Legacy remains only when citation runtime/state is absent.
+- Legacy cursor input is rejected explicitly in citation mode. Citation `beforeSeq` and `citationExpand` remain supported.
+- Read-side only: no Host prompt, stored projection, calibration, or rebuild change.
+
+# Release notes — 5.1.0-shadow.37
+
+## Single ASCII structural format
+
+- Use only `[Background N]`, `[Conclusion]`, and `Activity / Current / Next` for newly generated Host summaries. The former Chinese markers fail with `legacy-format-forbidden`; there is no dual-format parser.
+- Materialize the same English structure after mechanical coordinate alignment, and use English labels in retry guidance and previous-background context.
+- Inject automatic recall with the plain instruction outside `[Candidate 1]`, one `- Evidence:` line per reference, and a compact `Tools:` footer naming `memory_recall`, `memory_related`, and `read_seq_range`.
+- Prompt version is `citation-fold-shadow-v24`. A fresh full C0 rebuild is required to replace the stored Chinese-format summaries; no threshold or retrieval changes are intended.
+
+# Release notes — 5.1.0-shadow.36
+
+## Concise automatic-cue guidance
+
+- Shorten the injected explanation: the system retrieved automatically and the candidate is a locator, not a current fact.
+- State the follow-up tool division directly: `memory_recall` for semantic retrieval, `memory_related` for turn neighbors, and `read_seq_range` for seq-based raw evidence; conflicts resolve against raw evidence.
+- Retrieval, calibration, session allowlists and injection control flow are unchanged. No rebuild is required.
+
+# Release notes — 5.1.0-shadow.35
+
+## Explicit opt-in citation automatic cue
+
+- Preserve record-only as the default. Actual pre-step delivery requires `citationShadow.cueMode = live`, a matching `liveSessionIds` entry, `boundaries.allowLiveInjection = true`, ready calibration, score/margin acceptance and duplicate suppression.
+- Append an accepted historical candidate as `source.kind = memory-cue`; retire it on the next real user input and keep it across tool follow-ups. A citation-live session never falls through to legacy automatic recall on either a hit or a miss.
+- Log `wouldInject`, `injected` and `injectionMode` independently. Hook diagnostics do not claim coverage of the downstream provider request.
+- Score background matches from the ranked background rather than an undefined member-unit score. Static citation validation covers 104 tests; real Host delivery remains a separate acceptance step.
+
+# Release notes — 5.1.0-shadow.5
+
+## Guided retries for genuine Host citation mistakes
+
+- Keep strict coordinate validation: do not auto-correct an unknown turn or chunk and do not accept partial output. Retry feedback now includes the previous failure and up to 20 structured citation errors, while requiring a fresh complete summary.
+- Strengthen the citation prompt: copy `turnId` verbatim from the actual source block instead of deriving it from seq; do not add chunk selectors unless a split source block explicitly supplies both values.
+- Raise the default bounded rebuild budget from two to three Host attempts per fold. Existing clean staged folds remain reusable and failed folds still write all attempt evidence.
+- Real shadow.4 evidence: ten clean folds completed with 228 units, then a fold produced three `unknown-chunk` errors and, on an unguided retry, one `unknown-turn`; the job failed closed without live activation.
+
+# Release notes — 5.1.0-shadow.4
+
+## Real-rebuild citation compatibility and fail-closed staging
+
+- Accept the Host's singleton `[seq N｜…]` notation by normalizing it to `seqStart = seqEnd = N`, and accept `chunkIndex` together with `chunk` in either order when both selectors identify the same source chunk.
+- Reject and retry every response containing any invalid citation, even when other units are valid. A partial success is never staged or counted as a completed fold; probe applies the same validity rule.
+- Preserve the last precise failure in `status.failure`, and rewind `resume` to the earliest staged fold with rejected units. Existing clean folds remain reusable.
+- Replay of all three real Host failure/partial summaries now produces 36, 9 and 8 valid units with zero parse errors. Citation recall, record-only cue boundaries and existing raw/fullseed data are unchanged.
+
+# Release notes — 5.1.0-shadow.3
+
+## Rebuild format-failure recovery
+
+- Retry non-empty but structurally invalid citation summaries within the existing bounded `maxAttempts` budget instead of failing the whole job after the first malformed response.
+- Persist each attempt's summary text, finish reason, usage and citation diagnostics under the rebuild job, and expose the failed fold and attempt metadata through `status`.
+- Keep fail-closed behavior after the final attempt: incomplete or invalid folds never enter the verified shadow, while previously staged folds remain reusable by `resume`.
+- Discovered by the first real 132-fold rebuild: fold 1 completed with 23 units, then fold 2 stopped the job with `no valid citation units`; no live activation occurred.
+
+# Release notes — 5.1.0-shadow.2
+
+## 5.0.11 cue parity
+
+- Quiet automatic recall now evaluates ordinary user content by relevance even without explicit retrospective wording. Empty input, tool follow-ups, `off`, `legacy` and manual recall retain their existing control flow.
+- Ordinary content uses `autoRecall.contentTau`, inheriting `autoRecall.tau` by default, and is capped by `autoRecall.maxContentHits` (default `1`) after relevance, history and novelty processing.
+- Cue decisions record `memoryIntent`, allowing explicit-recall and ordinary-content triggers to be audited separately.
+- Automatic cue and manual recall share the concise `memory_recall` / `memory_related` / seq-readback guide introduced in 5.0.11.
+- Citation-shadow generation, citation-only observation and its non-injecting boundary are unchanged. These cue changes alone require no rebuild; enabling citation format still requires its separate explicit rebuild.
+
+# Release notes — 5.1.0-shadow.1
+
+## Probe-discovered output integrity fix
+
+- Give citation-fold rebuilds an independent 4096-token default output budget instead of reusing the per-turn 800-token cap; `citationShadow.maxTokens` can override it locally.
+- Preserve provider finish reasons and fail probe/rebuild on length truncation or unclosed references. Partial output is never staged as a valid citation shadow.
+- Expose incomplete-reference and unreferenced-block diagnostics in `probe`; ordinary per-turn summary generation keeps its existing 800-token default.
+- Real `5.1.0-shadow.0` probe evidence: Host generation succeeded with `writes: 0`, but output stopped at 800 tokens in an unclosed reference; that result is rejected rather than counted as clean acceptance.
+
+# Release notes — 5.1.0-shadow.0
+
+## Citation-fold shadow experiment
+
+- Add an independent `citation-shadow/v1` projection of citation-style fold summaries. Atomic conclusion sentences may carry multiple validated seq/turn references while sharing one embedding; raw tails, inherited references and split chunks are supported.
+- `memory_rebuild` can explicitly rebuild this format from complete raw fold inputs with probe, background start, status, cancel and resume. It never treats mixed old summaries as the source of truth and never activates the citation result as live. Enabling the format for real use requires one full rebuild, not recurring maintenance.
+- `memory_recall` keeps five scored citation candidates and expands one or three atomic sentences. Citation cue records decisions only and never injects context; no production threshold is claimed.
+- Fold observation reuses an already returned Host summary with zero additional LLM calls. It does not modify the compaction prompt; summaries without citations are recorded as uncovered rather than regenerated.
+- Public Host and engine configuration remain disabled. Local overlays and session allowlists are required for experiments. Raw history and existing live indexes are preserved.
+- Offline validation: 24/24 citation tests, four real fold-range checks, and a 92-unit/137-reference snapshot replay pass. Real DSH installation, Host generation quality, production calibration and live acceptance remain unverified.
+
+# Release notes — 5.0.10
+
+## Ranked semantic neighbors with chronological anchor navigation
+
+- `memory_related` accepts `turnId`, `seq`, `chunkId` or `chunkIndex` anchors and a signed `window` from -20 through -1 or 1 through 20. Positive windows search later chunks; negative windows search earlier chunks; zero is invalid.
+- Return up to three `candidates`, sorted by cosine descending and ordinal distance ascending. Preserve `selected` as the strongest candidate with its full summary; other candidate entries contain only coordinates, cosine and ordinal distance, without repeated summaries or raw text.
+- Return `nav: { prev, next }` for the resolved anchor alongside semantic candidates. Each direction contains coordinate-only `chunkId`, `turnId`, `chunkIndex`, `seqStart` and `seqEnd`, or `null` at a timeline boundary.
+- Chronological `nav` answers what comes immediately before or after; ranked candidates answer what is semantically similar within the chosen window. Neither substitutes for the other. Split chunks sharing one seq remain distinguishable by chunk identity.
+- Empty windows return `selected: null` and `candidates: []`. Tool guidance prefers `turnId` or `seq` for ordinary anchoring and reserves `chunkIndex` or `chunkId` for disambiguating split chunks.
+
+## Duplicate active-chunk repair
+
+- Collapse exact physical copies left by overlapping deltas before building the related-chunk timeline. A repeated `chunkId` with conflicting coordinates, summary hash or vector still fails explicitly instead of silently choosing one version.
+- Fullseed unified-fold commits skip generated chunks already active with the same summary hash, append only genuinely new chunks, and reject conflicting content before writing or activating a delta.
+- Existing indexes are read without mutation. Recall, recall pagination, chronological navigation, summaries, vectors and stored indexes otherwise remain unchanged; no `memory_rebuild` is required.
+
+## 5.0.9 Compact chronological chunk navigation
 
 - Add `prev` and `next` seq ranges to each fullseed HIT, pointing to adjacent readable chunks in the same active index snapshot rather than guessing `seq ± 1`.
 - Show only existing directions and no neighbor summaries or raw text; a middle HIT uses one compact line such as `nav: prev 32910-32920 · next 32941-32948`.

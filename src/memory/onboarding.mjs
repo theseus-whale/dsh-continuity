@@ -10,6 +10,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { contextMessage } from '../threads.mjs';
+import { hasProtectedSystemHead } from '../session-format-guard.mjs';
 
 const MARKER = '[continuity:boot]';
 const DEFAULT_HOME = process.env.USERPROFILE ?? process.env.HOME ?? os.homedir();
@@ -149,6 +150,7 @@ export function maybeOnboard({ session = null, messages = [], home = DEFAULT_HOM
     writeState(file, { ...state, status: 'failed', completedAt: new Date().toISOString() });
     return false;
   }
+  if (!hasProtectedSystemHead(session)) return false;
   ensureScaffolds({ home, stateFile: file });
   ensureSessionScaffolds({ sessionId: session?.id, home });
   if (!session || typeof session.append !== 'function') return false;

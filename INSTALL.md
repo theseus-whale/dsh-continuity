@@ -1,28 +1,65 @@
-# Install and operate 5.0.6
+# Install and operate 5.1.4
 
-## Requirements
+This guide covers the scoped `@theseus-whale/dsh-continuity` package. The goal is one Continuity package, one Host bundle, and one client entry, with code installation and memory-format upgrade accepted separately.
+
+## 1. Requirements and safety boundary
 
 - DSH desktop with the declared Host peer packages.
-- Node.js >=22 for package installation and validation.
-- An absolute local BGE model directory for embedding-enabled features; model files are not bundled.
+- Node.js >=22 and npm >=11 for installation and validation.
+- An absolute local `Xenova/bge-small-zh-v1.5` model directory for embedding-enabled features; model weights are not bundled.
+- A reviewed local `theseus-whale-dsh-continuity-5.1.4.tgz` and its matching `SHA256SUMS.txt`.
 
-## Back up and install
+Before changing an installation:
 
-1. Back up the DSH profile and `~/.dsh/continuity`.
-2. Install the reviewed package without forcing peer dependencies:
+1. Check existing rebuild jobs. Do not upgrade while a job is `queued`, `running`, or `cancelling`.
+2. Fully close every DSH / Harness / Host process using the same profile or `.dsh` data directory.
+3. Back up the DSH profile and `~/.dsh/continuity`; preserve raw sessions, old indexes, rules, habits, jobs, attempts, and diagnostic logs.
+4. Verify the tarball SHA-256. A shadow candidate's hash is not the formal package hash.
+5. Change only one layer at a time. Do not combine the package upgrade with provider, model, credential, or threshold changes.
+
+There is no `dsh-continuity` command to run. The package has no Node CLI, plugin-specific API-key input, independent DeepSeek transport, or external provider module.
+
+## 2. Install one scoped package
+
+Remove obsolete unscoped dependency and bundle references, then install without forcing peers:
 
 ```text
-npm install <path-to-theseus-whale-dsh-continuity-5.0.6.tgz> --ignore-scripts --no-audit --no-fund
+npm uninstall dsh-continuity --ignore-scripts --no-audit --no-fund
+npm install <path-to-theseus-whale-dsh-continuity-5.1.4.tgz> --ignore-scripts --no-audit --no-fund
 ```
 
-3. Point the Host bundle and scoped client module to `@theseus-whale/dsh-continuity`.
-4. Cold-start DSH and verify `plugin.version = 5.0.6`, the panel Slot, and `memory_recall` / `memory_rebuild` in the tool catalog.
+Do not use `npm update`, `latest`, `--force`, or `--legacy-peer-deps` to bypass an error. Keep a Cordis patch row whose stable `id` is `dsh-continuity` when its `name` is `@theseus-whale/dsh-continuity`; that id is not a second package reference.
 
-There is no `dsh-continuity` command to run. The package has no Node CLI, separate API-key prompt, external provider module or independent DeepSeek transport.
+After installation, inspect the profile dependency, lockfile, `dsh.profile.bundles`, nested dependencies, and browser requests. Acceptance requires:
 
-## Local enablement
+- exactly one `@theseus-whale/dsh-continuity` dependency and bundle reference;
+- no unscoped `dsh-continuity` dependency or bundle reference;
+- installed `package.json` name `@theseus-whale/dsh-continuity` and version `5.1.4`;
+- no duplicate factory registration or bundle execution;
+- only `@theseus-whale/dsh-continuity/client.js` requested by the client.
 
-Public defaults remain off. Create an unpublished overlay only for the intended sessions:
+Keep any obsolete directory in a backup until the profile and lockfile are clean; do not delete memory data to solve duplicate loading.
+
+## 3. Cold-start acceptance
+
+Cold-start DSH before enabling memory or running a probe. Verify:
+
+1. One Continuity plugin, version `5.1.4`, with the engine mounted.
+2. One visible schema each for `memory_recall`, `memory_related`, `memory_rebuild`, `memory_correction`, `memory_forget`, `memory_restore`, `read_seq_range`, and `read_raw_chunk` where the Continuity preset is active.
+3. The panel opens and shows the tool catalog plus Recall τ, Cue τ, and Cue δ.
+4. Call each visible Continuity tool with `{ action: "help" }`; it returns the tool module's Chinese usage text without session/provider/embedder access or writes. Confirm the panel catalog is generated from observed schemas and shows the same help and actual parameter names.
+5. No duplicate registration errors, missing Host rebuild prerequisites, 401, or recent gate error.
+6. Unauthorized sessions receive no Continuity memory cue, Rule Cue, history map, or rules/habits carrier.
+
+`session_log` is read-only session-log assistance, not the Topic / Fact memory chain. `memory_search` is not supplied by this package; identify and isolate another plugin if it interferes with recall acceptance.
+
+Installation acceptance alone does not mean memory has been upgraded.
+
+## 4. Local citation configuration
+
+Public defaults remain off. Merge these fields into an unpublished local `memory-resonance.json`; do not overwrite unrelated settings and never publish real session IDs or model paths.
+
+This is the recommended initial **record-only** configuration:
 
 ```json
 {
@@ -30,89 +67,164 @@ Public defaults remain off. Create an unpublished overlay only for the intended 
   "mode": "opt-in",
   "boundaries": {
     "allowDefaultEnable": true,
-    "allowLiveInjection": true
+    "allowLiveInjection": false
   },
   "provider": "deepseek-official",
   "model": "deepseek-flash",
   "embeddingModel": "<absolute-local-model-directory>",
-  "sessionIds": ["<local-session-id>"],
-  "fullseedEnqueue": true,
-  "fullseedWorker": true,
-  "retrieval": {
-    "prototype": {
-      "enabled": true
+  "sessionIds": ["<current-session-id>"],
+  "fullseedEnqueue": false,
+  "fullseedWorker": false,
+  "citationShadow": {
+    "enabled": true,
+    "cueEnabled": true,
+    "cueMode": "record-only",
+    "rankBy": "hybrid",
+    "hybridWeight": 0.5,
+    "topicWeight": 0.35,
+    "cueRankBy": "hybrid",
+    "cueHybridWeight": 0.5,
+    "recallTau": 0.55,
+    "calibration": {
+      "status": "un-calibrated",
+      "tau": 0.64,
+      "delta": 0.02
     }
   }
 }
 ```
 
-`Index-only` keeps retrieval/index work separate from natural injection. `Live natural cue` additionally requires the reviewed live boundary. Installing a package or setting model names does **not** enable Host memory resonance or live injection.
+Existing explicit values take precedence over new package defaults. When upgrading an existing live installation from 5.1.7 or earlier, migrate only `citationShadow.rankBy = "hybrid"`, `hybridWeight = 0.5`, `topicWeight = 0.35`, `cueRankBy = "hybrid"`, and `cueHybridWeight = 0.5`; preserve every unrelated setting and keep a rollback copy. This query-side migration does not require rebuild. 5.1.9 and 5.1.10 are dead-code cleanups with no configuration change: an installation already on 5.1.8 keeps its overlay untouched.
 
-All summary generation uses Host `ctx.llm`. Existing provider credentials remain in DSH's own configuration; no credential is read from this plugin's overlay.
+The local model directory must contain `config.json`, `tokenizer.json`, `tokenizer_config.json`, and `onnx/model_quantized.onnx`. Provider authentication remains in DSH; do not add credentials or endpoints to this overlay.
 
-`retrieval.prototype.enabled` opts an active fullseed index into full-library ranking for both manual recall and quiet automatic cue. It defaults to `false`; omit it to preserve the previous path. Quiet cue retains its separate `autoRecall` thresholds, novelty/history suppression, output limits and intent gate. Upgrading the package does not require a rebuild and does not rewrite existing summaries or indexes.
-
-## Quiet automatic recall
-
-The default `autoRecall.mode` is `quiet`: ordinary chat without retrospective intent does not retrieve or inject memories. Currently visible and recently shown cues are deduplicated, and candidates are selected by vector novelty without a fixed one-hit cap. Manual `memory_recall` remains ungated.
-
-Set `autoRecall.mode` to `off` to disable automatic cue generation or `legacy` to restore the previous behavior. Optional local tuning fields are `tau`, `delta`, `noveltyThreshold` and `historyWindowMs`. Decisions are recorded in the session-local `cue-decisions.jsonl`.
-
-## Relevant Rule Cue
-
-Rule Cue evaluates individual blocks in the current session's `rules.md` and `habits.md` against the current user input. The default `ruleCue.mode` is `shadow`, which only evaluates and logs. To enable actual local cues for specific sessions, add this to the same reviewed local overlay:
+For subsequent completed folds to enter citation memory, configure the same session and model in `unified-fold.json`:
 
 ```json
-"ruleCue": {
-  "mode": "live",
-  "liveSessionIds": ["<local-session-id>"]
+{
+  "enabled": true,
+  "sessionIds": ["<current-session-id>"],
+  "providerId": "deepseek-official",
+  "model": "deepseek-flash",
+  "embeddingModel": "<absolute-local-model-directory>",
+  "citationShadow": {
+    "enabled": true,
+    "embeddingModel": "<absolute-local-model-directory>"
+  }
 }
 ```
 
-Live injection also requires `boundaries.allowLiveInjection: true`; a session not listed in `liveSessionIds` cannot receive it. Use `off` to disable Rule Cue entirely. Optional tuning fields are `tau` (default `0.56`), `delta`, `noveltyThreshold` and `historyWindowMs`.
+The observer consumes a summary already returned by Host compaction and makes no additional LLM call for retrieval. It computes and validates Fact and Topic vectors. Invalid or missing Topic / reference structure is recorded as a gap, not silently rewritten into a valid result.
 
-The existing full-text carrier is preserved. A full-carrier injection turn skips the local cue, and no match injects nothing. A live cue remains available across tool follow-up steps and is retired on the next real user input. Candidate and lifecycle diagnostics are stored in the session-local `rule-cue-log.jsonl` and the configured pre-step diagnostic log.
+Cold-start after overlay changes and inspect panel recent errors, `gate-errors.jsonl`, and pre-step diagnostics. Resolve provider, embedder, sessionQuery, or Host rebuild prerequisites before probing.
 
-## Rebuild the current session
+### Automatic session enrollment when selecting Continuity
 
-Both Continuity presets expose:
+When the Host switch endpoint selects the Continuity preset for a session, it also merges that `sessionId` into both local overlays. The running Host and engine allowlists are updated in the same operation, so no manual JSON edit or second restart is needed just for enrollment. The response reports `enrolled` or `already-authorized`.
+
+Both overlays must already be `enabled: true`. Empty `sessionIds` arrays are valid and enroll on first use. Missing/disabled overlays and `autoEnroll: false` preserve default-off behavior. Only `sessionIds` changes; all other settings and citation state are preserved. Dual writes are idempotent, and a second-write failure restores the first overlay and leaves live state unchanged.
+
+This does not share memory between sessions: recall still reads only the current session's citation state. A newly enrolled session has no Topic/Fact memory until its first completed fold. The first package installation and overlay/provider/BGE readiness checks still require the normal cold-start acceptance above.
+
+### First-surface protected-head guard
+
+The first **surface** event must be a `system/message`; structural records such as `step/start` can precede it. Continuity's early carrier, history-map, and onboarding injections check this before appending any derived `user/message`. If the protected head is absent, those injections wait and retry later instead of writing a session that the restore validator could reject.
+
+This guard covers only plugin-derived messages and does not gate the real user or Host. It does not disable rules, habits, recall, related, correction, BGE, or automatic enrollment. It does not prove every possible session is valid; existing corrupt sessions still need a separate, evidence-based repair path.
+
+## 5. When a full rebuild is required
+
+| Starting point | New-memory action |
+|---|---|
+| 5.0.x or older, enabling 5.1.4 citation memory | One explicit full rebuild from completed folds and raw natural turns. |
+| Installing code without enabling new memory | No rebuild; stop after cold-start acceptance. |
+| Changing recall / cue thresholds only | No rebuild. |
+| Routine read-side patch on compatible `citation-shadow/v2` | Normally no rebuild; follow that patch's release notes. |
+| Experimental shadow job or state | Check schema, alignment, and prompt compatibility; never blindly resume or hand-edit JSON. |
+
+The rebuild source is bounded by `compaction/summary` markers and consists of completed folds plus their original natural turns. Old mixed summaries are not rewritten into Facts. If no completed fold exists, the result is `no-completed-folds`; do not fabricate a fold.
+
+## 6. Probe and rebuild
+
+Use the Host tool only:
 
 ```text
+memory_rebuild({ action: "status" })
 memory_rebuild({ action: "probe" })
 memory_rebuild({ action: "start" })
-memory_rebuild({ action: "status", jobId? })
-memory_rebuild({ action: "cancel", jobId? })
-memory_rebuild({ action: "resume", jobId? })
+memory_rebuild({ action: "status", jobId: "<saved-job-id>" })
 ```
 
-Recommended order:
+Normal order:
 
-1. Run `probe` once. It performs one Host model call and writes no job or index.
-2. Only after a non-empty, structurally valid `complete`, call `start` once.
-3. Use `status` to inspect the same session's persistent job; do not repeat `start` while it is active.
-4. The Host pauses that session's incremental worker, writes shadow summaries/vectors, catches up to the latest checkpoint, verifies complete coverage, then atomically activates the new base.
-5. `cancel` stops further work without activating a partial result. After a Host restart, `resume` continues the recorded job explicitly.
+1. Inspect the previous job. Continue monitoring an active job; never start a duplicate.
+2. Run `probe` once. It executes the current production generator on the first completed fold with `writes = 0`.
+3. Require a terminal `complete` or `complete-with-review`, accepted Facts, at least one Topic, valid references, non-empty materialized Topic text, and no truncation or parse failure.
+4. Record review reasons and warnings. `complete-with-review` is structural completion with review evidence, not full content-quality approval.
+5. Run `start` once and save the jobId. Normal folds use `01 Facts → 02 Topic Assignment → 03 Topic Update`, with bounded retries and a possible single Facts budget review.
+6. Monitor the same jobId without tight polling. No new `updatedAt` during one Host await is not sufficient proof of deadlock.
+7. Accept only `complete` or `complete-with-review` with equal completed/total folds, positive accepted units, zero invalid references, a checkpoint and completion time, and no error/failure.
+8. Inspect active citation state: `citation-shadow/v2`, matching payload hash and checkpoint, expected fold count, unique fold ids, Fact `unitId`, and Topic `topicKey`.
+9. Complete `memory_recall → memory_related → read_seq_range` evidence readback and record-only cue samples before considering live injection.
 
-Rebuild is strictly scoped to the calling `exec.agent.session.id`. The calling LLM does not write summaries and no subagent or additional conversation is created.
+A citation rebuild does not activate or replace the legacy fullseed base. After full validation it writes and enables the independent `citation-shadow/state.json` for citation recall and cue. Once that runtime/state is available, recall is citation-only and errors do not silently fall back to legacy.
 
-### If `probe` says the Host rebuild service is unavailable
+### Cancellation and interruption
 
-Do not retry `probe` or `start`: the rebuild service is registered only after the turn-ping Host and its prerequisites install successfully. Check the panel's recent error and `~/.dsh/continuity/gate-errors.jsonl` for the original `turn-ping-*` or `host-rebuild-prerequisites-unavailable` entry. When pre-step diagnostics are enabled, the same failure also appears as `install-error` in `turn-ping-prestep-debug.jsonl`.
+- `cancel` writes a request; `cancelling` is not `cancelled`, and a stuck Host await may never consume it.
+- Do not repeat cancel, start, probe, or resume to escape a stuck await. Preserve the job, folds, attempts, and active-state evidence.
+- Restarting affects every in-memory task and requires an external/user decision. After restart, inspect the original job; an active persisted job may reconcile to `interrupted`.
+- Resume only after the cause and schema/alignment/prompt compatibility are understood, with the same jobId, once. Never force an incompatible job or edit its JSON.
+- Generation-stage failures normally do not touch active state. A final write/validation failure requires reading the actual state and hash rather than assuming preservation.
 
-Fix the reported overlay, `ctx.llm`, embedder or `sessionQuery` prerequisite, cold-start DSH, and only then run one `probe`. A successful package installation alone does not prove that memory resonance or the rebuild service is ready.
+## 7. Recall, related, correction, forgetting, restore, and cue
 
-## Vector-L and recall
+`memory_recall({ query, beforeSeq? })` returns Topic / Fact locators. Citation mode rejects legacy cursor pagination. `citationExpand` expands one or three ranked Fact candidates before current Topic / Fact presentation; final display uses best-first temporal selection and at most three hits.
 
-Generation requests one line, one Chinese sentence, about 100 characters and at most 256 characters, with semicolons allowed. Ingestion remains soft: overlong, multiline and multi-sentence outputs are recorded with warnings rather than rejected or retried. Resonance display is not truncated.
-
-`memory_recall({ query, cursor?, beforeSeq? })` uses the same semantic resonance path as automatic memory cue. With full-library retrieval enabled, pass the returned `cursor` to the next call with the unchanged query to continue pagination; `beforeSeq` restricts the search to summaries ending strictly before that seq. Stop when no cursor is returned. Results are pointers for exact readback; a summary is a clue, not the original evidence.
-
-## Disable and rollback
+Use a returned raw-turn anchor:
 
 ```text
-remove or rename the local overlay and cold-start to restore public default-off behavior
-restore the previous profile/package backup for a code rollback
-keep raw history and old bases; do not delete them during a package upgrade
+memory_related({ turnId: "<turn-id>", before: 2, after: 2 })
 ```
 
-A failed or cancelled rebuild preserves the previous live index. A successful package installation does not itself regenerate historical summaries.
+or:
+
+```text
+memory_related({ seq: 12345, before: 5, after: 5 })
+```
+
+Citation `before` / `after` range from 0 through 20, default to 5 each, and cannot both be zero. Candidates are raw natural turns. Legacy signed `window` and summary-chunk parameters are compatibility-only and must not be mixed into citation calls.
+
+`memory_correction` is an explicit single-Fact repair after evidence readback. The complete `bu-*` unitId, supporting raw natural turnIds from that Fact's fold, and complete replacement `text` are required. It preserves Topic identity, stores declared and aligned references separately, recomputes the Fact vector, and invalidates the affected Topic bundle. It does not accept `action: delete`; forgotten Facts cannot be corrected or implicitly restored.
+
+Use `memory_forget({ targetType: "fact", unitId: "<complete-bu-id>" })` for one unwanted Fact, or `memory_forget({ targetType: "topic", topicKey: "<64-hex-topic-key>" })` for a Topic and every member Fact. `expectedFoldId` is an optional identity guard. Forgetting retains projection text, sets `forgotten: true` and `vector: null`, does not call the embedder, and records `memory-forgotten/v2` operations without duplicating soft-forgotten text. A parent Topic with no active Facts is forgotten automatically; Topic cascades retain separate `explicit` / `topic-cascade` provenance for audit.
+
+Restore soft-forgotten memory only through the two-stage tool:
+
+```text
+memory_restore({ action: "search", query: "<words from the unwanted memory>" })
+memory_restore({ action: "restore", forgottenId: "<candidate.forgottenId>" })
+```
+
+Search uses BM25 over resolved forgotten projection text and returns only the highest-scoring candidate. Inspect its `targetType`, current `unitId` or `topicKey`, fold, cause, and text. If it is not the intended memory, do not restore it; adjust `query` and search again. Search calls no embedder and writes nothing.
+
+Fact restore revives that Fact and its parent Topic. Topic restore revives the Topic and every member Fact, including members explicitly forgotten before a later Topic cascade. Restore sets the restored targets to `forgotten: false`, recomputes and validates all their vectors, refreshes active counts, and invalidates affected bundles after commit. It removes every matching historical record for those intentions from `forgotten.json` and cleans their fold-local mappings/snapshots; no restore tombstone is appended. Later rebuilds therefore do not reapply the restored intentions. Restoration itself does not require rebuild.
+
+Do not restore a stale candidate or an intention whose current projection equivalent disappeared. Legacy physical-deletion records are audit data, not restorable soft memories. Embedder or commit failure leaves state and journal unchanged. Do not run correction, forgetting, or restoration concurrently with rebuild. A surviving parent Topic summary can still contain a forgotten Fact's meaning and requires separate Topic-level handling.
+
+Forgotten targets are excluded from every citation retrieval and presentation path, but raw history and `read_seq_range` remain unchanged. Rebuild and probe generate normally, then use one fold-local post-generation Host mapping call only when forgotten records remain. Strict JSON mappings are validated and applied before new vectors or final state writes; invalid or unresolved mappings fail without activating the fold.
+
+Live cue requires `cueMode: live`, the current session in `liveSessionIds`, `allowLiveInjection: true`, ready calibration, Cue τ / Cue δ acceptance, and all other gates. Start with `record-only`; distinguish `wouldInject`, `injected`, and `injectionMode` in decisions.
+
+## 8. Rollback and quality reporting
+
+For code rollback, close the relevant processes, preserve diagnostics, and restore the known-good profile dependency, lockfile, and installed package from backup. Keep raw history, legacy fullseed, and citation state. Code rollback and citation-state recovery are separate operations; do not hand-edit state JSON.
+
+Report four acceptance layers separately:
+
+1. package integrity and unique installation;
+2. structural state and references;
+3. recall / related / raw-readback functionality;
+4. retrieval and automatic-injection content quality.
+
+Passing the first three does not prove answer quality. Preserve review counts, known semantic mismatches, cue false positives/negatives, and frozen-sample results rather than reporting an undifferentiated “all passed”.

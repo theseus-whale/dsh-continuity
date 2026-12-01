@@ -1,6 +1,10 @@
 import { join } from 'node:path';
 import { assetMarker } from './assets.mjs';
 import { handoffText, writeHandoff } from './handoff.mjs';
+import { continuityToolDescription, withToolHelp } from './tool-help.mjs';
+
+const HELP = `把 PTC 子任务的结果登记为父会话可见产物，并保留决策、未完成项和来源 seq。
+参数：action=help 返回本说明；正常登记时 childSessionId、runId、summary 必填；decisions、open、artifacts 等可选。`;
 
 const PARAMETERS = {
   type: 'object',
@@ -26,9 +30,9 @@ function defaultHome() {
 export function createHandoffTool({ home = defaultHome() } = {}) {
   return {
     name: 'ptc_handoff',
-    description: 'Register a PTC child result as a parent-visible child artifact. '
-      + 'Stores the full envelope under assets/ptc and returns a marker; use child_asset to retrieve it.',
-    parameters: PARAMETERS,
+    help: HELP,
+    description: continuityToolDescription(HELP),
+    parameters: withToolHelp(PARAMETERS),
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: String(value ?? '') }],
@@ -37,6 +41,7 @@ export function createHandoffTool({ home = defaultHome() } = {}) {
     isConcurrencySafe: () => true,
     async execute(args, exec) {
       const input = args !== null && typeof args === 'object' ? args : {};
+      if (input.action === 'help') return HELP;
       const parentSessionId = exec?.agent?.session?.id ?? exec?.agent?.id;
       if (parentSessionId === undefined || parentSessionId === null) {
         throw new Error('ptc_handoff: no current parent session id');
