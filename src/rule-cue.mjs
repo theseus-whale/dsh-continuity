@@ -6,9 +6,12 @@ export const RULE_CUE_SOURCE = 'rule-cue';
 export const RULE_CUE_RETIRED_SOURCE = 'rule-cue-retired';
 
 export const DEFAULT_RULE_CUE = Object.freeze({
-  mode: 'shadow', tau: 0.56, delta: 0.06, noveltyThreshold: 0.75, historyWindowMs: 1_800_000,
+  mode: 'shadow', tau: 0.56, delta: 0.02, noveltyThreshold: 0.75, historyWindowMs: 1_800_000,
   liveSessionIds: Object.freeze([]),
 });
+// delta is the band width below the best rule. 5.1.14 shipped 0.06, which on the maintainer's log
+// (237 turns, full rule corpus) injected 4.35 rules per trigger with 66% carrying four or more;
+// 0.02 gives 1.88 and 15%. An overlay that already names ruleCue.delta keeps its value.
 
 export function readRuleCueConfig(config = {}) {
   const value = config.ruleCue ?? {};

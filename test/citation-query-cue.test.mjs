@@ -25,7 +25,7 @@ function fixture() {
   writeFoldProjection(root, { sessionId: 's1', foldId: 'f1', from: 1, to: 6, checkpoint: 7, embedding, projection: parsed });
 }
 
-test('recall keeps top5 scores but expands only top1 by default', async () => {
+test('recall output shows the top hit with its reference and prints the ranked list only on request', async () => {
   fixture();
   const result = await recallCitationShadow({ root, sessionId: 's1', query: '苹果', embedder });
   assert.equal(result.status, 'ok');
@@ -36,9 +36,13 @@ test('recall keeps top5 scores but expands only top1 by default', async () => {
   assert.equal(result.candidates[0].references[0].seqStart, 1);
   const output = formatCitationRecall(result, { elapsedMs: 420 });
   assert.match(output, /^以下是自动回忆，可能和当前问题有关；核对后再用（回忆了 0\.42 秒）：/);
-  assert.match(output, /苹果决定已经通过/);
+  assert.match(output, /苹果决定已经通过。 \[seq 1-2｜turn-000001\]/);
   assert.doesNotMatch(output, /香蕉状态仍待验收。 \[/);
-  assert.match(output, /TOP 5/);
+  // Since 5.1.15 the ranked list is opt-in; the hit carries its own reference instead.
+  assert.doesNotMatch(output, /TOP 5|候选排名/);
+  const withList = formatCitationRecall(result, { elapsedMs: 420, showMatches: true });
+  assert.match(withList, /候选排名（最多 10 条/);
+  assert.match(withList, /^2\.  score=[\d.]+｜cosine=[\d.]+｜bm25=[\d.]+｜3-4\/turn-000001｜香蕉状态仍待验收。$/m);
   assert.match(output, /Tools: memory_rebuild, memory_recall, memory_related, read_seq_range, memory_correction, memory_forget, memory_restore/);
   assert.match(output, /action="help"/);
   assert.doesNotMatch(output, /wrong-hit repair|triggering user\/recall query|memory_recall=semantic/);

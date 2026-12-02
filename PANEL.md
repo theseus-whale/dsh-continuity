@@ -14,7 +14,7 @@ share of the manual-recall hybrid score, default 0.65), Cue hybrid w (cosine
 share of the automatic-cue hybrid score, default 0.8), Rule cue τ (minimum cosine
 between the user turn and a rules/habits block, default 0.56), and Rule cue δ
 (band width below the best rule; every rule within δ of the top is injected
-together; slider track 0–0.2, step 0.005; default 0.06). Recall has no δ control.
+together; slider track 0–0.2, step 0.005; default 0.02 since 5.1.15, 0.06 in 5.1.14). Recall has no δ control.
 Cue's internal 0.55 presentation prefilter is fixed and does not follow Recall τ.
 Both weight sliders show a "Cosine x% · BM25 y%" readout and only take effect while
 the corresponding `rankBy` / `cueRankBy` is `hybrid`. Rule Cue is pure cosine and

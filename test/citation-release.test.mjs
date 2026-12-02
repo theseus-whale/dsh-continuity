@@ -8,7 +8,7 @@ import { createMemoryRestoreTool } from '../src/citation/memory-restore-tool.mjs
 
 const read = name => fs.readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
-test('5.1.14 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
+test('5.1.15 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
   const pkg = JSON.parse(read('package.json'));
   const readme = read('README.md');
   const install = read('INSTALL.md');
@@ -23,14 +23,14 @@ test('5.1.14 docs, co-located help, short retrieval guidance, and dynamic panel 
   const host = read('src/index.mjs');
   const presentation = read('src/citation/presentation.mjs');
 
-  assert.equal(pkg.version, '5.1.14');
-  assert.match(readme, /dsh-continuity 5\.1\.14/);
+  assert.equal(pkg.version, '5.1.15');
+  assert.match(readme, /dsh-continuity 5\.1\.15/);
   assert.match(readme, /citation-shadow\/v2/);
   assert.match(readme, /forgotten\.json/);
   assert.match(readme, /one additional fold-local Host call/);
   assert.match(readme, /action: "help"/);
   assert.match(readme, /actual observed Host schemas/);
-  assert.match(install, /Install and operate 5\.1\.14/);
+  assert.match(install, /Install and operate 5\.1\.15/);
   assert.match(install, /targetType: "fact"/);
   assert.match(install, /action: "search"/);
   assert.match(install, /Restoration itself does not require rebuild/);
@@ -70,7 +70,9 @@ test('5.1.14 docs, co-located help, short retrieval guidance, and dynamic panel 
   assert.match(readme, /Rule cue τ/);
   assert.match(readme, /Rule cue δ/);
   assert.match(readme, /seven independent values/);
-  assert.match(readme, /Rule Cue has no weight slider because it is pure cosine/);
+  assert.match(readme, /Rule Cue has no weight slider, and a hybrid blend would not help/);
+  // 5.1.15: Rule cue δ default 0.06 -> 0.02 (README bullet states the starting value).
+  assert.match(readme, /starting at `0\.02` \(slider track 0–0\.2\)\. 5\.1\.14 shipped 0\.06/);
   assert.match(panel, /seven memory values/);
   assert.match(panel, /`ruleCue\.tau`, and `ruleCue\.delta`/);
   assert.match(api, /`ruleCueTau`, and `ruleCueDelta`/);
@@ -78,6 +80,19 @@ test('5.1.14 docs, co-located help, short retrieval guidance, and dynamic panel 
   assert.match(client, /memory-rule-cue-tau/);
   assert.match(client, /memory-rule-cue-delta/);
   assert.doesNotMatch(client, /Five independent values|Enter five finite numbers/);
+  // 5.1.15: Fact hits carry their own references, a shared Topic is written once, and the ranked
+  // list is opt-in (memory_recall showMatches); the cue never carries it.
+  assert.match(recallTool.help, /showMatches=true/);
+  assert.match(recallTool.help, /同一 Topic 只写一遍/);
+  assert.doesNotMatch(recallTool.help, /等权融合|TOP 5/);
+  assert.match(readme, /showMatches: true/);
+  assert.match(readme, /a Topic shared by several hits is written once/);
+  assert.match(api, /showMatches\?: boolean/);
+  assert.match(install, /showMatches: true/);
+  assert.doesNotMatch(`${readme}${api}${install}`, /TOP 5 evidence list|citationExpand: 1\|3/);
+  assert.match(presentation, /Topic 同 Fact Match \$\{first\}，不重复。/);
+  // The rendered block header is gone from the formatter (a code comment may still name it).
+  assert.doesNotMatch(presentation, /TOP 5 \(evidence and scores/);
   const relatedTool = createMemoryRelatedTool();
   assert.match(relatedTool.help, /原始自然轮/);
   assert.match(relatedTool.help, /0–20/);
@@ -97,7 +112,7 @@ test('5.1.14 docs, co-located help, short retrieval guidance, and dynamic panel 
   assert.ok(pkg.files.includes('guides/*.md'), 'package ships guides/*.md');
   for (const guide of ['INSTALL-AND-UPGRADE', 'TOOLS-AND-RUNTIME-SELFCHECK', 'MEMORY-REBUILD-OPERATIONS', 'VERIFICATION-REPORT']) {
     const text = read(`guides/${guide}.md`);
-    assert.ok(text.includes('5.1.14'), `${guide} names 5.1.14`);
+    assert.ok(text.includes('5.1.15'), `${guide} names 5.1.15`);
     assert.doesNotMatch(text, /\{\{[A-Z_]+\}\}/, `${guide} has no unrendered placeholder`);
   }
   assert.doesNotMatch(client, /hybrid 0\.90|（cosine）/, 'panel hints are current');

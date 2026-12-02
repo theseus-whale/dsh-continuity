@@ -17,7 +17,7 @@ function overlay(name, value) {
 
 test('package and public bundle identify the default-off citation shadow without session ids', async () => {
   const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '5.1.14');
+  assert.equal(pkg.version, '5.1.15');
   assert.equal(pkg.exports['./citation/correction'], './src/citation/correction.mjs');
   assert.equal(pkg.exports['./citation/forget'], './src/citation/forget.mjs');
   assert.equal(pkg.exports['./citation/restore'], './src/citation/restore.mjs');

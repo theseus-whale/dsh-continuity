@@ -1,12 +1,12 @@
 {
   "kind": "dsh-continuity-5.0.0-rewrite-source-manifest",
-  "version": "5.1.14",
+  "version": "5.1.15",
   "count": 225,
   "files": [
     {
       "path": "INSTALL.md",
-      "bytes": 18531,
-      "sha256": "03ee003f71b8c0eb35c529a959b2876961fe2c32c6a63b1e7c128acc436b67a0"
+      "bytes": 19031,
+      "sha256": "850bfb201107667675097ba7074d73335c0bea09093543ce4b7b3e71923fdf4f"
     },
     {
       "path": "LICENSE",
@@ -15,23 +15,23 @@
     },
     {
       "path": "PANEL.md",
-      "bytes": 4400,
-      "sha256": "be37220ad712b09781126e376d58cc4bf9fea461054439b6b0fed218e809f63e"
+      "bytes": 4429,
+      "sha256": "7d10a5c54db961db48db2b0f135e798e9339242679b3bad6d3f43fe6ec44a906"
     },
     {
       "path": "README.md",
-      "bytes": 18665,
-      "sha256": "3622207833439d35876fabf3177a8ba32796db19f218b7119c7f32638e124cfa"
+      "bytes": 19508,
+      "sha256": "586f09b9b983178a624c50e1bfd9df5d14b7401e7c118d15ea8e33a95d656f50"
     },
     {
       "path": "RELEASE-NOTES.md",
-      "bytes": 65229,
-      "sha256": "9c7e9f812141eba694fa1fc0fd432249178ca0313c2dd375acf85a53a87574be"
+      "bytes": 69439,
+      "sha256": "cc09f1cdbd47ee5dee044b5b9a56a2787a001ef6800042f1667f543e57963429"
     },
     {
       "path": "client.js",
-      "bytes": 39683,
-      "sha256": "7cfab0f7877238a21468ad6bf61e1cc9d4b6d8b43184d0be2c8b9e3cfd419491"
+      "bytes": 39810,
+      "sha256": "92270d68862540384dc144c8cf3132c89c85f2290e7a15e0662e5054114fb886"
     },
     {
       "path": "cordis.patch.yml",
@@ -40,8 +40,8 @@
     },
     {
       "path": "docs/API-NOTES.md",
-      "bytes": 6260,
-      "sha256": "54d8c606cde3016facd122dd75b5bd9d9749a842c98113f274660264c1b7c2bd"
+      "bytes": 6634,
+      "sha256": "27d4165035c0e44ba6b76c11b994ab53884ab717b31aef1f8ca876b20d0197ea"
     },
     {
       "path": "docs/MODEL.md",
@@ -50,8 +50,8 @@
     },
     {
       "path": "docs/PORTABILITY.md",
-      "bytes": 7946,
-      "sha256": "be116a494b68b9df06e3869dbb176793d7844465f810027c1133cf8acc076743"
+      "bytes": 7967,
+      "sha256": "e80b19f443ba433eaedcbd816fc413a2f043e82e7582018291483f71eece32e8"
     },
     {
       "path": "docs/README.md",
@@ -65,23 +65,23 @@
     },
     {
       "path": "guides/INSTALL-AND-UPGRADE.md",
-      "bytes": 26542,
-      "sha256": "1fe138a6aad76c0782d9ba9983246cf36cbf7b993b45e988d9f7ec6080a0dfca"
+      "bytes": 27748,
+      "sha256": "a8f14652599d204b122527958b7806d56c3fa3b587827ecc5dc621f1fb747b43"
     },
     {
       "path": "guides/MEMORY-REBUILD-OPERATIONS.md",
-      "bytes": 19260,
-      "sha256": "b73a688634a643a1ba24a925fe0ab733f24f9fd6e70c31519a01e321adcb8a6c"
+      "bytes": 19360,
+      "sha256": "fd67a0f25a3443b578c9ece2c2fef209323e8c1534861350abdecdcbd2d0079e"
     },
     {
       "path": "guides/TOOLS-AND-RUNTIME-SELFCHECK.md",
-      "bytes": 15870,
-      "sha256": "10074498fcede0b9b1f6d44968bfb9650e8af0901cb0af6940dd8f349745715d"
+      "bytes": 16668,
+      "sha256": "49036c6a51b8473f03d5700cca2d3cd1b1c2a0ec4ff53c63a209af6fe132fc00"
     },
     {
       "path": "guides/VERIFICATION-REPORT.md",
-      "bytes": 8318,
-      "sha256": "227127457b0e2cb8c345cf5d26bb98204a177f10e33601bedbf0bf5b578d93f2"
+      "bytes": 10639,
+      "sha256": "24bb796493e81ccc049c0aa92f5644e8807fb362d3380549d89a616e451a01e0"
     },
     {
       "path": "icon.svg",
@@ -101,7 +101,7 @@
     {
       "path": "package.json",
       "bytes": 13125,
-      "sha256": "8547d56a38fe63ecbbab35eee78e0272d9d788083632ef2a774bd5405fb2c70f"
+      "sha256": "8cfe164e3ccde3d061dbcdd36f431ce2b0f84e10cba76f71b97b9c480a83c6d6"
     },
     {
       "path": "src/asset-tool.mjs",
@@ -205,13 +205,13 @@
     },
     {
       "path": "src/citation/presentation.mjs",
-      "bytes": 8618,
-      "sha256": "2549ef47d3e2d0c8a70fc6dc25e8fe8d0b7a6d79a00057c56fb6d58e99ffc13d"
+      "bytes": 10620,
+      "sha256": "e44764a27f07d1cc78a0b3becfd245981781766df8f806a4e6c05cba488d451b"
     },
     {
       "path": "src/citation/query.mjs",
-      "bytes": 10378,
-      "sha256": "95e846c6700666a3a7f2b47815adbff8dae4907fc0334749f1dbab383ed8e680"
+      "bytes": 10412,
+      "sha256": "783088f4d9be7efc6a00f714154efcc1274ce83a0c9dc19d0360a599fc298445"
     },
     {
       "path": "src/citation/rebuild.mjs",
@@ -235,8 +235,8 @@
     },
     {
       "path": "src/citation/runtime.mjs",
-      "bytes": 5262,
-      "sha256": "f38c522fd41c37a3bcb44fd81888d1937983dc49885cdbbbd07bd662ac59dee6"
+      "bytes": 5318,
+      "sha256": "ad8139517cd822cfe1cc4e99523c8018cbeb2a72fc76dec85e9082f83b33e254"
     },
     {
       "path": "src/citation/settings-route.mjs",
@@ -770,8 +770,8 @@
     },
     {
       "path": "src/rule-cue.mjs",
-      "bytes": 6589,
-      "sha256": "7e82f253cc91ee89cf1259bb91889a91ade975062a67eb30dd4fc966e9533dc9"
+      "bytes": 6877,
+      "sha256": "fb111f20350828930bb27b614bddf8b4ccd1ba21887b50cbd045cf99bca44816"
     },
     {
       "path": "src/rules-lifecycle.mjs",
@@ -995,8 +995,8 @@
     },
     {
       "path": "src/turn-ping/memory-recall-tool.mjs",
-      "bytes": 5609,
-      "sha256": "9dbb01e12e726a8fa421588fb23f35f2a4f379959befb4b8658455181d060959"
+      "bytes": 6061,
+      "sha256": "4366b61b6db755ab3d4ff551bb107b249265254ee783ad1d221d689be77acfae"
     },
     {
       "path": "src/turn-ping/ping.mjs",

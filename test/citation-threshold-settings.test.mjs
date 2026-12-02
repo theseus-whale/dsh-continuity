@@ -148,7 +148,7 @@ test('settings route saves, applies live, and rejects invalid writes without tou
   assert.equal(get.status, 200);
   assert.deepEqual(JSON.parse(get.body).values, {
     recallTau: 0.55, cueTau: 0.64, cueDelta: 0.02, hybridWeight: 0.65, cueHybridWeight: 0.8,
-    ruleCueTau: 0.56, ruleCueDelta: 0.06,
+    ruleCueTau: 0.56, ruleCueDelta: 0.02,
   });
 
   const post = mockResponse();
@@ -305,18 +305,21 @@ test('Rule Cue gates save to the top-level ruleCue object, apply live, and drive
   await handler(mockRequest('GET'), get);
   const shown = JSON.parse(get.body);
   assert.equal(shown.values.ruleCueTau, 0.56);
-  assert.equal(shown.values.ruleCueDelta, 0.06);
+  // 5.1.15: the band width default moved from 0.06 to 0.02.
+  assert.equal(shown.values.ruleCueDelta, 0.02);
   assert.equal(shown.savedValues.ruleCueTau, 0.56);
-  assert.deepEqual(configThresholds(initial).ruleCueDelta, 0.06);
+  assert.deepEqual(configThresholds(initial).ruleCueDelta, 0.02);
 
-  // Cosines against the query: 1.0, 0.95, 0.70. The default band is max(0.56, 1 - 0.06) = 0.94.
+  // Cosines against the query: 1.0, 0.95, 0.70. The default band is max(0.56, 1 - 0.02) = 0.98,
+  // so only the best rule rides along; an overlay that names a wider delta keeps it.
   const blocks = [
     { id: 'R1.1', vector: [1, 0] },
     { id: 'R1.2', vector: [0.95, Math.sqrt(1 - 0.95 * 0.95)] },
     { id: 'R2.1', vector: [0.7, Math.sqrt(1 - 0.7 * 0.7)] },
   ];
   const ids = config => scoreRuleBlocks(blocks, [1, 0], config).candidates.map(row => row.id);
-  assert.deepEqual(ids(readRuleCueConfig(turnPing)), ['R1.1', 'R1.2']);
+  assert.deepEqual(ids(readRuleCueConfig(turnPing)), ['R1.1']);
+  assert.deepEqual(ids(readRuleCueConfig({ ruleCue: { delta: 0.06 } })), ['R1.1', 'R1.2']);
 
   const post = mockResponse();
   await handler(mockRequest('POST', { ruleCueTau: 0.6, ruleCueDelta: 0.35 }), post);

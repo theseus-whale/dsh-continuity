@@ -222,8 +222,8 @@ export async function recallCitationShadow({
   };
 }
 
-export function formatCitationRecall(result, { tau, elapsedMs } = {}) {
-  const presentation = buildCitationPresentation(result, { tau });
+export function formatCitationRecall(result, { tau, elapsedMs, showMatches = false } = {}) {
+  const presentation = buildCitationPresentation(result, { tau, showMatches });
   return [
     formatCitationRecallHeader(elapsedMs),
     presentation.text,

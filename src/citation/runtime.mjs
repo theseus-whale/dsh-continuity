@@ -27,7 +27,7 @@ export function createCitationShadowRuntime({ home, config = {}, embedder, readS
 
   return {
     enabled,
-    async recall({ sessionId, query, cutoff, beforeSeq = null, expand = 1 }) {
+    async recall({ sessionId, query, cutoff, beforeSeq = null, expand = 1, showMatches = false }) {
       if (!available(sessionId)) return null;
       const startedAt = performance.now();
       const result = await recallCitationShadow({
@@ -35,7 +35,7 @@ export function createCitationShadowRuntime({ home, config = {}, embedder, readS
         minScore: settings.recallMinScore ?? null,
       });
       const elapsedMs = Math.max(0, performance.now() - startedAt);
-      return { result, elapsedMs, text: formatCitationRecall(result, { tau: citationThresholds(settings).recallTau, elapsedMs }) };
+      return { result, elapsedMs, text: formatCitationRecall(result, { tau: citationThresholds(settings).recallTau, elapsedMs, showMatches: showMatches === true }) };
     },
     async related(args) {
       const root = citationRootFor(home, args.sessionId);

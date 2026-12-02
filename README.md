@@ -1,4 +1,4 @@
-# @theseus-whale/dsh-continuity 5.1.14
+# @theseus-whale/dsh-continuity 5.1.15
 
 Continuity is a DSH Host plugin for explicit, session-scoped continuity memory. Public defaults are **off**. A local overlay must name every authorized session; installing the package does not enable retrieval, injection, archival, or rebuilding.
 
@@ -59,9 +59,9 @@ A surviving parent Topic summary may independently retain the meaning of a forgo
 
 Citation recall admits a bounded pool of 48 candidates and displays at most four hits. The two highest-scoring hits always come first, followed by the earliest and latest identities inside the inclusive `[best − 0.04, best]` score band. Duplicate identities collapse without backfilling weaker hits, so an early or late slot that duplicates the top two never displaces them or pulls in a lower-scoring filler.
 
-Topic hits include their member Facts, either inline or through a `topic-bundle/v2` JSON path. Fact hits include the parent Topic and `TopicKey`. Recall τ (`0.55` as the starting value) gates only the best candidate; once it passes, the two highest-scoring hits and then the earliest and latest identities in the band are shown. Fact hits end with a TOP 5 evidence list (score, cosine, bm25). `beforeSeq` can impose a historical boundary. Legacy `cursor` pagination is rejected in citation mode.
+Topic hits include their member Facts, either inline or through a `topic-bundle/v2` JSON path. Fact hits include the parent Topic, `TopicKey`, and the hit's own raw references; a Topic shared by several hits is written once and later hits point back to it. Recall τ (`0.55` as the starting value) gates only the best candidate; once it passes, the two highest-scoring hits and then the earliest and latest identities in the band are shown. No ranked-candidate list is printed: the TOP 5 block that used to follow every Fact presentation was removed in 5.1.15 — on the maintainer's live log it was 37% of a Fact cue's text and was never used after a cue, and in manual recall it only served as the place where a Fact's raw coordinates happened to appear. `memory_recall({ query, showMatches: true })` appends the ranked list (score, cosine, bm25, raw references, text excerpt) for threshold tuning; the automatic cue never carries it. `beforeSeq` can impose a historical boundary. Legacy `cursor` pagination is rejected in citation mode.
 
-`citationExpand` remains a compatibility input that expands one or three ranked Fact candidates before the current Topic / Fact presentation. It does not promise atomic-sentence output or a fixed coordinate-only result.
+`citationExpand` remains a compatibility input: since the four-slot presentation it does not change what is displayed, and it is accepted so existing callers keep working.
 
 ### Related and exact evidence
 
@@ -83,23 +83,23 @@ The panel exposes seven independent values:
 - Recall hybrid w: cosine share of the hybrid score for manual recall, starting at `0.65` (1 = cosine only, 0 = BM25 only). Sentence queries rank the same from 0.3 to 0.9; keyword-list queries need the lexical half and start losing display from 0.70.
 - Cue hybrid w: cosine share for automatic cue, starting at `0.8`.
 - Rule cue τ: minimum cosine between the user turn and a `rules.md` / `habits.md` block, starting at `0.56`.
-- Rule cue δ: band width below the best rule. Every rule within δ of the top score is injected together, so this value sets how many entries one turn carries; starting at `0.06` (slider track 0–0.2).
+- Rule cue δ: band width below the best rule. Every rule within δ of the top score is injected together, so this value sets how many entries one turn carries; starting at `0.02` (slider track 0–0.2). 5.1.14 shipped 0.06.
 
 These are validation starting points, not universal optima. Saving writes only the values that changed, applies them to the running process, and does not start a rebuild, call a provider, or write raw history.
 
-Rule Cue has no weight slider because it is pure cosine. It asks whether a behavioral rule applies to the current task, which is a semantic judgement; lexical overlap between a task message and a rule is mostly noise, the BM25 half is max-normalized per query (a `1 − w` floor for every rule), and the band would then carry the lexical winner's neighbours along. Its two gates behave differently: τ decides how often Rule Cue fires at all, δ decides how many entries it carries. On a replay of 234 live evaluated turns, τ 0.56 let 67.5% of turns past the gate (0.62: 53.4%, 0.66: 31.2%), and one generic rule ("回复聚焦当前请求") was selected at 0.565–0.614 on unrelated turns; at δ 0.06 one injection carried 3.16 entries on average and 42% carried four or more, against 2.17 and 18% at δ 0.03.
+Rule Cue has no weight slider, and a hybrid blend would not help: the BM25 half is max-normalized per query, so every message has a rule at 1.0 and the score floor becomes `1 − w`. On a replay of 237 live turns against the full rule corpus of each turn, w = 0.8 raised the trigger rate at τ 0.56 from 66% to 81% of turns and made the lexical winner the top rule in 136 turns. An independent lexical trigger (the share of a rule's distinctive tokens present in the message) does pick the right rule, but only on long messages the cosine gate already admits, so it is not part of the package. What the cosine gate mostly measures is message length: the best-rule cosine correlates with length (Spearman 0.84; median 0.67 for messages of 300+ characters against 0.46 for 10–25), and one rule ("改 rules.md 前先备份") was the top match in 80 of the 237 turns regardless of topic. So τ decides how often Rule Cue fires — 66% of turns at 0.56, 52% at 0.62, 31% at 0.66 — and δ decides how many entries a trigger carries: at δ 0.06 a trigger carried 4.35 entries on average and 66% carried four or more; at δ 0.02, 1.88 and 15%.
 
 The Cue weight is deliberately not 0.5. The BM25 half of the hybrid score is max-normalized per query, so every input has a score floor of `1 − w`; at `cueHybridWeight = 0.5` unrelated input such as “今天天气怎么样” or “继续” scored 0.66–0.75 on a frozen-snapshot sweep and passed the Cue τ 0.64 / δ 0.02 gates (4 of 5 unrelated queries), while at 0.8 none did and 7 of 10 relevant queries still triggered. Manual recall uses `0.65` (`rankBy: hybrid`, `topicWeight: 0.35`, `cueRankBy: hybrid`): On the same frozen snapshot, w = 0.65 kept all nine real targets displayed (one sentence query rose from rank 2 to 1; one keyword-list query fell from rank 3 to 4) while the BM25 floor dropped from 0.50 to 0.35; from 0.70 on, keyword-list queries start to lose display. An overlay written for 5.1.7 or earlier keeps its explicit cosine / 0.9 values until those five fields are migrated, and one migrated by 5.1.8–5.1.11 carries `hybridWeight: 0.5` and `cueHybridWeight: 0.5`, which should move to 0.65 and 0.8; see [INSTALL.md](INSTALL.md).
 
 ## Install and upgrade
 
 ```text
-npm install <path-to-theseus-whale-dsh-continuity-5.1.14.tgz> --ignore-scripts --no-audit --no-fund
+npm install <path-to-theseus-whale-dsh-continuity-5.1.15.tgz> --ignore-scripts --no-audit --no-fund
 ```
 
 Use only the scoped package `@theseus-whale/dsh-continuity`, with one Host bundle and one client entry. See [INSTALL.md](INSTALL.md) for backup, identity checks, cold-start acceptance, configuration, and rollback.
 
-A 5.0.x legacy fullseed summary is not a 5.1.14 Topic / Fact memory. Enabling the new memory after a 5.0.x upgrade requires one explicit full `memory_rebuild` from completed folds and their raw natural turns. Memory generated by 5.1.1–5.1.4 (prompt v28) also needs one rebuild to obtain v31 Topic / Fact content; 5.1.5 and later share the v31 prompt, and routine code upgrades from there do not require another rebuild. A rebuild preserves the legacy fullseed base for rollback; after complete validation it writes and enables the independent `citation-shadow/state.json` used by citation recall and cue.
+A 5.0.x legacy fullseed summary is not a 5.1.15 Topic / Fact memory. Enabling the new memory after a 5.0.x upgrade requires one explicit full `memory_rebuild` from completed folds and their raw natural turns. Memory generated by 5.1.1–5.1.4 (prompt v28) also needs one rebuild to obtain v31 Topic / Fact content; 5.1.5 and later share the v31 prompt, and routine code upgrades from there do not require another rebuild. A rebuild preserves the legacy fullseed base for rollback; after complete validation it writes and enables the independent `citation-shadow/state.json` used by citation recall and cue.
 
 ## Automatic session enrollment on preset selection
 
@@ -120,7 +120,7 @@ This is a per-session ordering guard, not a global feature switch and not a requ
 Four Chinese guides ship inside the package under `guides/`:
 
 - [Install and upgrade](guides/INSTALL-AND-UPGRADE.md): cold install, identity checks, overlay migration (the five hybrid fields), rollback.
-- [Tools and runtime self-check](guides/TOOLS-AND-RUNTIME-SELFCHECK.md): what the loaded 5.1.14 toolchain should look like.
+- [Tools and runtime self-check](guides/TOOLS-AND-RUNTIME-SELFCHECK.md): what the loaded 5.1.15 toolchain should look like.
 - [Memory rebuild operations](guides/MEMORY-REBUILD-OPERATIONS.md): probe, start, watch, accept; cancellation and recovery.
 - [Verification report](guides/VERIFICATION-REPORT.md): what was and was not verified for this release.
 
@@ -142,4 +142,4 @@ npm >=11
 DSH Host supplies the declared peer packages
 ```
 
-The inherited candidate baseline was verified against DSH desktop runtime `0.2.2-rc.3`, Cordis `4.1.0`, and Host peer packages `0.2.2-rc.3`; 5.1.14 was validated in the real DSH Electron Node environment (DSH 0.2.2-rc.5, Electron 44.7.0) with the citation and serial full suites passing (counts in RELEASE-NOTES.md and guides/VERIFICATION-REPORT.md). This is a tested baseline, not a claim of support for every future Host. Formal-package verification is recorded in the accompanying release report; package integrity and structural tests do not prove retrieval answer quality.
+The inherited candidate baseline was verified against DSH desktop runtime `0.2.2-rc.3`, Cordis `4.1.0`, and Host peer packages `0.2.2-rc.3`; 5.1.15 was validated in the real DSH Electron Node environment (DSH 0.2.2-rc.5, Electron 44.7.0) with the citation and serial full suites passing (counts in RELEASE-NOTES.md and guides/VERIFICATION-REPORT.md). This is a tested baseline, not a claim of support for every future Host. Formal-package verification is recorded in the accompanying release report; package integrity and structural tests do not prove retrieval answer quality.

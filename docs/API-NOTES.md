@@ -1,4 +1,4 @@
-# API notes — 5.1.14
+# API notes — 5.1.15
 
 ## Web routes
 
@@ -34,7 +34,7 @@ Every registered Continuity tool accepts:
 It returns the Chinese `HELP` text owned by that tool's implementation module before resolving session, rebuild, provider, embedder, or storage dependencies. Help performs no Host generation, embedding, session read, or state write. The standardized Host description and the dynamic panel catalog use the same text. Normal operation schemas retain their own required fields; complete, mutually exclusive `oneOf` object branches add help without making ordinary arguments optional. The schemas use only the Host-enforced JSON Schema subset; range and identity details remain documented and are enforced by tool implementations where necessary.
 
 ```text
-memory_recall({ query, beforeSeq?, citationExpand: 1|3 })
+memory_recall({ query, beforeSeq?, showMatches?: boolean })
 memory_related({ turnId | seq, before: 0..20, after: 0..20 })
 memory_correction({ unitId, text, turnIds })
 memory_forget({ targetType: "fact", unitId, expectedFoldId? })
@@ -56,7 +56,7 @@ read_raw_chunk({ chunkId, byteOffset?, maxBytes? })
 
 ## Recall/cue presentation
 
-Citation recall and cue headers include measured `performance.now()` elapsed time in seconds with two decimals; if timing is unavailable they say it was not recorded rather than displaying zero. Cue decisions also persist `elapsedMs`. Hit and no-hit recall output use the same header and short footer. The footer names only `memory_rebuild`, `memory_recall`, `memory_related`, `read_seq_range`, `memory_correction`, `memory_forget`, and `memory_restore`, and directs the caller to `action="help"`; full tutorials are not repeated after every retrieval. Recall and cue rank by equal-weight hybrid by default (`rankBy: hybrid`, `hybridWeight: 0.5`, `topicWeight: 0.35`; cue uses `cueRankBy` / `cueHybridWeight`); Recall τ applies to the best candidate only, and the fact-hit footer adds a TOP 5 evidence list with score, cosine, and bm25. Automatic cue shares the ranking but not the presentation: it injects only the best hit (`citationShadow.cueMaxHits`, default `1`, allowed `2`); a second hit must clear Cue τ on its own and carry a Topic identity different from the best hit, and the cue never includes the earliest/latest slots. Cue decision logs record `cueMaxHits` and `presentationHits`.
+Citation recall and cue headers include measured `performance.now()` elapsed time in seconds with two decimals; if timing is unavailable they say it was not recorded rather than displaying zero. Cue decisions also persist `elapsedMs`. Hit and no-hit recall output use the same header and short footer. The footer names only `memory_rebuild`, `memory_recall`, `memory_related`, `read_seq_range`, `memory_correction`, `memory_forget`, and `memory_restore`, and directs the caller to `action="help"`; full tutorials are not repeated after every retrieval. Recall and cue rank by hybrid by default (`rankBy: hybrid`, `hybridWeight: 0.65`, `topicWeight: 0.35`; cue uses `cueRankBy` / `cueHybridWeight: 0.8`); Recall τ applies to the best candidate only. Each Fact hit ends with its own raw references (`[seq a-b｜turn-…]`), and a Topic shared by several hits is written once. No ranked-candidate list is printed by default; `memory_recall({ query, showMatches: true })` appends one (at most 10 rows: score, cosine, bm25, raw references, text excerpt, `*` marks a displayed hit) and the automatic cue never carries it. `citationExpand` is a legacy input that is still accepted but no longer changes the display. Automatic cue shares the ranking but not the presentation: it injects only the best hit (`citationShadow.cueMaxHits`, default `1`, allowed `2`); a second hit must clear Cue τ on its own and carry a Topic identity different from the best hit, and the cue never includes the earliest/latest slots. Cue decision logs record `cueMaxHits` and `presentationHits`.
 
 ## Citation-shadow storage and forgetting flags
 
