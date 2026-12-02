@@ -1,3 +1,12 @@
+# Release notes — 5.1.14
+
+## Rule Cue gates in the panel; Rule Cue stays pure cosine
+
+- The memory-settings route and panel now carry seven independent values: the five citation gates and the two Rule Cue gates, Rule cue τ (`ruleCue.tau`, default `0.56`) and Rule cue δ (`ruleCue.delta`, default `0.06`), stored in the top-level `ruleCue` object of the same overlay. Saving writes only the values that changed, creates the `ruleCue` object when the overlay has none, preserves `ruleCue.mode` and `ruleCue.liveSessionIds`, and applies to the running process without a restart: the pre-step re-reads its gates on every turn, while `mode` and the live session list stay install-time values. No default changes and no installer migration. `rule-cue-log.jsonl` rows now record the `tau` and `delta` in force.
+- Why: on a replay of the maintainer's live Rule Cue log (234 evaluated turns), τ 0.56 let 67.5% of turns past the gate (0.62: 53.4%, 0.66: 31.2%) and one generic rule was selected at 0.565–0.614 on unrelated turns; at δ 0.06 an injection carried 3.16 entries on average and 42% carried four or more (up to 8), against 2.17 and 18% at δ 0.03. Rule Cue injects the whole band, so τ decides how often it fires and δ decides how many entries it carries; both belong in the panel.
+- No Rule Cue weight. Rule Cue ranks `rules.md` / `habits.md` blocks by pure cosine, which is the right primitive for "does this behavioural rule apply to the current task": the BM25 half is max-normalized per query (a `1 − w` floor for every rule), the corpus is a few dozen blocks, and lexical overlap between a task message and a rule would decide the top of a band that injects every member. The live data points at the band width, not at the ranking function.
+- Validation in the real DSH Electron Node environment (ASAR enabled): `npm run check` PASS, `check:citation` PASS, citation suite **218/218 PASS**, serial full suite **240/240 PASS**. New coverage: gates saved to `ruleCue` with `mode` / `liveSessionIds` preserved, object created when absent, live object identity kept while the cosine band widens, τ-only save leaves δ, a patch without Rule Cue values adds no `ruleCue` object, a non-object `ruleCue` is refused, per-turn gate re-read with install-time `mode`, panel control ids.
+
 # Release notes — 5.1.13
 
 ## Cue injects one hit; Cue τ 0.70 and Cue δ 0.03

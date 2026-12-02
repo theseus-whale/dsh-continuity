@@ -18,6 +18,8 @@ export function installTurnPingPreStep({ ctx, config = {}, beforeAnswer, context
   const debug = (entry) => {
     if (config.diagnostics?.enabled === true) appendDiagnostic(diagnosticPath ?? config.diagnostics.path ?? null, entry);
   };
+  // Install-time view: picks the embedder and fixes the live boundary (mode, liveSessionIds).
+  // τ/δ are re-read per turn inside evaluateRuleCue.
   const ruleCue = readRuleCueConfig(config);
   const ruleCueCache = new Map();
   const ruleCueEmbedder = ruleCue.mode === 'off' ? null : createBgeEmbedder({
@@ -95,14 +97,17 @@ export function installTurnPingPreStep({ ctx, config = {}, beforeAnswer, context
         ruleCueCache.set(session.id, cached);
       }
       const queryVector = await ruleCueEmbedder(text, 'query');
-      const { top, threshold, candidates } = scoreRuleBlocks(cached.blocks, queryVector, ruleCue);
-      const recent = recentRuleCueIds(root, Date.now(), ruleCue.historyWindowMs);
+      // Re-read the gates every turn: the panel may have saved new τ/δ since install.
+      // mode and liveSessionIds stay install-time values; the panel cannot flip them.
+      const gates = readRuleCueConfig(config);
+      const { top, threshold, candidates } = scoreRuleBlocks(cached.blocks, queryVector, gates);
+      const recent = recentRuleCueIds(root, Date.now(), gates.historyWindowMs);
       const fresh = candidates.filter(hit => !recent.has(hit.id));
-      const selected = selectNovelRuleHits(fresh, [], ruleCue.noveltyThreshold);
+      const selected = selectNovelRuleHits(fresh, [], gates.noveltyThreshold);
       if (selected.length) markRuleCueHistory(root, selected.map(hit => hit.id));
       const injected = liveInjection === true && selected.length > 0;
       appendRuleCueLog(root, {
-        sessionId: session.id, fullInjected: false, top, threshold, queryText: text, querySha256: sha256(text), sourceKind,
+        sessionId: session.id, fullInjected: false, top, threshold, tau: gates.tau, delta: gates.delta, queryText: text, querySha256: sha256(text), sourceKind,
         candidates: candidates.map(hit => ({ id: hit.id, section: hit.section, score: hit.score, text: hit.text })),
         selected: selected.map(hit => ({ id: hit.id, section: hit.section, score: hit.score, text: hit.text })),
         recentRuleIds: [...recent], injected, shadow: !injected,

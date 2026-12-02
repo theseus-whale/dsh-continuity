@@ -77,6 +77,12 @@ test('rule cue evaluator never writes the surface directly; lifecycle is handler
   const method = source.slice(source.indexOf('const evaluateRuleCue'), source.indexOf('const runRuleCue'));
   assert.doesNotMatch(method, /session\.append|contextMessage\(/);
   assert.match(method, /full-carrier-present/);
+  // τ/δ/novelty/window are read per turn (a panel save applies to the next turn); mode and the
+  // live session list stay install-time, so the panel can never switch injection on.
+  assert.match(method, /const gates = readRuleCueConfig\(config\)/);
+  assert.match(method, /scoreRuleBlocks\(cached\.blocks, queryVector, gates\)/);
+  assert.doesNotMatch(method, /scoreRuleBlocks\([^)]*ruleCue\)/);
+  assert.match(method, /tau: gates\.tau, delta: gates\.delta/);
   const engine = fs.readFileSync(new URL('../src/engine.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(engine, /evaluateRuleCue|rule-cue\.mjs/);
   assert.equal(ruleCueMessage([{ id: 'R1.1', section: '沟通', text: '- 先回读。' }]).source.kind, 'rule-cue');

@@ -1,6 +1,6 @@
 # 00 — 先读这个
 
-`@theseus-whale/dsh-continuity` 是 DSH Host 的会话内连续性记忆插件。当前版本 **5.1.13**。
+`@theseus-whale/dsh-continuity` 是 DSH Host 的会话内连续性记忆插件。当前版本 **5.1.14**。
 
 ## 它做什么
 
@@ -34,8 +34,9 @@
 - **从 5.1.1–5.1.4 升级**：生成 prompt 已从 v28 升到 v31，同样要重建一次。
 - **从 5.1.7 或更早升级**：overlay 里要手动迁移五个 hybrid 字段（`rankBy`、`hybridWeight`、`topicWeight`、`cueRankBy`、`cueHybridWeight`），否则仍是旧的纯 cosine 配置。
 - 5.1.5 及以后、且已迁移配置：不需要 rebuild。
-- **权重默认值**：5.1.13 起 Recall `hybridWeight = 0.65`、Cue `cueHybridWeight = 0.8`（原均为 0.5）。5.1.8–5.1.11 的 overlay 两个值还是 0.5，安装器的迁移或面板的两个权重滑条都能改，滑条保存即时生效。
+- **权重默认值**：5.1.12 起 Recall `hybridWeight = 0.65`、Cue `cueHybridWeight = 0.8`（原均为 0.5）。5.1.8–5.1.11 的 overlay 两个值还是 0.5，安装器的迁移或面板的两个权重滑条都能改，滑条保存即时生效。
 - **自动 Cue 只注入最佳 1 条**（5.1.13 起），Cue τ 0.70、Cue δ 0.03：安装器会在已有 `calibration` 对象时迁移这两个值，面板滑条也可即时生效。
+- **规则提示 τ／δ 也能在面板调**（5.1.14 起）：默认不变（0.56／0.06），保存即时生效；规则提示只用余弦，没有权重。τ 管多久触发一次，δ 管一轮带几条。
 
 ## 最容易误会的地方
 

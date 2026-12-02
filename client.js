@@ -22,13 +22,15 @@ window.__ModuleLoader__.load({
     const NS = 'dsh-continuity';
     const STATE_URL = '/dsh-continuity/state.json';
     const SETTINGS_URL = '/dsh-continuity/memory-settings.json';
-    const THRESHOLD_FIELDS = ['recallTau', 'cueTau', 'cueDelta', 'hybridWeight', 'cueHybridWeight'];
+    const THRESHOLD_FIELDS = ['recallTau', 'cueTau', 'cueDelta', 'hybridWeight', 'cueHybridWeight', 'ruleCueTau', 'ruleCueDelta'];
     const THRESHOLD_IDS = {
       recallTau: 'memory-recall-tau',
       cueTau: 'memory-cue-tau',
       cueDelta: 'memory-cue-delta',
       hybridWeight: 'memory-hybrid-weight',
       cueHybridWeight: 'memory-cue-hybrid-weight',
+      ruleCueTau: 'memory-rule-cue-tau',
+      ruleCueDelta: 'memory-rule-cue-delta',
     };
     // Slider track per field (min / max / step); the numeric input may allow a wider range (inputMax).
     const THRESHOLD_SPECS = {
@@ -37,6 +39,8 @@ window.__ModuleLoader__.load({
       cueDelta: { min: 0, max: 0.2, step: 0.005, inputMax: 1 },
       hybridWeight: { min: 0, max: 1, step: 0.05 },
       cueHybridWeight: { min: 0, max: 1, step: 0.05 },
+      ruleCueTau: { min: 0, max: 1, step: 0.01 },
+      ruleCueDelta: { min: 0, max: 0.2, step: 0.005, inputMax: 1 },
     };
     const HYBRID_WEIGHT_FIELDS = new Set(['hybridWeight', 'cueHybridWeight']);
 
@@ -92,7 +96,7 @@ window.__ModuleLoader__.load({
       'tools.notObserved': 'current visibility not observed',
       'tools.parameters': 'Parameters',
       'settings.title': 'Memory thresholds',
-      'settings.hint': 'Five independent values. Saving writes only the values you changed.',
+      'settings.hint': 'Seven independent values. Saving writes only the values you changed.',
       'settings.recallTau': 'Recall τ',
       'settings.recallTauHint': 'Manual memory_recall minimum score for the best candidate (hybrid).',
       'settings.cueTau': 'Cue τ',
@@ -103,6 +107,10 @@ window.__ModuleLoader__.load({
       'settings.hybridWeightHint': 'Cosine share of the hybrid score for manual memory_recall; the rest is BM25 lexical evidence. 1 = cosine only, 0 = BM25 only. Lower values help keyword-style queries; 0.65 is the starting point.',
       'settings.cueHybridWeight': 'Cue hybrid w',
       'settings.cueHybridWeightHint': 'Cosine share for automatic cue. BM25 is normalized per query, so a low value lets unrelated input pass the Cue τ / δ gates; 0.8 is the starting point. Changing it shifts cue scores, so re-check Cue τ and δ.',
+      'settings.ruleCueTau': 'Rule cue τ',
+      'settings.ruleCueTauHint': 'Minimum cosine for the rules/habits excerpt on a user turn. Rule Cue is pure cosine (no BM25 half, so no weight): it judges whether a behavioral rule applies to the current task, and lexical overlap with a rule is mostly noise. Raise it when generic rules keep surfacing (their scores cluster at 0.57–0.61).',
+      'settings.ruleCueDelta': 'Rule cue δ',
+      'settings.ruleCueDeltaHint': 'Band width below the best rule: every rule within δ of the top is injected together, so this value sets how many entries one turn carries. 0.06 carried 4 or more entries in 42% of live injections; 0.03 about 18%.',
       'settings.hybridLeft': 'BM25',
       'settings.hybridRight': 'Cosine',
       'settings.hybridReadout': 'Cosine {cosine}% · BM25 {bm25}%',
@@ -110,7 +118,7 @@ window.__ModuleLoader__.load({
       'settings.reset': 'Revert to saved',
       'settings.reload': 'Reload values',
       'settings.loading': 'Reading saved thresholds…',
-      'settings.invalid': 'Enter five finite numbers from 0 to 1.',
+      'settings.invalid': 'Enter seven finite numbers from 0 to 1.',
       'settings.dirty': 'Unsaved changes',
       'settings.savedLive': 'Saved and applied to the current process.',
       'settings.savedRestart': 'Saved, but the current process was not updated; restart DSH to apply.',
@@ -173,7 +181,7 @@ window.__ModuleLoader__.load({
       'tools.notObserved': '当前可见性尚未观测',
       'tools.parameters': '参数',
       'settings.title': '记忆阈值',
-      'settings.hint': '五个数值彼此独立；保存只写入改动过的值。',
+      'settings.hint': '七个数值彼此独立；保存只写入改动过的值。',
       'settings.recallTau': 'Recall τ',
       'settings.recallTauHint': '手动 memory_recall 最佳候选的最低分（hybrid 分数）。',
       'settings.cueTau': 'Cue τ',
@@ -184,6 +192,10 @@ window.__ModuleLoader__.load({
       'settings.hybridWeightHint': '手动 memory_recall 的 hybrid 分数中余弦所占比例，其余为 BM25 词项证据；1 = 纯余弦，0 = 纯 BM25。调低有利于关键词式 query，起始值 0.65。',
       'settings.cueHybridWeight': 'Cue hybrid 权重',
       'settings.cueHybridWeightHint': '自动记忆注入的余弦比例。BM25 按每次查询归一化，权重太低会让无关输入也能通过 Cue τ／δ 门槛；起始值 0.8。改动会改变 Cue 分数分布，保存后请复核 Cue τ 与 δ。',
+      'settings.ruleCueTau': '规则提示 τ',
+      'settings.ruleCueTauHint': '用户轮次触发规则／习惯摘录的最低余弦分。规则提示只用余弦（没有 BM25 一半，所以没有权重）：它判断的是某条行为规则是否适用于当前任务，任务消息与规则在字面上重合多半是噪声。泛用条目反复出现时调高它（这类条目的分数集中在 0.57–0.61）。',
+      'settings.ruleCueDelta': '规则提示 δ',
+      'settings.ruleCueDeltaHint': '与最高分规则的带宽：带宽内的规则会一起注入，所以这个值决定一轮带几条。0.06 时 live 注入有 42% 带 4 条以上，0.03 约 18%。',
       'settings.hybridLeft': 'BM25',
       'settings.hybridRight': '余弦',
       'settings.hybridReadout': '余弦 {cosine}% · BM25 {bm25}%',
@@ -191,7 +203,7 @@ window.__ModuleLoader__.load({
       'settings.reset': '恢复已保存值',
       'settings.reload': '重新读取',
       'settings.loading': '正在读取已保存阈值……',
-      'settings.invalid': '请输入五个 0 到 1 之间的有限数值。',
+      'settings.invalid': '请输入七个 0 到 1 之间的有限数值。',
       'settings.dirty': '有尚未保存的修改',
       'settings.savedLive': '已保存，并已在当前进程即时生效。',
       'settings.savedRestart': '已保存，但当前进程未更新；重启 DSH 后生效。',

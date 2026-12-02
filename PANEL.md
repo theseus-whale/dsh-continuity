@@ -1,7 +1,7 @@
 # Continuity panel
 
 Runtime indicators are read-only and read `/dsh-continuity/state.json` from the Host.
-The only panel write operation is saving the five memory values below. The
+The only panel write operation is saving the seven memory values below. The
 panel never writes indexes or raw records, calls a provider, or approves a migration.
 
 ## Memory thresholds
@@ -10,20 +10,27 @@ panel never writes indexes or raw records, calls a provider, or approves a migra
 controls for Recall τ (minimum score for the best manual-recall candidate), Cue τ
 (automatic injection minimum score), Cue δ (automatic injection minimum
 top1-minus-top2 margin; slider track 0–0.2, step 0.005), Recall hybrid w (cosine
-share of the manual-recall hybrid score, default 0.65), and Cue hybrid w (cosine
-share of the automatic-cue hybrid score, default 0.8). Recall has no δ control.
+share of the manual-recall hybrid score, default 0.65), Cue hybrid w (cosine
+share of the automatic-cue hybrid score, default 0.8), Rule cue τ (minimum cosine
+between the user turn and a rules/habits block, default 0.56), and Rule cue δ
+(band width below the best rule; every rule within δ of the top is injected
+together; slider track 0–0.2, step 0.005; default 0.06). Recall has no δ control.
 Cue's internal 0.55 presentation prefilter is fixed and does not follow Recall τ.
 Both weight sliders show a "Cosine x% · BM25 y%" readout and only take effect while
-the corresponding `rankBy` / `cueRankBy` is `hybrid`.
+the corresponding `rankBy` / `cueRankBy` is `hybrid`. Rule Cue is pure cosine and
+has no weight row.
 
 Saving posts only the values that changed and writes just those fields —
 `citationShadow.recallTau`, `citationShadow.calibration.tau`,
 `citationShadow.calibration.delta`, `citationShadow.hybridWeight`,
-`citationShadow.cueHybridWeight` — to the configured local JSON overlay using a
-temporary file and rename, then mutates the already-resolved runtime object so
-the current Host observes the values without a restart. Other configuration,
-including calibration status, `rankBy`, and injection enablement, is preserved.
-The panel shows save errors and whether the running process accepted the update.
+`citationShadow.cueHybridWeight`, `ruleCue.tau`, and `ruleCue.delta` (the
+`ruleCue` object is created when the overlay has none) — to the configured
+local JSON overlay using a temporary file and rename, then mutates the
+already-resolved runtime object so the current Host observes the values without
+a restart; Rule Cue re-reads its gates on every turn. Other configuration,
+including calibration status, `rankBy`, `ruleCue.mode`, `ruleCue.liveSessionIds`,
+and injection enablement, is preserved. The panel shows save errors and whether
+the running process accepted the update.
 Values are loaded on mount and on explicit reload/save, not polled over
 in-progress edits.
 

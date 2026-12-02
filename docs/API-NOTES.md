@@ -1,4 +1,4 @@
-# API notes — 5.1.13
+# API notes — 5.1.14
 
 ## Web routes
 
@@ -13,11 +13,15 @@ GET|HEAD|POST /dsh-continuity/memory-settings.json
 The current panel uses `/dsh-continuity/state.json` for read-only runtime state.
 The memory-settings route is the sole threshold editor and never starts provider
 work. `POST` accepts a JSON object containing only finite `[0,1]` numbers under
-`recallTau`, `cueTau`, `cueDelta`, `hybridWeight`, and `cueHybridWeight` (one or
-more fields). It preserves every other local-overlay field — including a weight
-the patch did not name — writes the JSON atomically, and applies the patched
-values to the mounted runtime. It cannot enable injection, alter calibration
-status, select a provider or `rankBy`, rebuild memory, or modify raw history.
+`recallTau`, `cueTau`, `cueDelta`, `hybridWeight`, `cueHybridWeight`,
+`ruleCueTau`, and `ruleCueDelta` (one or more fields). It preserves every other
+local-overlay field — including a weight or Rule Cue gate the patch did not name —
+writes the JSON atomically, and applies the patched values to the mounted
+runtime. The two Rule Cue gates are stored in the top-level `ruleCue` object
+(`tau`, `delta`; created when absent) and are re-read by the pre-step on every
+turn. It cannot enable injection, alter calibration status, change
+`ruleCue.mode` or `ruleCue.liveSessionIds`, select a provider or `rankBy`,
+rebuild memory, or modify raw history.
 
 ## Host tools
 
