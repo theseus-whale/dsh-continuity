@@ -1,6 +1,6 @@
 # 00 — 先读这个
 
-`@theseus-whale/dsh-continuity` 是 DSH Host 的会话内连续性记忆插件。当前版本 **5.1.15**。
+`@theseus-whale/dsh-continuity` 是 DSH Host 的会话内连续性记忆插件。当前版本 **5.1.16**。
 
 ## 它做什么
 
@@ -35,9 +35,10 @@
 - **从 5.1.7 或更早升级**：overlay 里要手动迁移五个 hybrid 字段（`rankBy`、`hybridWeight`、`topicWeight`、`cueRankBy`、`cueHybridWeight`），否则仍是旧的纯 cosine 配置。
 - 5.1.5 及以后、且已迁移配置：不需要 rebuild。
 - **权重默认值**：5.1.12 起 Recall `hybridWeight = 0.65`、Cue `cueHybridWeight = 0.8`（原均为 0.5）。5.1.8–5.1.11 的 overlay 两个值还是 0.5，安装器的迁移或面板的两个权重滑条都能改，滑条保存即时生效。
-- **自动 Cue 只注入最佳 1 条**（5.1.13 起），Cue τ 0.70、Cue δ 0.03：安装器会在已有 `calibration` 对象时迁移这两个值，面板滑条也可即时生效。
+- **自动 Cue 只注入最佳 1 条**（5.1.13 起），Cue τ 0.68（5.1.16 起；5.1.13–5.1.15 为 0.70）、Cue δ 0.03：安装器只把仍等于旧默认值的 τ 改为 0.68，面板滑条也可即时生效。
 - **规则提示 τ／δ 也能在面板调**（5.1.14 起）：默认不变（0.56／0.06），保存即时生效；规则提示只用余弦，没有权重。τ 管多久触发一次，δ 管一轮带几条。
 - **Recall 与 Cue 不再附带 TOP 5 排名块**（5.1.15 起）：每条 Fact 命中自带原文 seq 引用，同一 Topic 只写一遍；要看候选排名与分数时用 `memory_recall({ query, showMatches: true })`；**规则提示 δ 的默认值从 0.06 改为 0.02**（τ 默认仍是 0.56）。
+- **Cue τ 默认 0.68，且不再有逐轮摘要的后台任务**（5.1.16 起）：每轮结束后不再调用一次 LLM；`fullseedEnqueue`／`fullseedWorker` 被忽略，旧版 fullseed 库停止增长。
 
 ## 最容易误会的地方
 

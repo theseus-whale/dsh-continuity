@@ -27,9 +27,6 @@ import { resolveTurnPingConfig } from './turn-ping/local-config.mjs';
 import { turnPingBeforeAnswer, getTurnPingHost } from './turn-ping/registry.mjs';
 import { installTurnPingPreStep } from './turn-ping/pre-step.mjs';
 import { installRawIndexHost } from './turn-ping/raw-index-host.mjs';
-import { wireCoverageHost } from './turn-ping/coverage/host-wire.mjs';
-import { installEngineTurnStopping } from './fullseed/worker.mjs';
-import { createFullseedWorker, workerIdentityFromConfig } from './fullseed/runtime.mjs';
 import { createHostRebuildService } from './fullseed/host-rebuild.mjs';
 import { setHostRebuildService, setHostRebuildUnavailable } from './fullseed/host-rebuild-tool.mjs';
 import { turnPingRoot } from './turn-ping/storage.mjs';
@@ -121,21 +118,6 @@ export function apply(ctx, config = {}) {
   }
   try { installSessionGuard(ctx); } catch (error) {
     try { log.warn?.(`dsh-continuity: session guard not installed: ${error?.message ?? error}`); } catch { /* ignore */ }
-  }
-  try {
-    const coverage = config.turnPing?.coverage ?? {};
-    const home = coverage.home || join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity');
-    const coverageProvider = coverage.useHostAdapters === true && typeof coverage.provider === 'string' && typeof coverage.model === 'string'
-      ? createLlmSummaryProvider({ llm: typeof ctx.get === 'function' ? ctx.get('llm') : null, provider: coverage.provider, model: coverage.model })
-      : null;
-    const coverageEmbedder = coverage.useHostAdapters === true && typeof coverage.embeddingModel === 'string'
-      ? createBgeEmbedder({ model: coverage.embeddingModel })
-      : null;
-    const wired = wireCoverageHost({ ctx, config: coverage, home, provider: coverageProvider, embedder: coverageEmbedder });
-    if (wired.wired) log.info?.('[dsh-continuity] coverage host wired (agent/created, session/created, session/event)');
-    else if (wired.reason !== 'disabled') log.warn?.(`[dsh-continuity] coverage host not wired: ${wired.reason}`);
-  } catch (error) {
-    log.warn?.(`[dsh-continuity] coverage host wiring failed: ${error?.message ?? error}`);
   }
   // One-shot: old backfill rows stored the write moment in `at`; normalize the
   // file too, not only the in-memory view, so direct threads.json readers agree.
@@ -241,27 +223,9 @@ export function apply(ctx, config = {}) {
           return service.readSession(String(sessionId));
         },
       }));
-      if (turnPing.fullseedEnqueue === true) {
-        installEngineTurnStopping({
-          ctx,
-          rootForSession: (sessionId) => `${turnPingRoot({ home: installed.home, sessionId })}/fullseed`,
-          allowedSessionIds: allowedSessions,
-        });
-      }
-      const fullseedProvider = (turnPing.fullseedWorker === true && typeof turnPing.provider === 'string' && typeof turnPing.model === 'string' && llm)
-        ? createFullseedLlmProvider({ llm, provider: turnPing.provider, model: turnPing.model })
-        : null;
-      if (turnPing.fullseedWorker === true && fullseedProvider && embeddingAdapter && typeof ctx.get === 'function' && ctx.get('sessionQuery')) {
-        createFullseedWorker({
-          home: installed.home,
-          sessionQuery: ctx.get('sessionQuery'),
-          provider: fullseedProvider,
-          embedder: embeddingAdapter,
-          identity: workerIdentityFromConfig(turnPing),
-          allowedSessionIds: allowedSessions,
-          log: (row) => log.info?.(`[dsh-continuity] fullseed worker ${JSON.stringify(row)}`),
-        });
-      }
+      // 5.1.16: the per-turn chunk-summary worker, its turn-stop enqueue hook, and the
+      // coverage/backfill subsystem that maintained the legacy fullseed base are gone. Nothing on
+      // the citation path read those summaries; `fullseedEnqueue` / `fullseedWorker` are ignored.
       const sessionQuery = typeof ctx.get === 'function' ? ctx.get('sessionQuery') : null;
       if (turnPing.useHostAdapters === true && llm && embeddingAdapter && sessionQuery) {
         setHostRebuildService(createHostRebuildService({
@@ -742,6 +706,28 @@ function readVerifyResult(dir) {
   } catch { return null; }
 }
 
+// Since 5.1.16 the plugin no longer maintains the legacy fullseed index, so "existing vectors" is
+// counted from the citation state the plugin actually searches (one per Fact and per Topic). The
+// legacy index is only counted for a session that has no citation state yet. The state file is
+// large, so the count is cached by size and mtime.
+const citationVectorCache = new Map();
+function countCitationVectors(root) {
+  const file = join(root, 'state.json');
+  if (!existsSync(file)) return 0;
+  const stat = statSync(file);
+  const key = `${stat.size}:${stat.mtimeMs}`;
+  const cached = citationVectorCache.get(file);
+  if (cached && cached.key === key) return cached.count;
+  const payload = JSON.parse(readFileSync(file, 'utf8')).payload;
+  let count = 0;
+  for (const fold of payload?.folds ?? []) {
+    for (const unit of fold.units ?? []) if (Array.isArray(unit.vector) && unit.vector.length) count += 1;
+    for (const topic of fold.topics ?? []) if (Array.isArray(topic.vector) && topic.vector.length) count += 1;
+  }
+  citationVectorCache.set(file, { key, count });
+  return count;
+}
+
 export function buildGlobalPanelExtras(ctx, scopes, projection) {
   const host = getTurnPingHost();
   const errors = continuityState.lastError ? [continuityState.lastError] : [];
@@ -753,8 +739,14 @@ export function buildGlobalPanelExtras(ctx, scopes, projection) {
   if (host) {
     for (const sessionId of ids) {
       try {
-        const active = loadActiveIndex(join(turnPingRoot({ home, sessionId }), 'fullseed'));
-        vectors += active?.merged?.vectors?.length ?? 0;
+        const turnPingHome = turnPingRoot({ home, sessionId });
+        const citationVectors = countCitationVectors(join(turnPingHome, 'citation-shadow'));
+        if (citationVectors > 0) {
+          vectors += citationVectors;
+        } else {
+          const active = loadActiveIndex(join(turnPingHome, 'fullseed'));
+          vectors += active?.merged?.vectors?.length ?? 0;
+        }
       } catch (error) {
         errors.push({ at: Date.now(), message: `vector status ${sessionId}: ${String(error?.message ?? error)}` });
       }

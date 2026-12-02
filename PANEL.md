@@ -51,7 +51,10 @@ a diagnostic projection, not a claim that a fold occurred.
 
 Shows the resolved model route, the configured BGE model and existing vector
 count, write-time index record/reconcile counts, authorized session count, and
-recent errors. Model metadata resolution is not presented as a successful model
+recent errors. Since 5.1.16 the vector count comes from the citation state — one
+vector per Fact and per Topic of the session's folds — because the legacy fullseed
+index it used to count is no longer maintained; that index is counted only for a
+session that has no citation state yet. Model metadata resolution is not presented as a successful model
 call; existing vectors are not presented as a fresh embedding probe.
 
 ### Tool catalog

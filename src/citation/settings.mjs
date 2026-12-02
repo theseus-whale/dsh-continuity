@@ -4,8 +4,11 @@ import { DEFAULT_RULE_CUE } from '../rule-cue.mjs';
 
 export const DEFAULT_CITATION_THRESHOLDS = Object.freeze({
   recallTau: 0.55,
-  // Cue gates were re-based in 5.1.13 for the 0.8 cue weight (Owner's tuning defaults).
-  cueTau: 0.7,
+  // Cue gates were re-based in 5.1.13 for the 0.8 cue weight. On the frozen snapshot τ 0.70 kept
+  // unrelated input out but triggered only about 5 of 10 relevant queries; a week of live use
+  // showed the same (a clearly relevant turn scored 0.686 and was dropped), so 5.1.16 moved the
+  // default to 0.68 (Owner's tuning). δ stays 0.03: it still requires a clear runner-up margin.
+  cueTau: 0.68,
   cueDelta: 0.03,
   // Cosine share of the hybrid score. Manual recall uses 0.65 (sentence-first, still
   // tolerant of keyword queries); automatic cue uses 0.8 because the BM25 half is

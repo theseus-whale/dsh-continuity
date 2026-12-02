@@ -5,10 +5,11 @@ import { createMemoryRebuildTool } from '../src/fullseed/host-rebuild-tool.mjs';
 import { createMemoryRecallTool } from '../src/turn-ping/memory-recall-tool.mjs';
 import { createMemoryRelatedTool } from '../src/fullseed/memory-related-tool.mjs';
 import { createMemoryRestoreTool } from '../src/citation/memory-restore-tool.mjs';
+import { DEFAULT_CITATION_THRESHOLDS } from '../src/citation/settings.mjs';
 
 const read = name => fs.readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
-test('5.1.15 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
+test('5.1.16 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
   const pkg = JSON.parse(read('package.json'));
   const readme = read('README.md');
   const install = read('INSTALL.md');
@@ -23,14 +24,14 @@ test('5.1.15 docs, co-located help, short retrieval guidance, and dynamic panel 
   const host = read('src/index.mjs');
   const presentation = read('src/citation/presentation.mjs');
 
-  assert.equal(pkg.version, '5.1.15');
-  assert.match(readme, /dsh-continuity 5\.1\.15/);
+  assert.equal(pkg.version, '5.1.16');
+  assert.match(readme, /dsh-continuity 5\.1\.16/);
   assert.match(readme, /citation-shadow\/v2/);
   assert.match(readme, /forgotten\.json/);
   assert.match(readme, /one additional fold-local Host call/);
   assert.match(readme, /action: "help"/);
   assert.match(readme, /actual observed Host schemas/);
-  assert.match(install, /Install and operate 5\.1\.15/);
+  assert.match(install, /Install and operate 5\.1\.16/);
   assert.match(install, /targetType: "fact"/);
   assert.match(install, /action: "search"/);
   assert.match(install, /Restoration itself does not require rebuild/);
@@ -93,6 +94,30 @@ test('5.1.15 docs, co-located help, short retrieval guidance, and dynamic panel 
   assert.match(presentation, /Topic 同 Fact Match \$\{first\}，不重复。/);
   // The rendered block header is gone from the formatter (a code comment may still name it).
   assert.doesNotMatch(presentation, /TOP 5 \(evidence and scores/);
+  // 5.1.16: Cue τ default 0.68, and the per-turn chunk-summary worker is retired for good.
+  assert.equal(DEFAULT_CITATION_THRESHOLDS.cueTau, 0.68);
+  assert.match(readme, /Cue τ: automatic cue minimum score, starting at `0\.68`/);
+  assert.match(readme, /No per-turn provider calls/);
+  assert.match(portability, /0\.55 \/ 0\.68 \/ 0\.03/);
+  assert.doesNotMatch(`${readme}${install}${portability}`, /"tau": 0\.7[,\s]/);
+  const retired = [
+    'src/fullseed/runtime.mjs', 'src/fullseed/worker.mjs',
+    'src/turn-ping/backfill/audit.mjs', 'src/turn-ping/backfill/staging.mjs',
+    'src/turn-ping/coverage/audit.mjs', 'src/turn-ping/coverage/host-wire.mjs', 'src/turn-ping/coverage/index.mjs', 'src/turn-ping/coverage/journal.mjs',
+    'src/turn-ping/coverage/lifecycle.mjs', 'src/turn-ping/coverage/planner.mjs', 'src/turn-ping/coverage/runner.mjs', 'src/turn-ping/coverage/staging.mjs',
+    'src/turn-ping/coverage/verify.mjs',
+  ];
+  const manifestPaths = new Set(JSON.parse(read('MANIFEST-v5.json')).files.map(entry => entry.path));
+  for (const file of retired) {
+    assert.equal(manifestPaths.has(file), false, `${file} is still packed`);
+    assert.equal(fs.existsSync(new URL(`../${file}`, import.meta.url)), false, `${file} still exists in the work copy`);
+  }
+  const entry = read('src/index.mjs');
+  assert.doesNotMatch(entry, /installEngineTurnStopping|createFullseedWorker|wireCoverageHost|turn-ping\/coverage\/|turn-ping\/backfill\//);
+  const scripts = JSON.parse(read('package.json')).scripts;
+  assert.equal('check:coverage' in scripts, false);
+  assert.equal('check:backfill' in scripts, false);
+  assert.equal(JSON.stringify(scripts).includes('turn-ping/coverage'), false);
   const relatedTool = createMemoryRelatedTool();
   assert.match(relatedTool.help, /原始自然轮/);
   assert.match(relatedTool.help, /0–20/);
@@ -112,7 +137,7 @@ test('5.1.15 docs, co-located help, short retrieval guidance, and dynamic panel 
   assert.ok(pkg.files.includes('guides/*.md'), 'package ships guides/*.md');
   for (const guide of ['INSTALL-AND-UPGRADE', 'TOOLS-AND-RUNTIME-SELFCHECK', 'MEMORY-REBUILD-OPERATIONS', 'VERIFICATION-REPORT']) {
     const text = read(`guides/${guide}.md`);
-    assert.ok(text.includes('5.1.15'), `${guide} names 5.1.15`);
+    assert.ok(text.includes('5.1.16'), `${guide} names 5.1.16`);
     assert.doesNotMatch(text, /\{\{[A-Z_]+\}\}/, `${guide} has no unrendered placeholder`);
   }
   assert.doesNotMatch(client, /hybrid 0\.90|（cosine）/, 'panel hints are current');
