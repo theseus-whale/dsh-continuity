@@ -1,10 +1,10 @@
-# DSH Continuity 5.1.17 memory_rebuild 安全操作与值守指南
+# DSH Continuity 5.1.18 memory_rebuild 安全操作与值守指南
 
-适用于 DSH Continuity 5.1.17 的 Host `memory_rebuild`，当前生成格式为 **Topic + Fact + 原始自然轮引用**，存储格式为 `citation-shadow/v2`。
+适用于 DSH Continuity 5.1.18 的 Host `memory_rebuild`，当前生成格式为 **Topic + Fact + 原始自然轮引用**，存储格式为 `citation-shadow/v2`。
 
 不适用于 Coo 同名工具，也不适用于旧版 `bc-relabel`、A／C／K 表或手工索引替换流程。
 
-用户已经明确要求“重建记忆／升级到 5.1.17 新记忆／安装并重建”后，🐋按本指南完成正常路径，不逐站反问。**异常时停止自动流程，保留现场并报告；不能用反复 probe、start、resume 或重启掩盖根因。**
+用户已经明确要求“重建记忆／升级到 5.1.18 新记忆／安装并重建”后，🐋按本指南完成正常路径，不逐站反问。**异常时停止自动流程，保留现场并报告；不能用反复 probe、start、resume 或重启掩盖根因。**
 
 ---
 
@@ -42,7 +42,7 @@ job 终态字段合格
 ## 二、开始前检查
 
 1. 当前 session 是用户明确授权的 session，不按名称猜 UUID。
-2. 只有一个 Continuity，版本为 `5.1.17`，第一次冷启动验收已通过。
+2. 只有一个 Continuity，版本为 `5.1.18`，第一次冷启动验收已通过。
 3. 当前 session 已列入 `memory-resonance.json` 的 `sessionIds`，`citationShadow.enabled = true`。选择 Continuity 预设时，Host 会自动把当前 sessionId 合并进 `memory-resonance.json` 与 `unified-fold.json` 的 `sessionIds` 并同步运行状态；只有两份 overlay 都已 `enabled: true` 才生效。
 4. 本地 BGE 模型文件完整，Host provider、embedder、sessionQuery 均可用。
 5. DSH provider 无 401 或传输故障；凭据由 DSH 管理。
@@ -93,7 +93,7 @@ memory_rebuild({ action: "status" })
 | `incompatible-job` | 旧 job 的 schema／alignment／prompt 不兼容；禁止强续、禁止编辑 job.json |
 | `not-authorized` | 修当前 session allowlist 并冷启动；不得 start |
 
-从 5.1.1–5.1.4（生成 prompt v28）升级到 5.1.17 时，旧 job 会按 `incompatible-job` 处理：不要 resume，按本指南从 probe → 新 start 做一次全量重建，才能得到 v31 的 Topic／Fact。从 5.1.5 及以后升级不需要重建。
+从 5.1.1–5.1.4（生成 prompt v28）升级到 5.1.18 时，旧 job 会按 `incompatible-job` 处理：不要 resume，按本指南从 probe → 新 start 做一次全量重建，才能得到 v31 的 Topic／Fact。从 5.1.5 及以后升级不需要重建。
 
 ---
 

@@ -1,6 +1,6 @@
-# DSH Continuity 5.1.17 运行与工具自查表
+# DSH Continuity 5.1.18 运行与工具自查表
 
-这份表用于回答：**当前加载的是不是 5.1.17 的 Topic／Fact 记忆主链，工具和自动记忆是否符合预期？**
+这份表用于回答：**当前加载的是不是 5.1.18 的 Topic／Fact 记忆主链，工具和自动记忆是否符合预期？**
 
 判据优先级：真实加载版本与工具 schema > 当前运行返回 > 包内源码或历史原文。旧文件、旧摘要和旧会话内容可以保留，不代表旧机制仍在运行。
 
@@ -24,7 +24,7 @@ Host 完成压缩折
 
 ## 二、当前工具应该是什么
 
-| 工具 | 5.1.17 的正确用途 | 关键参数与边界 |
+| 工具 | 5.1.18 的正确用途 | 关键参数与边界 |
 |---|---|---|
 | `memory_recall` | 主动按 cosine＋BM25 加权 hybrid 寻找 Topic／Fact | `query` 必填且保留完整原句，不拆成孤立关键词；citation 模式不支持 legacy `cursor`；`beforeSeq` 可限制历史边界；最多 4 条；结果是线索，必须回读原文 |
 | `memory_related` | 从已知 `turnId`／`seq` 出发，查找前后相关原始自然轮 | citation 用 `before`／`after`，默认各 5，范围 0–20，不能同时为 0；不是 Topic 邻居列表 |
@@ -35,7 +35,7 @@ Host 完成压缩折
 | `read_seq_range` | 按闭区间读取当前 session 原始事件正文 | `fromSeq`、`toSeq`；最多 4096 UTF-8 字节，截断时缩小范围 |
 | `read_raw_chunk` | 读取 legacy fullseed active chunk 的字节分段 | `chunkId`、`byteOffset`、`maxBytes`；不是 citation Topic／Fact 的主要回读方式 |
 | `memory_settings` | 查看本 session 的插件开关、阈值与白名单成员；`enroll`／`release` 管理本 session 自己的名单项（5.1.17 起） | 只读：`action=show`。没有 session 参数，永远只描述和修改调用它的会话；总开关、阈值、`allowLiveInjection` 与 live session 名单只读不改；本 session 是名单里最后一个时 `release` 被拒绝；overlay 缺失、停用或 `autoEnroll: false` 时 `enroll` 不执行 |
-| `session_log` | 按字面关键词检索当前会话原文（5.1.17 起回到预设；5.0.0–5.1.16 的预设里没有它，所以那时工具汇总页也没有这一行） | `action="grep"`：`query` 至少 2 个字符、不分大小写、不是正则；搜用户、助手、工具调用与工具结果文本，跳过系统提示；按时间先后列出，默认 20 条、最多 100 条，所以关键词要写具体；`context` 0–10 附命中前后各 N 个事件的一行预览；另有 `index`（折叠记录）、`get`（按 seq 读事件）、`stats`（上下文占比）。它搜的是会话原文，不是 Topic／Fact 记忆主链，不替代 `memory_recall` |
+| `session_log` | 按字面关键词检索当前会话原文（5.1.17 起回到预设；5.0.0–5.1.16 的预设里没有它，所以那时工具汇总页也没有这一行；5.1.18 起 `grep` 的输出更安静） | `action="grep"`：`query` 至少 2 个字符、不分大小写、不是正则；只检索当前会话原文里的对话——用户说的话、助手的回复与工具调用、工具结果；运行环境快照、规则提示、记忆提示这类注入内容不搜，系统提示不搜，它自己以前做过的 grep 调用也不搜（否则每次搜索都会搜到上一次搜索的参数）。同一个模型步骤里的命中合并成一处、每处一行，带 seq、角色、本地时间和片段；默认按时间先后给最早的 20 处（最多 100 处），要看最近的用 `order="newest"`，`afterSeq`／`beforeSeq` 限定 seq 范围，`roles` 只搜某几类（`user`、`assistant`、`tool-call`、`tool`，另有可选的 `gist`、`developer`）；没显示全时末行写明剩下的怎么取。`context` 0–10 附每处前后各 N 条对话的一行预览；另有 `index`（折叠记录）、`get`（按 seq 读事件）、`stats`（上下文占比）。它搜的是会话原文，不是 Topic／Fact 记忆主链，不替代 `memory_recall` |
 
 这些工具在 Continuity preset 中各出现一次即可；DSH 自带的 Bash、文件、目标等工具正常存在，不以工具总数判断安装是否干净。每个工具都支持 `action="help"`，返回与源码同处的中文说明；验收以它为准。
 
@@ -52,7 +52,7 @@ continuity（旧 save / load / tag 工具）
 
 源码目录保留旧模块不等于工具已注册。反过来，若真实 schema 出现这些工具，应检查其他插件、旧 bundle 或实验 preset，不要直接删除记忆数据。
 
-`memory_search` **不是 Continuity 5.1.17 提供的工具**。如果模型总用它绕过 `memory_recall`，先查明其独立插件来源；备份后停用对应测试插件并冷启动，避免验收被另一条检索链污染。
+`memory_search` **不是 Continuity 5.1.18 提供的工具**。如果模型总用它绕过 `memory_recall`，先查明其独立插件来源；备份后停用对应测试插件并冷启动，避免验收被另一条检索链污染。
 
 ---
 
@@ -197,7 +197,7 @@ error / failure
 
 5.1.7 起：Facts 结构错误会带反馈重试，预算复核无效时保留原始 Facts（`fact-budget-review-invalid`），Topic 超限先重试再以 `topic-budget-exceeded` 放行；全部折在内存中验证后一次原子提交，提交前失败时 active `state.json` 字节不变。
 
-详细操作与恢复见《Memory-Rebuild-5.1.17-安全操作与值守指南》。
+详细操作与恢复见《Memory-Rebuild-5.1.18-安全操作与值守指南》。
 
 ---
 
@@ -224,7 +224,7 @@ error / failure
 - 新物化压缩结果仍写 `[Background N]`；
 - 当前运行新生成 ABCK、TAG 归位、`concept_*`、`memory_repair` 工作流；
 - 用旧 `window` 指导 citation related；
-- 用旧单行摘要、`formatErrors`、`liveBaseId` 指导 5.1.17 rebuild；
+- 用旧单行摘要、`formatErrors`、`liveBaseId` 指导 5.1.18 rebuild；
 - 用 `memory_search` 代替正式 recall 验收；
 - help 文本仍是旧版（纯 cosine、最多 3 条），或短词查询持续漏掉已知记忆而 overlay 仍是 `rankBy: cosine`；
 - 无关输入频繁触发自动注入，而 `cueHybridWeight` 仍是 0.5；

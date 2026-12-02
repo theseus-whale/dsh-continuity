@@ -23,6 +23,82 @@ export const MAX_EVENT_CHARS = 2_400;
 export const MAX_SNIPPET_CHARS = 240;
 export const MAX_CONTEXT = 10;
 
+/** Event kinds `grep` can search with `roles=`; the first four are searched by default. */
+export const GREP_ROLES = Object.freeze(['user', 'assistant', 'tool-call', 'tool', 'gist', 'developer']);
+const GREP_DEFAULT_ROLES = new Set(GREP_ROLES.slice(0, 4));
+/** Roles that count as conversation for `context` neighbours; bookkeeping events are skipped. */
+const NEIGHBOUR_ROLES = new Set(['user', 'assistant', 'tool-call', 'tool', 'gist']);
+
+/**
+ * Whether a user-role event is something the user actually sent. Host- and plugin-injected
+ * context (runtime snapshots, time, rule cues, memory cues) arrives as user messages too; it is
+ * not conversation, so grep does not search it — the same reason the system prompt is skipped.
+ */
+function isUserText(event) {
+  const kind = event?.data?.source?.kind;
+  return kind === undefined || kind === null || kind === 'user';
+}
+
+/** The role `grep` searches an event under, or null when the event is not conversation. */
+function grepRole(event) {
+  const role = eventRole(event);
+  if (role === 'user' && !isUserText(event)) return null;
+  return GREP_ROLES.includes(role) ? role : null;
+}
+
+/** `turn/step` of an event when it carries one; hits inside one step are one place. */
+function stepKeyOf(event) {
+  const data = event?.data;
+  if (data == null || typeof data !== 'object') return null;
+  return Number.isFinite(data.turn) && Number.isFinite(data.step) ? `${data.turn}/${data.step}` : null;
+}
+
+/** `MM-DD HH:MM` in the host's local time; the year is added when hits span several years. */
+function shortTime(time, withYear) {
+  const date = new Date(Number(time));
+  if (Number.isNaN(date.getTime())) return 'time=?';
+  const pad = value => String(value).padStart(2, '0');
+  return `${withYear ? `${date.getFullYear()}-` : ''}${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
+    + `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function parseGrepRoles(roles) {
+  if (roles === undefined || roles === null || roles === '') return null;
+  const names = String(roles).split(',').map(name => name.trim().toLowerCase().replace(/_/g, '-')).filter(Boolean);
+  if (names.length === 0) return null;
+  const unknown = names.filter(name => !GREP_ROLES.includes(name));
+  if (unknown.length > 0) {
+    throw new SessionLogError('BAD_ROLES', `grep roles must be from ${GREP_ROLES.join(', ')}; unknown: ${unknown.join(', ')}`);
+  }
+  return new Set(names);
+}
+
+/** Whether a tool-call argument string is a `session_log` grep. */
+function isGrepCall(name, argumentsText) {
+  if (name !== 'session_log' || typeof argumentsText !== 'string') return false;
+  try {
+    return JSON.parse(argumentsText)?.action === 'grep';
+  } catch {
+    return false;
+  }
+}
+
+/** Call ids of the earlier `session_log` greps: a search must not find its own query in them. */
+function grepCallIds(list) {
+  const ids = new Set();
+  for (const event of list) {
+    const data = event?.data;
+    if (event?.type === 'tool/call' && typeof data?.callId === 'string' && isGrepCall(data.name, data.arguments)) ids.add(data.callId);
+  }
+  return ids;
+}
+
+function parseGrepBound(value, name) {
+  if (value === undefined || value === null || value === '') return null;
+  if (!Number.isInteger(value)) throw new SessionLogError('BAD_SEQ', `grep ${name} must be an integer event seq`);
+  return value;
+}
+
 export class SessionLogError extends Error {
   constructor(code, message) {
     super(message);
@@ -82,6 +158,7 @@ function blockText(blocks, options = {}) {
   const parts = [];
   for (const block of Array.isArray(blocks) ? blocks : []) {
     if (block == null || typeof block !== 'object') continue;
+    if (options.skipBlock?.(block) === true) continue;
     if (block.type === 'text' && typeof block.text === 'string') parts.push(block.text);
     else if (block.type === 'reasoning' && typeof block.text === 'string' && includeReasoning) parts.push(`[reasoning] ${block.text}`);
     else if (block.type === 'tool-call') parts.push(`[tool-call ${block.name ?? ''}] ${block.arguments ?? ''}`);
@@ -92,7 +169,8 @@ function blockText(blocks, options = {}) {
 }
 
 /** Model-visible text carried by one event, or '' for marker-only events.
- * `includeReasoning: false` drops reasoning blocks; the scan/load default. */
+ * `includeReasoning: false` drops reasoning blocks; the scan/load default;
+ * `skipBlock(block)` drops the blocks it accepts (grep drops its own earlier calls). */
 export function eventText(event, options = {}) {
   const data = event?.data;
   if (data == null) return '';
@@ -377,8 +455,14 @@ export function getRange({
 }
 
 /**
- * Literal case-insensitive search over raw event text.
- * @returns {{ text: string, total: number, returned: number, truncated: boolean }}
+ * Literal case-insensitive search over the conversation's raw event text.
+ *
+ * One row per place: hits inside one model step (the assistant message, the tool calls it issued
+ * and their results) are merged, because a term the model repeats in its reasoning and in the
+ * command it writes is one moment, not two. Injected context (runtime snapshots, cues) is not
+ * searched. `order=newest` lists the latest places first; `afterSeq` / `beforeSeq` page through a
+ * long result; `roles` narrows the event kinds.
+ * @returns {{ text: string, total: number, places: number, returned: number, truncated: boolean }}
  */
 export function grepRange({
   sessionId,
@@ -387,75 +471,148 @@ export function grepRange({
   context = 0,
   limit = DEFAULT_LIMIT,
   maxChars = GREP_MAX_CHARS,
+  order = 'oldest',
+  afterSeq = null,
+  beforeSeq = null,
+  roles = null,
 }) {
   const list = Array.isArray(events) ? events : [];
   const needle = String(query ?? '').trim();
   if (needle.length < 2) {
     throw new SessionLogError('QUERY_REQUIRED', 'grep needs a query of at least 2 characters.');
   }
+  if (order !== 'oldest' && order !== 'newest') {
+    throw new SessionLogError('BAD_ORDER', 'grep order must be "oldest" or "newest".');
+  }
+  const after = parseGrepBound(afterSeq, 'afterSeq');
+  const before = parseGrepBound(beforeSeq, 'beforeSeq');
+  const wanted = parseGrepRoles(roles);
+  const roleSet = wanted ?? GREP_DEFAULT_ROLES;
   const lower = needle.toLowerCase();
-  const matches = [];
-  for (const event of list) {
-    // The system prompt is not conversation; searching it produces noise
-    // (including this plugin's own convention text). get <seq> can still read it.
-    if (event?.type === 'system/message') continue;
-    const text = eventText(event);
-    if (text.length === 0) continue;
-    const index = text.toLowerCase().indexOf(lower);
-    if (index < 0) continue;
-    const before = text.slice(Math.max(0, index - 80), index).replace(/\s+/g, ' ');
-    const after = text.slice(index + needle.length, index + needle.length + 120).replace(/\s+/g, ' ');
-    matches.push({
-      seq: event.seq,
-      role: eventRole(event),
+  const count = (value, word) => `${value} ${word}${value === 1 ? '' : 's'}`;
+
+  const hits = [];
+  let inBounds = 0;
+  let anywhere = 0;
+  const ownCalls = grepCallIds(list);
+  const data = event => event?.data ?? {};
+  list.forEach((event, index) => {
+    const role = grepRole(event);
+    if (role === null) return;
+    const isOwnCall = ownCalls.size > 0
+      && ((event.type === 'tool/call' && ownCalls.has(data(event).callId))
+        || (event.type === 'tool/result' && ownCalls.has(data(event).message?.toolCallId)));
+    if (isOwnCall) return;
+    const text = eventText(event, { skipBlock: block => block.type === 'tool-call' && isGrepCall(block.name, block.arguments) });
+    if (text.length === 0) return;
+    const offset = text.toLowerCase().indexOf(lower);
+    if (offset < 0) return;
+    anywhere += 1;
+    const seq = Number(event.seq);
+    if ((after !== null && !(seq > after)) || (before !== null && !(seq < before))) return;
+    inBounds += 1;
+    if (!roleSet.has(role)) return;
+    const lead = text.slice(Math.max(0, offset - 80), offset).replace(/\s+/g, ' ');
+    const tail = text.slice(offset + needle.length, offset + needle.length + 120).replace(/\s+/g, ' ');
+    hits.push({
+      seqText: String(event.seq ?? '?'),
+      role,
       time: event.time,
-      snippet: `…${before}${text.slice(index, index + needle.length)}${after}…`,
+      index,
+      stepKey: stepKeyOf(event),
+      snippet: `…${lead}${text.slice(offset, offset + needle.length)}${tail}…`,
     });
-  }
-  matches.sort((left, right) => Number(left.seq) - Number(right.seq));
+  });
 
-  const lines = [`session_log grep · session=${sessionId} · query="${needle}" · matches=${matches.length}`];
-  if (matches.length === 0) {
+  const filters = [
+    wanted ? `roles=${[...roleSet].join(',')}` : null,
+    after !== null ? `afterSeq=${after}` : null,
+    before !== null ? `beforeSeq=${before}` : null,
+  ];
+  const header = (summary, timed) => ['session_log grep', `query="${needle}"`, summary, ...filters, timed ? 'times are local' : null].filter(Boolean).join(' · ');
+  if (hits.length === 0) {
+    const lines = [header('no matches', false)];
     lines.push('no matches; try another term or a shorter phrase.');
+    if (inBounds > 0) lines.push(`(${count(inBounds, 'hit')} in other event kinds: leave roles out to see them)`);
+    else if (anywhere > 0) lines.push(`(${count(anywhere, 'hit')} outside afterSeq/beforeSeq)`);
     lines.push('If the original is unavailable, say you only remember the gist.');
-    return { text: lines.join('\n'), total: 0, returned: 0, truncated: false };
+    return { text: lines.join('\n'), total: 0, places: 0, returned: 0, truncated: false };
   }
 
-  const span = clampInt(context, 0, MAX_CONTEXT, 0);
+  // Hits of one model step are one place; anything without a step (a user message, a gist) stands alone.
+  const places = [];
+  for (const hit of hits) {
+    const last = places[places.length - 1];
+    if (last !== undefined && hit.stepKey !== null && hit.stepKey === last.stepKey) last.hits.push(hit);
+    else places.push({ stepKey: hit.stepKey, hits: [hit] });
+  }
+  const lines = [header(`${count(hits.length, 'hit')} in ${count(places.length, 'place')}`, true)];
+
+  const shown = order === 'newest' ? [...places].reverse() : places;
   const take = clampInt(limit, 1, MAX_LIMIT, DEFAULT_LIMIT);
-  const shown = matches.slice(0, take);
-  const body = [];
-  let used = lines.join('\n').length;
-  for (const match of shown) {
-    const line = `seq=${match.seq} [${match.role}] ${formatTime(match.time)}: ${truncate(match.snippet, MAX_SNIPPET_CHARS)}`;
-    let chunk = line;
-    if (span > 0) {
-      const index = list.findIndex((event) => Number(event.seq) === Number(match.seq));
-      for (let offset = -span; offset <= span; offset += 1) {
-        if (offset === 0) continue;
-        const neighbor = list[index + offset];
-        if (neighbor === undefined) continue;
-        const text = eventText(neighbor);
-        const preview = text.trim().length > 0 ? text : eventSummary(neighbor);
-        chunk += `\n  ${offset < 0 ? 'before' : 'after'} seq=${neighbor.seq} [${eventRole(neighbor)}] ${formatTime(neighbor.time)}: ${oneLine(preview, 120)}`;
+  const span = clampInt(context, 0, MAX_CONTEXT, 0);
+  const years = new Set(hits.map(hit => new Date(Number(hit.time)).getFullYear()).filter(Number.isFinite));
+  const withYear = years.size > 1;
+  const stamp = time => shortTime(time, withYear);
+
+  // Conversation events around a place, skipping bookkeeping events and the place's own hits.
+  const neighbours = place => {
+    const own = new Set(place.hits.map(hit => hit.index));
+    const around = [];
+    const walkFrom = (from, step) => {
+      let found = 0;
+      for (let index = from; index >= 0 && index < list.length && found < span; index += step) {
+        const event = list[index];
+        const role = eventRole(event);
+        if (own.has(index) || !NEIGHBOUR_ROLES.has(role) || (role === 'user' && !isUserText(event))) continue;
+        const text = eventText(event);
+        around.push(`  ${step < 0 ? 'before' : 'after'} seq=${event.seq ?? '?'} [${role}] ${stamp(event.time)}: `
+          + oneLine(text.trim().length > 0 ? text : eventSummary(event), 120));
+        found += 1;
       }
-    }
-    if (used + chunk.length > maxChars) {
-      if (body.length === 0) body.push(truncate(chunk, maxChars));
+    };
+    walkFrom(place.hits[0].index - 1, -1);
+    walkFrom(place.hits[place.hits.length - 1].index + 1, 1);
+    return around.length > 0 ? `\n${around.join('\n')}` : '';
+  };
+
+  const rows = [];
+  const shownPlaces = [];
+  let used = lines[0].length;
+  for (const place of shown.slice(0, take)) {
+    const first = place.hits[0];
+    const seqs = place.hits.map(hit => hit.seqText);
+    const where = seqs.length <= 3 ? seqs.join(',') : `${seqs[0]}…${seqs[seqs.length - 1]} (${seqs.length} hits)`;
+    const rolesText = [...new Set(place.hits.map(hit => hit.role))].join('→');
+    let row = `seq=${where} [${rolesText}] ${stamp(first.time)}: ${truncate(first.snippet, MAX_SNIPPET_CHARS)}`;
+    if (span > 0) row += neighbours(place);
+    if (used + row.length > maxChars) {
+      // The first row is shown cut rather than not at all (as `get` does), so it counts as shown.
+      if (rows.length === 0) { rows.push(truncate(row, maxChars)); shownPlaces.push(place); }
       break;
     }
-    body.push(chunk);
-    used += chunk.length + 1;
+    rows.push(row);
+    shownPlaces.push(place);
+    used += row.length + 1;
   }
-  lines.push(...body);
-  if (body.length < matches.length) {
-    lines.push(`[truncated: showing ${body.length} of ${matches.length} matches; raise limit or refine the query]`);
+  lines.push(...rows);
+  if (shownPlaces.length < places.length) {
+    const hidden = places.length - shownPlaces.length;
+    // The page continues past the last place shown: its oldest hit for order=newest, its newest otherwise.
+    const oldest = shownPlaces[shownPlaces.length - 1];
+    const edge = order === 'newest' ? oldest.hits[0] : oldest.hits[oldest.hits.length - 1];
+    const hint = order === 'newest'
+      ? `raise limit (max ${MAX_LIMIT}), order=oldest, or beforeSeq=${edge.seqText}`
+      : `raise limit (max ${MAX_LIMIT}), order=newest, or afterSeq=${edge.seqText}`;
+    const side = order === 'newest' ? 'older' : 'newer';
+    lines.push(`[showing ${count(shownPlaces.length, 'place')}, ${order} first; ${count(hidden, side + ' place')} not shown: ${hint}]`);
   }
   return {
     text: lines.join('\n'),
-    total: matches.length,
-    returned: body.length,
-    truncated: body.length < matches.length,
+    total: hits.length,
+    places: places.length,
+    returned: shownPlaces.length,
+    truncated: shownPlaces.length < places.length,
   };
 }
 

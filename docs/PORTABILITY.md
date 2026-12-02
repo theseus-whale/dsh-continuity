@@ -141,7 +141,7 @@ For a new citation-only installation, keep both legacy worker switches false. Pr
 
 ## Rebuild and storage boundary
 
-A 5.0.x fullseed summary cannot be used directly as a 5.1.17 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
+A 5.0.x fullseed summary cannot be used directly as a 5.1.18 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
 
 The rebuild writes only beneath the authorized session's `turn-ping/citation-shadow` area and preserves raw events and legacy bases. After complete verification it enables the independent citation state for recall and cue; it does not activate a legacy fullseed base.
 

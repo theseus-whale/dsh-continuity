@@ -27,7 +27,7 @@ import { continuityToolDescription } from './tool-help.mjs';
 
 const HELP = `只读检索当前会话的原始记录。它搜的是会话原文本身，不是 Topic／Fact 记忆，不替代 memory_recall，也不启动重建或注入。适合已经知道准确说法的时候：人名、文件名、报错、某个词，要看它在本次会话里出现在哪里；或在 memory_recall／自动回忆给出线索、回读原文之后，找同一个词的其他出现位置。不知道该找什么，先用 memory_recall。
 参数：action=help 返回本说明。
-grep：query 是至少 2 个字符的字面文本（不分大小写，不是正则），逐个事件搜索用户、助手、工具调用与结果（跳过系统提示），返回每处命中的 seq、角色、时间和前后片段；按时间先后排列，默认 20 条、最多 100 条，条数多时只给最早的一部分，所以查询词要写具体；context=0–10 附命中前后各 N 个事件的一行预览。
+grep：query 是至少 2 个字符的字面文本（不分大小写，不是正则），只搜对话——用户说的话、助手的回复与工具调用、工具结果；运行环境快照、规则提示、记忆提示这类注入内容不搜。同一步里的命中合并成一处，每处一行：seq、角色、本地时间和片段。默认按时间先后给最早的 20 处（最多 100 处），要看最近的用 order=newest；afterSeq、beforeSeq 限定 seq 范围；roles 逗号分隔只搜某几类（user、assistant、tool-call、tool，另有可选的 gist、developer）。没显示全时末行写明剩下的怎么取。context=0–10 附命中前后各 N 条对话的一行预览（跳过内部事件）；先用 0 看位置，再用 get 读完整事件。
 get：按 seq 读单个事件，或用 start、end 读闭区间；范围正好等于一次折叠时，按那次折叠实际覆盖的消息返回；context=0–10 附相邻事件。
 index：列出本会话的折叠记录（最新在前）及各自覆盖的 seq 范围。stats：当前上下文各类内容的 token 占比（scope=raw 时按整个会话估算）。
 session 默认当前会话，也可传 log:<id>#seq=A-B 指针。`;
@@ -71,11 +71,28 @@ const PARAMETERS = {
     },
     limit: {
       type: 'integer',
-      description: 'Maximum gists/events/matches to return (default 20, max 100; gists newest first, matches oldest first).',
+      description: 'Maximum gists/events/grep places to return (default 20, max 100; gists newest first, grep places oldest first unless order=newest).',
     },
     context: {
       type: 'integer',
-      description: 'get seq / grep match: neighboring events before and after (default 0, max 10).',
+      description: 'get seq / grep place: neighboring conversational events before and after (default 0, max 10; grep skips bookkeeping events).',
+    },
+    order: {
+      type: 'string',
+      enum: ['oldest', 'newest'],
+      description: 'grep: oldest (default) lists the earliest places first; newest lists the latest places first.',
+    },
+    afterSeq: {
+      type: 'integer',
+      description: 'grep: only hits with a seq greater than this (page forward from the last seq shown).',
+    },
+    beforeSeq: {
+      type: 'integer',
+      description: 'grep: only hits with a seq lower than this (page backward from the first seq shown).',
+    },
+    roles: {
+      type: 'string',
+      description: 'grep: comma-separated event kinds to search — user, assistant, tool-call, tool (all four by default), gist, developer.',
     },
   },
   required: ['action'],
@@ -287,6 +304,10 @@ export function createSessionLogTool({ sessionQuery, tokenMeter }) {
           query: input.query,
           context: input.context,
           limit: input.limit,
+          order: input.order,
+          afterSeq: input.afterSeq,
+          beforeSeq: input.beforeSeq,
+          roles: input.roles,
         }).text;
       } catch (error) {
         if (error instanceof SessionLogError) {
