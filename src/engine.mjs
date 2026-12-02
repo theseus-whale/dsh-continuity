@@ -93,7 +93,7 @@ import {
 import { recordFold } from './folds-store.mjs';
 import { turnPingOnFold } from './turn-ping/registry.mjs';
 import { alignUnifiedFoldEnd, createUnifiedFoldBatch, recoverUnifiedPending, unifiedContentHash } from './fold/unified-fold.mjs';
-import { resolveUnifiedFoldConfig } from './fold/unified-config.mjs';
+import { resolveUnifiedFoldConfig, overlayProviderId } from './fold/unified-config.mjs';
 import { hasProtectedSystemHead } from './session-format-guard.mjs';
 import { createUnifiedIndexAdapter } from './fold/index-adapter.mjs';
 import { buildTurnsFromEvents as buildUnifiedTurns } from './turn-ping/host.mjs';
@@ -102,6 +102,7 @@ import { createLlmSummaryProvider, createBgeEmbedder } from './turn-ping/host-ad
 import { createFullseedLlmProvider } from './fullseed/llm-adapter.mjs';
 import { readConfig as readTurnPingConfig } from './turn-ping/config.mjs';
 import { observeCitationFoldSummary } from './citation/observe.mjs';
+import { appendCitationFoldObservation } from './citation/store.mjs';
 import { buildCitationRangePlan } from './citation/fold.mjs';
 import { citationFoldSessionAllowed } from './citation/generate.mjs';
 import { generateTopicCitationSummary } from './citation/topic-steps.mjs';
@@ -328,7 +329,7 @@ export class ContinuityEngine extends BaseEngine {
       const uf = this.unifiedFold;
       this.unifiedProvider = typeof uf.provider === 'function'
         ? uf.provider
-        : createLlmSummaryProvider({ llm, provider: uf.providerId ?? 'deepseek-official', model: uf.model ?? 'deepseek-flash' });
+        : createLlmSummaryProvider({ llm, provider: overlayProviderId(uf), model: uf.model ?? 'deepseek-flash' });
       this.unifiedEmbedder = typeof uf.embedder === 'function'
         ? uf.embedder
         : createBgeEmbedder({ model: uf.embeddingModel ?? './models/Xenova/bge-small-zh-v1.5' });
@@ -349,7 +350,7 @@ export class ContinuityEngine extends BaseEngine {
         ? settings.provider
         : createFullseedLlmProvider({
           llm,
-          provider: settings.providerId ?? this.unifiedFold?.providerId ?? 'deepseek-official',
+          provider: overlayProviderId(settings, overlayProviderId(this.unifiedFold ?? null)),
           model: settings.model ?? this.unifiedFold?.model ?? 'deepseek-flash',
           maxTokens: settings.maxTokens ?? 4096,
         });
@@ -2876,18 +2877,41 @@ export class ContinuityEngine extends BaseEngine {
   async observeCitationFold(result, agent, events, start, end) {
     const settings = this.citationFoldShadow;
     const sessionId = String(agent?.session?.id ?? '');
-    if (!citationFoldSessionAllowed(settings, this.unifiedFold, sessionId) || !this.citationFoldEmbedder || !result) return null;
+    if (settings?.enabled !== true) return null;
+    const foldId = String(result?.compactionId ?? `${start}-${end}`);
+    const where = `session ${sessionId}, fold ${foldId}, seq ${start}-${end}`;
+    const root = join(this.citationFoldHome, 'sessions', sessionId, 'turn-ping', 'citation-shadow');
+    // A fold that is not written says why, in the log and in fold-observations.jsonl. Until 5.1.16
+    // a skip was one warn line without ids, and a compaction whose fold was refused left no trace
+    // until a recall missed it.
+    const skipped = (level, reason, extra = {}) => {
+      if (citationFoldSessionAllowed(settings, this.unifiedFold, sessionId)) {
+        appendCitationFoldObservation(root, { at: new Date().toISOString(), sessionId, foldId, from: Number(start), to: Number(end), status: 'skipped', reason, ...extra });
+      }
+      this.ctx.logger?.[level]?.(`[dsh-continuity] citation fold shadow skipped: ${reason} (${where})`);
+      return null;
+    };
+    if (!citationFoldSessionAllowed(settings, this.unifiedFold, sessionId)) return skipped('info', 'session-not-allowed');
+    if (!this.citationFoldEmbedder) return skipped('warn', 'no-embedder');
+    if (!result) return skipped('warn', 'no-compaction-result');
     try {
-      return await observeCitationFoldSummary({
-        root: join(this.citationFoldHome, 'sessions', sessionId, 'turn-ping', 'citation-shadow'),
-        sessionId, foldId: String(result.compactionId ?? `${start}-${end}`),
+      const observed = await observeCitationFoldSummary({
+        root,
+        sessionId, foldId,
         summaryBlocks: result.summary, events, from: start, to: end, checkpoint: Number(end) + 1, availableCutoff: Number(end),
         projection: this.citationFoldProjections.get(agent) ?? null,
         embedder: this.citationFoldEmbedder, embedding: settings.embedding ?? undefined,
       });
+      appendCitationFoldObservation(root, {
+        at: new Date().toISOString(), sessionId, foldId, from: Number(start), to: Number(end),
+        status: observed.status, units: observed.acceptedUnits, invalidReferences: observed.invalidReferences,
+      });
+      return observed;
     } catch (error) {
-      this.ctx.logger?.warn?.(`[dsh-continuity] citation fold shadow skipped: ${error?.message ?? error}`);
-      return { status: 'error', error: String(error?.message ?? error), providerCalls: 0 };
+      const message = String(error?.message ?? error);
+      appendCitationFoldObservation(root, { at: new Date().toISOString(), sessionId, foldId, from: Number(start), to: Number(end), status: 'error', error: message });
+      this.ctx.logger?.warn?.(`[dsh-continuity] citation fold shadow skipped: ${message} (${where})`);
+      return { status: 'error', error: message, providerCalls: 0 };
     }
   }
 
@@ -2998,7 +3022,7 @@ export class ContinuityEngine extends BaseEngine {
           this.citationFoldProjections.set(agent, generated.projection);
           return {
             summary: [{ type: 'text', text: generated.text }],
-            provider: generated.response?.provider ?? this.citationFoldShadow.providerId ?? 'deepseek-official',
+            provider: generated.response?.provider ?? overlayProviderId(this.citationFoldShadow),
             model: generated.response?.model ?? this.citationFoldShadow.model ?? 'deepseek-flash',
             usage: generated.response?.usage ?? null,
           };

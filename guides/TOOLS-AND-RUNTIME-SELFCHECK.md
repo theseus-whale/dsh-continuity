@@ -1,6 +1,6 @@
-# DSH Continuity 5.1.16 运行与工具自查表
+# DSH Continuity 5.1.17 运行与工具自查表
 
-这份表用于回答：**当前加载的是不是 5.1.16 的 Topic／Fact 记忆主链，工具和自动记忆是否符合预期？**
+这份表用于回答：**当前加载的是不是 5.1.17 的 Topic／Fact 记忆主链，工具和自动记忆是否符合预期？**
 
 判据优先级：真实加载版本与工具 schema > 当前运行返回 > 包内源码或历史原文。旧文件、旧摘要和旧会话内容可以保留，不代表旧机制仍在运行。
 
@@ -11,7 +11,7 @@ Host 完成压缩折
 → 从该折原始自然轮生成 Facts
 → 分配并更新 Topics
 → 本地 BGE 分别生成 Fact / Topic 向量
-→ memory_recall 按 cosine 与 BM25 等权 hybrid 寻找 Topic / Fact（query 保留完整原句）
+→ memory_recall 按 cosine 与 BM25 加权 hybrid 寻找 Topic / Fact（query 保留完整原句）
 → memory_related 查找相关原始自然轮邻居
 → read_seq_range 回读确切原文
 ```
@@ -24,17 +24,18 @@ Host 完成压缩折
 
 ## 二、当前工具应该是什么
 
-| 工具 | 5.1.16 的正确用途 | 关键参数与边界 |
+| 工具 | 5.1.17 的正确用途 | 关键参数与边界 |
 |---|---|---|
-| `memory_recall` | 主动按 cosine＋BM25 等权 hybrid 寻找 Topic／Fact | `query` 必填且保留完整原句，不拆成孤立关键词；citation 模式不支持 legacy `cursor`；`beforeSeq` 可限制历史边界；最多 4 条；结果是线索，必须回读原文 |
+| `memory_recall` | 主动按 cosine＋BM25 加权 hybrid 寻找 Topic／Fact | `query` 必填且保留完整原句，不拆成孤立关键词；citation 模式不支持 legacy `cursor`；`beforeSeq` 可限制历史边界；最多 4 条；结果是线索，必须回读原文 |
 | `memory_related` | 从已知 `turnId`／`seq` 出发，查找前后相关原始自然轮 | citation 用 `before`／`after`，默认各 5，范围 0–20，不能同时为 0；不是 Topic 邻居列表 |
-| `memory_rebuild` | 对当前 session 做一次显式全量格式重建，或查询／恢复旧 job | `action = probe / start / status / cancel / resume`；不是例行维护，不逐折由调用方写摘要 |
+| `memory_rebuild` | 对当前 session 做一次显式全量格式重建，或查询／恢复旧 job | `action = probe / start / status / cancel / resume / catchup`；不是例行维护，不逐折由调用方写摘要；`resume` 对已完成任务只返回状态、不重跑；`catchup` 用压实事件里已存的摘要补折，不调 provider |
 | `memory_correction` | 只修正一条仍然有效的 Fact，不负责删除或遗忘 | `unitId`（完整 bu-*）、完整替换 `text`、证据 `turnIds` 必填；保留 unitId 与 Topic 归属并重算向量；不想记起改用 `memory_forget`，已遗忘内容用 `memory_restore` |
 | `memory_forget` | 软遗忘一条 Fact，或一个 Topic 及其全部成员 Facts | `targetType=fact` 只传完整 `unitId`，`targetType=topic` 只传完整 `topicKey`；`expectedFoldId` 可选作身份核验；保留原文，不是隐私擦除；rebuild 后由 Host 映射等价项再恢复遗忘标记 |
 | `memory_restore` | 两阶段恢复软遗忘内容 | `action=search` 只传 `query`，返回最高分一条；确认后 `action=restore` 只传 `forgottenId`；恢复 Fact 会同时恢复父 Topic；不需要 rebuild |
 | `read_seq_range` | 按闭区间读取当前 session 原始事件正文 | `fromSeq`、`toSeq`；最多 4096 UTF-8 字节，截断时缩小范围 |
 | `read_raw_chunk` | 读取 legacy fullseed active chunk 的字节分段 | `chunkId`、`byteOffset`、`maxBytes`；不是 citation Topic／Fact 的主要回读方式 |
-| `session_log` | 只读会话日志、gist 指针或文字检索 | 不是 Topic／Fact 记忆主链，不替代 `memory_recall` |
+| `memory_settings` | 查看本 session 的插件开关、阈值与白名单成员；`enroll`／`release` 管理本 session 自己的名单项（5.1.17 起） | 只读：`action=show`。没有 session 参数，永远只描述和修改调用它的会话；总开关、阈值、`allowLiveInjection` 与 live session 名单只读不改；本 session 是名单里最后一个时 `release` 被拒绝；overlay 缺失、停用或 `autoEnroll: false` 时 `enroll` 不执行 |
+| `session_log` | 按字面关键词检索当前会话原文（5.1.17 起回到预设；5.0.0–5.1.16 的预设里没有它，所以那时工具汇总页也没有这一行） | `action="grep"`：`query` 至少 2 个字符、不分大小写、不是正则；搜用户、助手、工具调用与工具结果文本，跳过系统提示；按时间先后列出，默认 20 条、最多 100 条，所以关键词要写具体；`context` 0–10 附命中前后各 N 个事件的一行预览；另有 `index`（折叠记录）、`get`（按 seq 读事件）、`stats`（上下文占比）。它搜的是会话原文，不是 Topic／Fact 记忆主链，不替代 `memory_recall` |
 
 这些工具在 Continuity preset 中各出现一次即可；DSH 自带的 Bash、文件、目标等工具正常存在，不以工具总数判断安装是否干净。每个工具都支持 `action="help"`，返回与源码同处的中文说明；验收以它为准。
 
@@ -51,7 +52,7 @@ continuity（旧 save / load / tag 工具）
 
 源码目录保留旧模块不等于工具已注册。反过来，若真实 schema 出现这些工具，应检查其他插件、旧 bundle 或实验 preset，不要直接删除记忆数据。
 
-`memory_search` **不是 Continuity 5.1.16 提供的工具**。如果模型总用它绕过 `memory_recall`，先查明其独立插件来源；备份后停用对应测试插件并冷启动，避免验收被另一条检索链污染。
+`memory_search` **不是 Continuity 5.1.17 提供的工具**。如果模型总用它绕过 `memory_recall`，先查明其独立插件来源；备份后停用对应测试插件并冷启动，避免验收被另一条检索链污染。
 
 ---
 
@@ -80,7 +81,7 @@ citationShadow.enabled
 + boundaries.allowLiveInjection = true
 + calibration.status = ready
 + Cue τ 与 Cue δ 通过
-+ 非 recent-duplicate 等其他门槛
++ 该记忆的提示此刻不在上下文里（5.1.17 起；不再有 30 分钟时间窗）
 ```
 
 默认 `record-only` 只记录 decision，不应自动注入。日志中：
@@ -93,6 +94,12 @@ citationShadow.enabled
 
 **5.1.13 起展示与门槛分开**：Cue 只注入最佳 1 条——一个 Topic 连同成员 Facts，或一个 Fact 连同父 Topic；不再像手动 Recall 那样连带次高与带内最早／最晚。`cueMaxHits = 2` 时第二条须自己过 Cue τ 且 Topic 身份不同（同 Topic 的第二条被跳过），低于 Cue τ 不补。日志里新增 `cueMaxHits` 与 `presentationHits` 两个字段，自查时看 `presentationHits` 是否为 1。此前 12-01 18:19 的一次 live 注入带了两个 Topic Match，第二个只是“最高分前 2 条”规则带进来的——这是本次拆开的原因。
 
+**5.1.17 起提示留在上下文里，没有时间窗。**上一轮的提示是一条 user 角色的 memory-cue 消息，留在会话表面。每个真实用户轮次，决策都会拿到仍在表面上的提示（`visibleCueTexts`），并按**命中的种类**认人：Fact 命中只和“当时以 Fact 命中展示了同一条 Fact”的提示算同一条记忆，Topic 命中只和“当时以 Topic 命中展示了同一个 Topic”的提示算同一条记忆；两者是或的关系（Fact–Fact 相同，或 Topic–Topic 相同）。Topic 提示里列出的成员 Facts 不算“展示过这些 Fact 命中”，Fact 提示里带出的父 Topic 也不算“展示过这个 Topic 命中”：Topic 提示之后，命中其成员 Fact 仍是一条新提示；Fact 提示之后，命中其父 Topic 仍是新提示。每条 decision 记录它展示了什么（`presented`）。最佳命中已在上下文里时，这条提示原地保留、本轮不注入新内容——decision 里 `keptInContext: true`，原因只有 `already-in-context`，`wouldInject` 与 `injected` 都是 false；最佳命中换成同类里的另一条记忆，或者没有候选过 Cue τ／δ，旧提示才被撤掉。只有在 live 投递被允许时才会保留；把 `boundaries.allowLiveInjection` 关掉后，下一轮照旧撤掉。
+
+5.1.16 及以前相反：每轮开头先把上一轮的提示撤掉，决策日志再对 30 分钟内注入过的同一条记忆一律记 `recent-duplicate`。提示刚过一次折叠，这条记忆就既不在上下文里，也不允许回来，要等窗口过期。现在提示只要离开了上下文（被折叠，或被别的记忆替换），下一轮就可以再注入，不管隔了多久。没有 citation state 的会话走的旧版回退检索同理：只对仍在上下文里的指针不重复；最佳命中已在上下文里时原提示保留，不让次优记忆顶替（否则两条提示会逐轮互换）。
+
+规则提示（Rule Cue）是另一条链，5.1.17 起同样没有时间窗：它的提示只活一轮，下一个真实用户轮次先撤掉上一条；此前某条规则只要在 30 分钟内展示过就会被压住（`ruleCue.historyWindowMs`），现在这个键被忽略，规则只看它是否适用于本轮——上一轮展示过的规则，下一轮只要仍在带宽内就再次展示。没有了时间窗，能拦住一条规则每轮都回来的只剩它与本轮的匹配分，所以 τ 默认值从 0.56 提到 0.66（维护者本机 240 轮回放：无窗时 τ 0.56 有 67% 的轮次触发、每轮 1.30 条，0.62 为 52%、0.98 条，0.66 为 30%、0.43 条——与带窗 τ 0.62 的每轮 0.40 条相当；带窗的 0.56 为 34%、0.63 条）。维护者的取舍是：挡掉一些规则没关系，重复的信息不要每轮都出现，所以要控制的是语义匹配的质量。安装器只在 overlay 里 `ruleCue.tau` 仍等于 0.56（5.1.16 及以前的默认值）或 0.62（维护者在本版之前面板里用的值）时把它改成 0.66；没有这个键的 overlay 跟随默认值，面板里自己选的其他值保留。
+
 ### 阈值与 hybrid 权重：七个独立值
 
 | 控件 | 当前起始值 | 作用 |
@@ -102,14 +109,14 @@ citationShadow.enabled
 | Cue δ | 0.03 | 自动 cue 第一名与第二名的最小分差（面板滑条范围 0–0.2） |
 | Recall hybrid 权重 | 0.65 | 手动 recall 的 hybrid 分数中余弦所占比例，其余为 BM25；1 = 纯余弦，0 = 纯 BM25；不宜高于 0.7 |
 | Cue hybrid 权重 | 0.8 | 自动 cue 的余弦比例；不宜低于 0.7，原因见下 |
-| 规则提示 τ | 0.56 | 规则／习惯摘录的最低余弦分（5.1.14 起可调；规则提示只用余弦） |
+| 规则提示 τ | 0.66 | 规则／习惯摘录的最低余弦分（5.1.14 起可调；规则提示只用余弦；5.1.17 起默认 0.66，此前 0.56——30 分钟重复窗取消后，能拦住规则每轮回来的只剩匹配分，门槛按匹配质量提高） |
 | 规则提示 δ | 0.02 | 与最高分规则的带宽，带宽内的规则一起注入（面板滑条范围 0–0.2；决定一轮带几条；5.1.15 起默认 0.02，5.1.14 为 0.06） |
 
 这些值是当前验证起点，不是所有 session 的永久最优值。Cue 内部还有固定的 0.55 presentation prefilter；Recall 没有 δ。面板保存阈值不应启动 rebuild、provider 或原文写入；保存只写入改动过的值，并即时作用于当前进程。
 
 5.1.8 起 Cue 也走 hybrid。**5.1.12 起 Recall 与 Cue 的权重分开**：Recall `hybridWeight = 0.65`——🐋的 query 通常是一句话：0.65 时 9 个真实目标全部展示、整句排名不变（一条还从第 2 升到第 1），关键词列查询只掉一个名次，而 BM25 的分数下限从 0.50 降到 0.35，关键词式 query 牵出的无关高分命中整体被压低；0.7 以上关键词查询开始掉出展示。若关键词式 query 持续漏召回，把 Recall 权重调回 0.5；Cue `cueHybridWeight = 0.8`。Cue 不能用 0.5 的原因是结构性的：BM25 按每次查询归一化，任何输入的最佳词项命中都恒为 1.0，所以分数下限就是 (1 − w)——w = 0.5 时下限 0.5，无关输入再加一点余弦就能过 τ 0.64。冻结快照（1358 条 Fact，真实 BGE）上 5 条无关输入在 w = 0.5 时 4 条会注入，0.8 时 0 条；10 条相关 query 在 0.5 时 10 条触发，0.8 时 7 条（Cue τ 0.64 下）；τ 提到 0.70 后约 5 条，δ 0.03 再要求第一名领先 0.03；τ 0.70 在现场把一条明显相关的提问卡掉（得分 0.686、领先第二名 0.0397，离 τ 差 0.014），维护者对比后把默认改为 0.68。权重只在 rankBy／cueRankBy 为 hybrid 时生效。5.1.8–5.1.11 迁移出的 overlay 仍是 0.5，在面板把“Cue hybrid 权重”调到 0.8 保存即可，不需重启。
 
-规则提示是另一条链，5.1.14 起它的两个门槛也在面板上。它用**纯余弦**比较用户输入与 `rules.md`／`habits.md` 的逐条规则，注入“分数 ≥ max(τ, 最高分 − δ)”的全部条目，所以 τ 管频率、δ 管条数；它没有权重滑条。维护者本机 237 轮、按当轮完整规则库回放：τ 0.56 时 66% 的轮次触发（0.62：52%，0.66：31%），δ 0.06 时平均每次 4.35 条、66% 带 4 条以上，δ 0.02 时 1.88 条、15%。5.1.15 起 δ 默认 0.02（5.1.14 为 0.06）。规则提示的最高分跟消息长度相关而不是跟话题相关——300 字以上的消息几乎必然过线——所以觉得触发太频繁调 τ，觉得一次带得太多调 δ。规则全文已在上下文时日志记 `full-carrier-present`、不评估。`rule-cue-log.jsonl` 从 5.1.14 起带 `tau`／`delta`，核对当轮实际门槛时看这两个字段；面板保存后下一轮即生效，`mode` 与 `liveSessionIds` 不随面板改变。
+规则提示是另一条链，5.1.14 起它的两个门槛也在面板上。它用**纯余弦**比较用户输入与 `rules.md`／`habits.md` 的逐条规则，注入“分数 ≥ max(τ, 最高分 − δ)”的全部条目，所以 τ 管频率、δ 管条数；它没有权重滑条。维护者本机 237 轮、按当轮完整规则库回放：τ 0.56 时 66% 的轮次触发（0.62：52%，0.66：31%），δ 0.06 时平均每次 4.35 条、66% 带 4 条以上，δ 0.02 时 1.88 条、15%。5.1.15 起 δ 默认 0.02（5.1.14 为 0.06）。规则提示的最高分跟消息长度相关而不是跟话题相关——300 字以上的消息几乎必然过线——所以觉得触发太频繁调 τ，觉得一次带得太多调 δ。规则全文已在上下文时日志记 `full-carrier-present`、不评估。`rule-cue-log.jsonl` 从 5.1.14 起带 `tau`／`delta`，核对当轮实际门槛时看这两个字段；面板保存后下一轮即生效，`mode` 与 `liveSessionIds` 不随面板改变。5.1.17 起 30 分钟重复窗取消：上一轮展示过的规则下一轮只要仍在带宽内就再次展示；同一份日志无窗回放（240 轮）时 τ 0.56 有 67% 的轮次触发、每轮 1.30 条，0.62 为 52%、0.98 条，0.66 为 30%、0.43 条，所以默认值定为 0.66：宁可挡掉一些规则，也不让重复的信息每轮出现，门槛按语义匹配的质量来定。
 
 ---
 
@@ -190,7 +197,7 @@ error / failure
 
 5.1.7 起：Facts 结构错误会带反馈重试，预算复核无效时保留原始 Facts（`fact-budget-review-invalid`），Topic 超限先重试再以 `topic-budget-exceeded` 放行；全部折在内存中验证后一次原子提交，提交前失败时 active `state.json` 字节不变。
 
-详细操作与恢复见《Memory-Rebuild-5.1.16-安全操作与值守指南》。
+详细操作与恢复见《Memory-Rebuild-5.1.17-安全操作与值守指南》。
 
 ---
 
@@ -206,7 +213,7 @@ error / failure
 - Fact 的 `bu-*`、seq／turn 引用；
 - 长 Topic 的 `topic-bundle/v2` 路径；
 - `[规则提示·相关条目]` 与规则／习惯全文 carrier；
-- cue decision 的 `ambiguous-margin`、`recent-duplicate`；
+- cue decision 的 `ambiguous-margin`、`below-tau`、`already-in-context`（最佳命中就是仍在上下文里的那条提示；此时 `keptInContext: true`，提示原地保留、不重注），以及诊断日志里的 `citation-cue-kept`；不再有 `recent-duplicate`（5.1.17 起没有时间窗）；
 - 合法无命中、cue 不注入、related 空候选；
 - 没有 `mood*` 文件，或者它们不再增长（mood 运行路径 5.1.9 已移除；遗留文件按安装指南第八节末尾的清理说明归档）；
 
@@ -217,7 +224,7 @@ error / failure
 - 新物化压缩结果仍写 `[Background N]`；
 - 当前运行新生成 ABCK、TAG 归位、`concept_*`、`memory_repair` 工作流；
 - 用旧 `window` 指导 citation related；
-- 用旧单行摘要、`formatErrors`、`liveBaseId` 指导 5.1.16 rebuild；
+- 用旧单行摘要、`formatErrors`、`liveBaseId` 指导 5.1.17 rebuild；
 - 用 `memory_search` 代替正式 recall 验收；
 - help 文本仍是旧版（纯 cosine、最多 3 条），或短词查询持续漏掉已知记忆而 overlay 仍是 `rankBy: cosine`；
 - 无关输入频繁触发自动注入，而 `cueHybridWeight` 仍是 0.5；

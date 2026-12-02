@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { recallCitationShadow, formatCitationRecall } from './query.mjs';
-import { decideCitationCue, finalizeCitationCueDecision, appendCitationCueDecision, recentCitationUnitIds } from './cue.mjs';
+import { decideCitationCue, finalizeCitationCueDecision, appendCitationCueDecision, visibleCitationCues } from './cue.mjs';
 import { relatedCitationShadow } from './related.mjs';
 import { citationThresholds } from './settings.mjs';
 import { correctCitationShadow } from './correction.mjs';
@@ -75,7 +75,7 @@ export function createCitationShadowRuntime({ home, config = {}, embedder, readS
         root, sessionId: String(args.sessionId), forgottenId: args.forgottenId, embedder,
       });
     },
-    async recordCue({ sessionId, query, cutoff, liveInjection = false }) {
+    async recordCue({ sessionId, query, cutoff, liveInjection = false, visibleCueTexts = [] }) {
       if (!available(sessionId) || !String(query ?? '').trim() || !Number.isInteger(cutoff)) return null;
       const root = citationRootFor(home, sessionId);
       const live = liveInjection === true;
@@ -92,7 +92,7 @@ export function createCitationShadowRuntime({ home, config = {}, embedder, readS
           recall, query,
           enabled: settings.cueEnabled !== false,
           calibration: settings.calibration ?? { status: 'un-calibrated' },
-          recentUnitIds: recentCitationUnitIds(root, Date.now(), settings.historyWindowMs ?? 1_800_000, { injectedOnly: live }),
+          visibleCues: visibleCitationCues(root, visibleCueTexts),
           cueMaxHits: settings.cueMaxHits === 2 ? 2 : 1,
         });
       } catch (error) {

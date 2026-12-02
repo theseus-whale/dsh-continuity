@@ -964,3 +964,105 @@ test('memory_restore tool enforces the two-step schema and forwards only the cur
   assert.equal(calls.length, 2);
   assert.deepEqual(tool.parameters.required, ['action']);
 });
+
+// 5.1.17, the missed-fold report: a finished rebuild was resumed after a Fact had been forgotten.
+const productionEmbedder = async text => String(text).includes('香蕉') ? [1, 0] : [0, 1];
+/** The production provider with fold `gateAt`'s generation held open; `onReach` fires when it starts. */
+function gatedProvider(requests, { gate = null, gateAt = 2, onReach = () => {} } = {}) {
+  const base = productionProvider(requests);
+  let generations = 0;
+  return async request => {
+    if (request.prompt.startsWith('任务：从本折原文提取可溯源 Facts')) {
+      generations += 1;
+      if (generations === gateAt && gate) { onReach(); await gate; }
+    }
+    return base(request);
+  };
+}
+const threeFoldEvents = () => [
+  ...rebuildEvents(),
+  message(6, 'user', '苹果噪声'), message(7, 'assistant', '已记录'),
+  message(8, 'user', '香蕉方案'), message(9, 'assistant', '已记录'),
+  { seq: 10, type: 'compaction/summary', data: { compactionId: 'fold-2', from: 6, to: 9 } },
+  message(11, 'user', '苹果噪声'), message(12, 'assistant', '已记录'),
+  message(13, 'user', '香蕉方案'), message(14, 'assistant', '已记录'),
+  { seq: 15, type: 'compaction/summary', data: { compactionId: 'fold-3', from: 11, to: 14 } },
+];
+
+test('5.1.17 report: resume on a finished job after a Fact was forgotten neither reruns nor fails it', async () => {
+  const home = path.resolve('.test-temp', 'forget-resume-finished');
+  fs.rmSync(home, { recursive: true, force: true });
+  const first = service(home, [], productionEmbedder);
+  const started = await first.start('s1');
+  const complete = await first.wait(started.jobId);
+  assert.ok(['complete', 'complete-with-review'].includes(complete.status));
+  const root = path.join(home, 'sessions', 's1', 'turn-ping', 'citation-shadow');
+  const target = readCitationShadow(root).folds[0].units.find(item => item.text.includes('苹果噪声'));
+  await forgetFact(root, target.unitId);
+  const stateBefore = fs.readFileSync(path.join(root, 'state.json'));
+  const requests = [];
+  const again = service(home, requests, productionEmbedder);
+  // Until 5.1.16 this relaunched the finished job: the walk accepted the staged fold under a key
+  // without the forgotten digest, the run rejected it under the key with it, and the job ended
+  // "citation staging missing".
+  const resumed = await again.start('s1', { resume: true, jobId: started.jobId });
+  assert.equal(resumed.status, complete.status);
+  assert.equal(resumed.resumed, false);
+  assert.match(resumed.hint, /nothing to resume/);
+  assert.match(resumed.hint, /action catchup/);
+  assert.equal(requests.length, 0);
+  assert.deepEqual(fs.readFileSync(path.join(root, 'state.json')), stateBefore);
+  const saved = JSON.parse(fs.readFileSync(path.join(root, 'citation-rebuild-jobs', started.jobId, 'job.json'), 'utf8'));
+  assert.equal(saved.status, complete.status);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test('5.1.17 report: a staged fold made stale by a later forget is regenerated on resume, not "staging missing"', async () => {
+  const home = path.resolve('.test-temp', 'forget-resume-stale-staging');
+  fs.rmSync(home, { recursive: true, force: true });
+  const events = threeFoldEvents();
+  const make = provider => createHostRebuildService({
+    home, sessionQuery: { readSession: async () => ({ events }) }, provider, embedder: productionEmbedder,
+    citationShadow: { enabled: true, embedding },
+  });
+  // Job 1 completes and leaves a citation state.
+  const firstService = make(gatedProvider([]));
+  const first = await firstService.start('s1');
+  const firstDone = await firstService.wait(first.jobId);
+  assert.ok(['complete', 'complete-with-review'].includes(firstDone.status), firstDone.error);
+  // Job 2 stages fold-1 and fold-2, then is cancelled before fold-3.
+  let release = null;
+  let reach = null;
+  const gate = new Promise(resolve => { release = resolve; });
+  const reached = new Promise(resolve => { reach = resolve; });
+  const second = make(gatedProvider([], { gate, onReach: reach }));
+  const secondJob = await second.start('s1');
+  await reached;
+  await second.cancel('s1', secondJob.jobId);
+  release();
+  const cancelled = await second.wait(secondJob.jobId);
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(cancelled.completedFolds, 2);
+  // A Fact of fold-1 is forgotten on the completed state, which changes fold-1's cache identity.
+  const root = path.join(home, 'sessions', 's1', 'turn-ping', 'citation-shadow');
+  const target = readCitationShadow(root).folds.find(fold => fold.foldId === 'fold-1').units.find(item => item.text.includes('苹果噪声'));
+  await forgetFact(root, target.unitId);
+  const requests = [];
+  const third = make(gatedProvider(requests));
+  const resumed = await third.start('s1', { resume: true, jobId: secondJob.jobId });
+  assert.equal(resumed.completedFolds, 0, 'the walk and the run now judge the staging by the same key');
+  const complete = await third.wait(resumed.jobId);
+  assert.ok(['complete', 'complete-with-review'].includes(complete.status), complete.error);
+  assert.equal(complete.error, null);
+  assert.equal(complete.completedFolds, 3);
+  const generations = requests.filter(request => request.prompt.startsWith('任务：从本折原文提取可溯源 Facts')).length;
+  const mappings = requests.filter(request => request.prompt.startsWith('任务：将重建结果映射到本折此前已经遗忘的记忆')).length;
+  // fold-1 generated again and mapped; fold-2 reused from staging; fold-3 generated for the first time.
+  assert.equal(generations, 2);
+  assert.equal(mappings, 1);
+  const final = readCitationShadow(root);
+  assert.deepEqual(final.folds.map(fold => fold.foldId), ['fold-1', 'fold-2', 'fold-3']);
+  assert.equal(final.folds[0].units.find(item => item.text.includes('苹果噪声')).forgotten, true);
+  assert.equal(final.folds[1].units.some(item => item.forgotten === true), false);
+  fs.rmSync(home, { recursive: true, force: true });
+});

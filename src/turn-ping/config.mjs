@@ -55,7 +55,6 @@ export const DEFAULT_CONFIG = Object.freeze({
     tau: 0.55,
     delta: 0.04,
     noveltyThreshold: 0.75,
-    historyWindowMs: 1_800_000,
   }),
   raw: Object.freeze({
     maxReadsPerAnswer: 2,

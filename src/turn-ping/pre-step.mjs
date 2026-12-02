@@ -9,7 +9,7 @@ import { createBgeEmbedder } from './host-adapters.mjs';
 import { findRulesCarrierSeqs, planRulesLifecycle, rulesCarrierSignature } from '../rules-lifecycle.mjs';
 import { citationCueBeforeAnswer } from '../citation/registry.mjs';
 import {
-  appendRuleCueLog, isRuleCueMessage, markRuleCueHistory, parseRuleBlocks, readRuleCueConfig, recentRuleCueIds,
+  appendRuleCueLog, isRuleCueMessage, parseRuleBlocks, readRuleCueConfig,
   retiredRuleCueMessage, ruleCueMessage, scoreRuleBlocks, selectNovelRuleHits, stripRuleCueTransportEnvelope,
 } from '../rule-cue.mjs';
 
@@ -100,17 +100,16 @@ export function installTurnPingPreStep({ ctx, config = {}, beforeAnswer, context
       // Re-read the gates every turn: the panel may have saved new τ/δ since install.
       // mode and liveSessionIds stay install-time values; the panel cannot flip them.
       const gates = readRuleCueConfig(config);
+      // Relevance alone: a rule shown on an earlier turn is not held back, because that cue lived
+      // one turn and is gone. tau decides how often this fires (see DEFAULT_RULE_CUE).
       const { top, threshold, candidates } = scoreRuleBlocks(cached.blocks, queryVector, gates);
-      const recent = recentRuleCueIds(root, Date.now(), gates.historyWindowMs);
-      const fresh = candidates.filter(hit => !recent.has(hit.id));
-      const selected = selectNovelRuleHits(fresh, [], gates.noveltyThreshold);
-      if (selected.length) markRuleCueHistory(root, selected.map(hit => hit.id));
+      const selected = selectNovelRuleHits(candidates, [], gates.noveltyThreshold);
       const injected = liveInjection === true && selected.length > 0;
       appendRuleCueLog(root, {
         sessionId: session.id, fullInjected: false, top, threshold, tau: gates.tau, delta: gates.delta, queryText: text, querySha256: sha256(text), sourceKind,
         candidates: candidates.map(hit => ({ id: hit.id, section: hit.section, score: hit.score, text: hit.text })),
         selected: selected.map(hit => ({ id: hit.id, section: hit.section, score: hit.score, text: hit.text })),
-        recentRuleIds: [...recent], injected, shadow: !injected,
+        injected, shadow: !injected,
       });
       return { selected, fullInjected: false, liveInjection: injected };
     } catch (error) {
@@ -161,21 +160,30 @@ export function installTurnPingPreStep({ ctx, config = {}, beforeAnswer, context
       const citationLiveInjection = citationLiveSelected && config.boundaries?.allowLiveInjection === true;
       let citationDecision = null;
       if (citationInfo.text && Number.isInteger(citationCutoff)) {
-        if (citationLiveSelected) {
+        // A cue still on the surface is context, not history. The decision sees it: when the best
+        // hit is that same memory, the cue stays where it is and nothing is injected. Only a turn
+        // that selects something else, or nothing, retires it. No time window is involved.
+        const visibleCues = citationLiveSelected ? pingSeqs(session) : [];
+        citationDecision = await citationCueBeforeAnswer({
+          sessionId: String(session?.id ?? ''), query: citationInfo.text, cutoff: citationCutoff,
+          liveInjection: citationLiveInjection,
+          visibleCueTexts: visibleCues.map(item => item.text),
+        });
+        if (citationDecision?.keptInContext === true && citationLiveInjection === true) {
+          // Kept only while live delivery is allowed; with the boundary off it is retired as before.
+          if (visibleCues.length > 0) debug({ kind: 'citation-cue-kept', sessionId: session?.id ?? null, keptSeqs: visibleCues.map(item => item.seq) });
+        } else if (citationLiveSelected) {
           const retired = clearPings(session, { kind: 'citation-cue-ttl' });
           decision.messages = (decision.messages ?? []).filter(message => !isMemoryCueMessage(message));
           if (retired.length > 0) debug({ kind: 'citation-cue-ttl', sessionId: session?.id ?? null, retiredSeqs: retired.map(item => item.seq) });
         }
-        citationDecision = await citationCueBeforeAnswer({
-          sessionId: String(session?.id ?? ''), query: citationInfo.text, cutoff: citationCutoff,
-          liveInjection: citationLiveInjection,
-        });
         if (citationDecision?.injected === true && typeof citationDecision.injectionText === 'string') {
           decision.messages = [...(decision.messages ?? []), memoryCueMessage(citationDecision.injectionText)];
         }
         debug({
           kind: 'citation-shadow-cue', recorded: Boolean(citationDecision),
           wouldInject: citationDecision?.wouldInject === true,
+          keptInContext: citationDecision?.keptInContext === true,
           injected: citationDecision?.injected === true,
           injectionMode: citationDecision?.injectionMode ?? null,
           originalCount, returnedCount: decision.messages?.length ?? 0,
@@ -257,6 +265,12 @@ export function installTurnPingPreStep({ ctx, config = {}, beforeAnswer, context
         pingBytes: result?.ping?.bytes ?? null,
         pingSha256: result?.ping?.text ? sha256(result.ping.text) : null,
       });
+      // The best memory is already in the context: keep the cue that carries it. Showing the
+      // runner-up instead would only swap the two cues on alternate turns.
+      if (result?.enabled && result?.withheldTop === true) {
+        debug({ kind: 'return', originalCount, returnedCount: decision.messages?.length ?? 0, appended: false, ttl: 'kept', visibleMemoryIds: visibleMemoryIds.size, H: result.H ?? null });
+        return decision;
+      }
       if (!result?.enabled || !result.ping?.text) {
         const cleared = clearPings(session, { kind: 'ttl-clear' });
         debug({ kind: 'return', originalCount, returnedCount: originalCount, appended: false, ttl: 'clear', clearedPings: cleared.map((item) => item.seq), previousPingSeq: cleared[0]?.seq ?? null });

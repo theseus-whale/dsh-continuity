@@ -36,7 +36,8 @@ memory_rebuild({ action: "status" })
 - `interrupted`：先查明重启原因与版本兼容性；只有决定继续时才用同一 jobId resume 一次。
 - `failed`：读取 error、failure 和 attempts，先处理根因，不直接续跑。
 - `cancelled`：用户仍要求完整重建时，从 probe 正常进入新任务。
-- `complete / complete-with-review`：做终态验收；只有明确要求重新全量重建时才新建任务。
+- `complete / complete-with-review`：做终态验收；只有明确要求重新全量重建时才新建任务。对已完成任务调用 `resume` 只会原样返回该状态（`resumed: false`），不会重跑。
+- 终态之后压实过、但 citation state 没有新增折：先 `memory_rebuild({ action: "catchup" })`。它只用压实事件里已存的摘要和本地 embedding 补折，不调 provider、不改已有折，并按原因列出跳过的标记（`already-present` / `no-range` / `no-raw-text` / `empty-summary`）。同一 session 有任务在跑时它会拒绝。
 - `incompatible-job`：禁止强续，禁止编辑 job.json。
 - `not-authorized`：修正当前 session allowlist 并冷启动，不得 start。
 

@@ -6,9 +6,19 @@ export const RULE_CUE_SOURCE = 'rule-cue';
 export const RULE_CUE_RETIRED_SOURCE = 'rule-cue-retired';
 
 export const DEFAULT_RULE_CUE = Object.freeze({
-  mode: 'shadow', tau: 0.56, delta: 0.02, noveltyThreshold: 0.75, historyWindowMs: 1_800_000,
+  mode: 'shadow', tau: 0.66, delta: 0.02, noveltyThreshold: 0.75,
   liveSessionIds: Object.freeze([]),
 });
+// tau 0.66 from 5.1.17 (0.56 before). A rule is no longer held back for 30 minutes after it was
+// shown: whether it applies to this turn is all that matters, because a Rule Cue lives one turn.
+// Without the window, the only thing keeping a rule from coming back every turn is how well it
+// matches the turn, so the bar is raised with it: losing some rules is accepted, repeated
+// information coming back every turn is not. On the maintainer's log (240 turns, delta 0.02)
+// removing the window alone raises the trigger rate from 34% to 67% of turns and 0.63 to 1.30
+// rules per turn; at tau 0.62 it is 52% and 0.98, at tau 0.66 it is 30% and 0.43, with 1.7% of
+// turns carrying four or more rules. The installer moves an overlay's ruleCue.tau to 0.66 while it
+// still says 0.56 (the default until 5.1.16) or 0.62 (the value the maintainer ran in the panel
+// before this release); any other value is kept.
 // delta is the band width below the best rule. 5.1.14 shipped 0.06, which on the maintainer's log
 // (237 turns, full rule corpus) injected 4.35 rules per trigger with 66% carrying four or more;
 // 0.02 gives 1.88 and 15%. An overlay that already names ruleCue.delta keeps its value.
@@ -20,7 +30,7 @@ export function readRuleCueConfig(config = {}) {
     tau: Number.isFinite(value.tau) && value.tau >= 0 && value.tau <= 1 ? value.tau : DEFAULT_RULE_CUE.tau,
     delta: Number.isFinite(value.delta) && value.delta >= 0 && value.delta <= 1 ? value.delta : DEFAULT_RULE_CUE.delta,
     noveltyThreshold: Number.isFinite(value.noveltyThreshold) && value.noveltyThreshold > 0 && value.noveltyThreshold <= 1 ? value.noveltyThreshold : DEFAULT_RULE_CUE.noveltyThreshold,
-    historyWindowMs: Number.isFinite(value.historyWindowMs) && value.historyWindowMs >= 0 ? value.historyWindowMs : DEFAULT_RULE_CUE.historyWindowMs,
+    // ruleCue.historyWindowMs (the repeat window until 5.1.16) is accepted and ignored.
     liveSessionIds: Array.isArray(value.liveSessionIds) ? [...new Set(value.liveSessionIds.filter(id => typeof id === 'string'))] : [],
     embeddingModel: typeof value.embeddingModel === 'string' ? value.embeddingModel : null,
   };
@@ -119,31 +129,6 @@ export function scoreRuleBlocks(blocks, queryVector, config = DEFAULT_RULE_CUE) 
   const top = candidates[0]?.score ?? 0;
   const threshold = Math.max(config.tau, top - config.delta);
   return { top, threshold, candidates: candidates.filter(row => row.score >= threshold) };
-}
-
-function historyFile(root) { return path.join(root, 'rule-cue-history.json'); }
-function readHistory(root) {
-  const file = historyFile(root);
-  if (!fs.existsSync(file)) return [];
-  try {
-    const row = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-    return Array.isArray(row?.entries) ? row.entries.filter(entry => typeof entry.ruleId === 'string' && Number.isFinite(entry.injectedAt)) : [];
-  } catch { return []; }
-}
-
-export function recentRuleCueIds(root, now = Date.now(), windowMs = DEFAULT_RULE_CUE.historyWindowMs) {
-  return new Set(readHistory(root).filter(entry => now - entry.injectedAt <= windowMs).map(entry => entry.ruleId));
-}
-
-export function markRuleCueHistory(root, ids, now = Date.now()) {
-  const byId = new Map(readHistory(root).map(entry => [entry.ruleId, entry]));
-  for (const id of ids) byId.set(id, { ruleId: id, injectedAt: now });
-  const entries = [...byId.values()].sort((left, right) => left.injectedAt - right.injectedAt).slice(-500);
-  fs.mkdirSync(root, { recursive: true });
-  const file = historyFile(root);
-  const temporary = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify({ entries }, null, 2)}\n`, 'utf8');
-  fs.renameSync(temporary, file);
 }
 
 export function appendRuleCueLog(root, row) {

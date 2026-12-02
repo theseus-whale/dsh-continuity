@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { selectTemporalHits, buildCitationPresentation, CITATION_TOPIC_INLINE_LIMIT } from '../src/citation/presentation.mjs';
-import { decideCitationCue, appendCitationCueDecision, recentCitationUnitIds } from '../src/citation/cue.mjs';
+import { decideCitationCue, finalizeCitationCueDecision, appendCitationCueDecision, visibleCitationCues } from '../src/citation/cue.mjs';
 import { observeCitationFoldSummary } from '../src/citation/observe.mjs';
 import { rankCitationRelatedCandidates } from '../src/citation/related.mjs';
 import { readCitationShadow } from '../src/citation/store.mjs';
@@ -66,27 +66,101 @@ test('cue exposes Topic metadata and the same match kind as its presentation', (
   assert.equal(CITATION_TOPIC_INLINE_LIMIT, 1500);
 });
 
-test('Topic duplicate detection uses topicKey when unitId is null', () => {
+test('a Topic cue still in the context withholds the same Topic; identity comes from the text or the decision log', () => {
   const root = path.resolve('.test-temp', 'topic-duplicate');
   fs.rmSync(root, { recursive: true, force: true });
   const topic = {
     topicKey: 'b1', foldId: 'f1', foldFrom: 10, foldTo: 20, score: 0.9,
     text: 'Activity: 跑团。', members: [unit('u1', 0.9, 11, '发现脚印', 'b1')],
   };
-  const first = decideCitationCue({
-    recall: { status: 'ok', matchKind: 'topic', rankedTopicCandidates: [topic] },
-    calibration: { status: 'ready', tau: 0.5, delta: 0.1 },
-  });
+  const recall = { status: 'ok', matchKind: 'topic', rankedTopicCandidates: [topic] };
+  const first = finalizeCitationCueDecision(decideCitationCue({
+    recall, calibration: { status: 'ready', tau: 0.5, delta: 0.1 },
+  }), { live: true });
+  assert.equal(first.injected, true);
+  assert.deepEqual(first.presented, [{ kind: 'topic', topicKey: 'b1', unitId: null }]);
   appendCitationCueDecision(root, first);
-  const recent = recentCitationUnitIds(root);
-  assert.equal(recent.has('b1'), true);
+  const shown = (dir, texts) => {
+    const cues = visibleCitationCues(dir, texts);
+    return { facts: [...cues.facts], topics: [...cues.topics] };
+  };
+  // Nothing on the surface: nothing is withheld, whatever was injected before.
+  assert.deepEqual(shown(root, []), { facts: [], topics: [] });
+  assert.deepEqual(shown(root, ['无关的提示']), { facts: [], topics: [] });
+  // The injected text itself: the decision log gives the identity even without a TopicKey line.
+  assert.deepEqual(shown(root, [first.injectionText]), { facts: [], topics: ['b1'] });
+  // A Topic cue whose log row is gone still carries its TopicKey.
+  assert.deepEqual(shown(path.join(root, 'no-log'), ['[Topic Match]\nTopicKey: b1\nActivity: 跑团。']), { facts: [], topics: ['b1'] });
+  // A Fact cue carries its parent's TopicKey, but it was not a Topic hit: its text alone names nothing.
+  assert.deepEqual(shown(path.join(root, 'no-log'), ['[Fact Match 1]\nTopicKey: b1\n[Topic]\nActivity: 跑团。\n发现脚印 [seq 11-11｜turn-000011]']), { facts: [], topics: [] });
+  const visible = visibleCitationCues(root, [first.injectionText]);
   const second = decideCitationCue({
-    recall: { status: 'ok', matchKind: 'topic', rankedTopicCandidates: [topic] },
-    calibration: { status: 'ready', tau: 0.5, delta: 0.1 },
-    recentUnitIds: new Set(['b1']),
+    recall, calibration: { status: 'ready', tau: 0.5, delta: 0.1 },
+    visibleCues: visible,
   });
   assert.equal(second.wouldInject, false);
-  assert.equal(second.reasons.includes('recent-duplicate'), true);
+  assert.deepEqual(second.reasons, ['already-in-context']);
+  assert.equal(second.keptInContext, true);
+  // The same Topic below Cue τ: the cue in the context is stale and is not kept.
+  const stale = decideCitationCue({
+    recall, calibration: { status: 'ready', tau: 0.95, delta: 0.1 },
+    visibleCues: visible,
+  });
+  assert.deepEqual(stale.reasons, ['below-tau', 'already-in-context']);
+  assert.equal(stale.keptInContext, false);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('identity follows the kind of hit: the same Fact is withheld by a Fact cue, the same Topic by a Topic cue', () => {
+  const root = path.resolve('.test-temp', 'fact-duplicate');
+  fs.rmSync(root, { recursive: true, force: true });
+  const topicOf = key => ({ topicKey: key, foldId: 'f1', foldFrom: 10, foldTo: 20, score: 0.9, text: 'Activity: 跑团。', members: [unit('u1', 0.9, 11, '发现脚印', key)] });
+  const factRecall = (...rows) => ({ status: 'ok', matchKind: 'fact', rankedCandidates: rows });
+  const topicRecall = topic => ({ status: 'ok', matchKind: 'topic', rankedTopicCandidates: [topic] });
+  const calibration = { status: 'ready', tau: 0.5, delta: 0.1 };
+  const live = decision => finalizeCitationCueDecision(decision, { live: true });
+  // A Fact cue for u1 under Topic b1 was injected and is still on the surface.
+  const first = live(decideCitationCue({
+    recall: factRecall(unit('u1', 0.9, 11, '发现脚印', 'b1'), unit('u2', 0.7, 12, '追踪', 'b1')),
+    calibration,
+  }));
+  assert.equal(first.injected, true);
+  appendCitationCueDecision(root, first);
+  const visible = visibleCitationCues(root, [first.injectionText]);
+  assert.deepEqual({ facts: [...visible.facts], topics: [...visible.topics] }, { facts: ['u1'], topics: [] });
+  // The same Fact again: withheld, the cue stays.
+  const same = decideCitationCue({ recall: factRecall(unit('u1', 0.9, 11, '发现脚印', 'b1')), calibration, visibleCues: visible });
+  assert.deepEqual(same.reasons, ['already-in-context']);
+  assert.equal(same.keptInContext, true);
+  assert.deepEqual(same.presented, [{ kind: 'fact', topicKey: 'b1', unitId: 'u1' }]);
+  // Another Fact of the same Topic: it was never shown, so it replaces the cue.
+  const sibling = decideCitationCue({ recall: factRecall(unit('u2', 0.9, 12, '追踪', 'b1')), calibration, visibleCues: visible });
+  assert.deepEqual(sibling.reasons, []);
+  assert.equal(sibling.wouldInject, true);
+  // The parent Topic as a Topic hit: the Fact cue did not present it as a Topic hit.
+  const parent = decideCitationCue({ recall: topicRecall(topicOf('b1')), calibration, visibleCues: visible });
+  assert.deepEqual(parent.reasons, []);
+  assert.equal(parent.wouldInject, true);
+
+  // A Topic cue for b1 lists its member Facts; that does not count as having shown u2 as a Fact hit.
+  const topicCue = live(decideCitationCue({ recall: topicRecall({ ...topicOf('b1'), members: [unit('u2', 0.9, 12, '追踪', 'b1')] }), calibration }));
+  assert.equal(topicCue.injected, true);
+  appendCitationCueDecision(root, topicCue);
+  const topicVisible = visibleCitationCues(root, [topicCue.injectionText]);
+  assert.deepEqual({ facts: [...topicVisible.facts], topics: [...topicVisible.topics] }, { facts: [], topics: ['b1'] });
+  assert.deepEqual(decideCitationCue({ recall: topicRecall(topicOf('b1')), calibration, visibleCues: topicVisible }).reasons, ['already-in-context']);
+  assert.deepEqual(decideCitationCue({ recall: factRecall(unit('u2', 0.9, 12, '追踪', 'b1')), calibration, visibleCues: topicVisible }).reasons, []);
+  // Both cues on the surface: either identity withholds its own kind.
+  const both = visibleCitationCues(root, [first.injectionText, topicCue.injectionText]);
+  assert.deepEqual({ facts: [...both.facts], topics: [...both.topics] }, { facts: ['u1'], topics: ['b1'] });
+  // A row from before the `presented` field names only its best hit.
+  fs.appendFileSync(path.join(root, 'cue-decisions.jsonl'), `${JSON.stringify({
+    schemaVersion: 'citation-cue-decision/v1', matchKind: 'fact', injected: true, injectionMode: 'live', injectionText: '旧提示',
+    candidate: { topicKey: 'b9', unitId: 'u9' }, reasons: [],
+  })}\n`);
+  const legacy = visibleCitationCues(root, ['旧提示']);
+  assert.deepEqual({ facts: [...legacy.facts], topics: [...legacy.topics] }, { facts: ['u9'], topics: [] });
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 test('fact presentation keeps the parent Topic and preserves legacy topic headers', () => {

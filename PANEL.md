@@ -12,7 +12,8 @@ controls for Recall τ (minimum score for the best manual-recall candidate), Cue
 top1-minus-top2 margin; slider track 0–0.2, step 0.005), Recall hybrid w (cosine
 share of the manual-recall hybrid score, default 0.65), Cue hybrid w (cosine
 share of the automatic-cue hybrid score, default 0.8), Rule cue τ (minimum cosine
-between the user turn and a rules/habits block, default 0.56), and Rule cue δ
+between the user turn and a rules/habits block, default 0.66 since 5.1.17, 0.56
+before), and Rule cue δ
 (band width below the best rule; every rule within δ of the top is injected
 together; slider track 0–0.2, step 0.005; default 0.02 since 5.1.15, 0.06 in 5.1.14). Recall has no δ control.
 Cue's internal 0.55 presentation prefilter is fixed and does not follow Recall τ.
@@ -67,6 +68,16 @@ omits the custom `help` field, the same text is recovered from the standardized
 catalog is intentionally empty rather than displaying stale placeholder tools.
 Every listed tool also accepts `action="help"` and returns the same help text
 without reading a session, calling a provider/embedder, or writing state.
+
+The catalog cannot list a tool the preset does not register. From 5.0.0 to
+5.1.16 `session_log` was registered only under `legacyAbcK: true`, so a stock
+install never showed it; from 5.1.17 it is registered unconditionally and its
+row — keyword search over the session's own raw text — appears with the other
+Continuity tools, as does `memory_settings` (5.1.17), the session's own view of
+the switches and its allowlist entry. The catalog lists thirteen tools on a
+stock 5.1.17 install once each has been observed. The six legacy tools (`continuity`, `recall`, `recall_exact`,
+`memory_repair`, `concept_trial`, `concept_propose`) stay unregistered in the
+shipped preset and therefore stay out of the catalog.
 
 ## Session-local history stays out of the global panel
 

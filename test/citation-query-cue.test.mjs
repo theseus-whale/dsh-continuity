@@ -43,7 +43,7 @@ test('recall output shows the top hit with its reference and prints the ranked l
   const withList = formatCitationRecall(result, { elapsedMs: 420, showMatches: true });
   assert.match(withList, /候选排名（最多 10 条/);
   assert.match(withList, /^2\.  score=[\d.]+｜cosine=[\d.]+｜bm25=[\d.]+｜3-4\/turn-000001｜香蕉状态仍待验收。$/m);
-  assert.match(output, /Tools: memory_rebuild, memory_recall, memory_related, read_seq_range, memory_correction, memory_forget, memory_restore/);
+  assert.match(output, /Tools: memory_rebuild, memory_recall, memory_related, read_seq_range, session_log, memory_correction, memory_forget, memory_restore/);
   assert.match(output, /action="help"/);
   assert.doesNotMatch(output, /wrong-hit repair|triggering user\/recall query|memory_recall=semantic/);
 });

@@ -148,7 +148,7 @@ test('settings route saves, applies live, and rejects invalid writes without tou
   assert.equal(get.status, 200);
   assert.deepEqual(JSON.parse(get.body).values, {
     recallTau: 0.55, cueTau: 0.64, cueDelta: 0.02, hybridWeight: 0.65, cueHybridWeight: 0.8,
-    ruleCueTau: 0.56, ruleCueDelta: 0.02,
+    ruleCueTau: 0.66, ruleCueDelta: 0.02,
   });
 
   const post = mockResponse();
@@ -304,13 +304,14 @@ test('Rule Cue gates save to the top-level ruleCue object, apply live, and drive
   const get = mockResponse();
   await handler(mockRequest('GET'), get);
   const shown = JSON.parse(get.body);
-  assert.equal(shown.values.ruleCueTau, 0.56);
+  // 5.1.17: the Rule Cue τ default is 0.66 (0.56 before), the counterpart of removing the repeat window.
+  assert.equal(shown.values.ruleCueTau, 0.66);
   // 5.1.15: the band width default moved from 0.06 to 0.02.
   assert.equal(shown.values.ruleCueDelta, 0.02);
-  assert.equal(shown.savedValues.ruleCueTau, 0.56);
+  assert.equal(shown.savedValues.ruleCueTau, 0.66);
   assert.deepEqual(configThresholds(initial).ruleCueDelta, 0.02);
 
-  // Cosines against the query: 1.0, 0.95, 0.70. The default band is max(0.56, 1 - 0.02) = 0.98,
+  // Cosines against the query: 1.0, 0.95, 0.70. The default band is max(0.66, 1 - 0.02) = 0.98,
   // so only the best rule rides along; an overlay that names a wider delta keeps it.
   const blocks = [
     { id: 'R1.1', vector: [1, 0] },

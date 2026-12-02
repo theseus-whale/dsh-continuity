@@ -42,6 +42,98 @@ function addLiveIds(target, sessionId) {
   else if (Array.isArray(target.sessionIds)) target.sessionIds = [...new Set([...target.sessionIds, sessionId])];
 }
 
+function removeLiveIds(target, sessionId) {
+  if (!target) return;
+  if (target.sessionIds instanceof Set) target.sessionIds.delete(sessionId);
+  else if (Array.isArray(target.sessionIds)) target.sessionIds = target.sessionIds.filter(id => String(id) !== sessionId);
+}
+
+/**
+ * What the two overlays say about one session. File names only, and never another session's id:
+ * this feeds the agent-facing memory_settings tool.
+ */
+export function readSessionAllowlist({ home, turnPingLocalConfig, unifiedFoldLocalConfig, sessionId }) {
+  const id = String(sessionId ?? '');
+  const inspect = (label, localConfig) => {
+    const file = overlayFile(home, localConfig);
+    if (!file) return { overlay: label, file: null, status: 'not-configured' };
+    const base = { overlay: label, file: path.basename(file) };
+    if (!fs.existsSync(file)) return { ...base, status: 'missing' };
+    let value;
+    try { value = JSON.parse(fs.readFileSync(file, 'utf8')); }
+    catch (error) { return { ...base, status: 'unreadable', error: String(error?.message ?? error) }; }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return { ...base, status: 'unreadable', error: `${label}: local config must be a JSON object` };
+    if (value.enabled !== true) return { ...base, status: 'disabled' };
+    if (value.sessionIds !== undefined && !Array.isArray(value.sessionIds)) return { ...base, status: 'unreadable', error: `${label}: sessionIds must be an array` };
+    const ids = [...new Set((value.sessionIds ?? []).map(String).filter(item => item.length > 0))];
+    return {
+      ...base,
+      status: value.autoEnroll === false ? 'enabled-auto-enroll-off' : 'enabled',
+      listed: ids.includes(id),
+      sessionCount: ids.length,
+    };
+  };
+  return {
+    memory: inspect('memory-resonance', turnPingLocalConfig),
+    unifiedFold: inspect('unified-fold', unifiedFoldLocalConfig),
+  };
+}
+
+/**
+ * The counterpart of enrollContinuitySession for a session that leaves on its own: the same two
+ * overlays, the same atomic pair, only this session's own entry. It never empties a list — an
+ * empty memory-resonance sessionIds admits every session — so the last listed session stays.
+ */
+export function releaseContinuitySession({
+  sessionId,
+  home,
+  turnPingLocalConfig,
+  unifiedFoldLocalConfig,
+  turnPing = null,
+  unifiedFold = null,
+  allowedSessions = null,
+  overlayWriter = writeOverlay,
+}) {
+  const id = String(sessionId ?? '').trim();
+  if (!id) throw new Error('continuity release: sessionId required');
+  const memoryFile = overlayFile(home, turnPingLocalConfig);
+  const foldFile = overlayFile(home, unifiedFoldLocalConfig);
+  const memory = readOverlay(memoryFile, 'memory-resonance');
+  const fold = readOverlay(foldFile, 'unified-fold');
+  const listed = [
+    ['memory-resonance', memoryFile, memory],
+    ['unified-fold', foldFile, fold],
+  ].filter(([, file, overlay]) => file && overlay.enabled && overlay.sessionIds.includes(id));
+  if (listed.length === 0) return { status: 'not-listed', sessionId: id, changedFiles: [] };
+  const last = listed.filter(([, , overlay]) => overlay.sessionIds.length === 1).map(([label]) => label);
+  if (last.length > 0) {
+    throw new Error(`continuity release refused: this session is the last one in the ${last.join(' and ')} allowlist, and an empty list admits every session; remove it by editing the overlay`);
+  }
+  const next = listed.map(([, file, overlay]) => [file, {
+    ...overlay.value, sessionIds: overlay.sessionIds.filter(item => item !== id),
+  }]);
+  try {
+    for (const [file, value] of next) overlayWriter(file, value);
+  } catch (error) {
+    const rollbackErrors = [];
+    for (const [, file, overlay] of listed) {
+      try { atomicWrite(file, `${JSON.stringify(overlay.value, null, 2)}\n`); }
+      catch (rollbackError) { rollbackErrors.push(String(rollbackError?.message ?? rollbackError)); }
+    }
+    throw new Error(`continuity release failed: ${String(error?.message ?? error)}; rollbackErrors=${rollbackErrors.join('|') || 'none'}`);
+  }
+  removeLiveIds(turnPing, id);
+  removeLiveIds(unifiedFold, id);
+  if (allowedSessions instanceof Set) allowedSessions.delete(id);
+  return {
+    status: 'released',
+    sessionId: id,
+    changedFiles: listed.map(([, file]) => file),
+    memoryIds: (memory.enabled ? memory.sessionIds : []).filter(item => item !== id),
+    foldIds: (fold.enabled ? fold.sessionIds : []).filter(item => item !== id),
+  };
+}
+
 export function enrollContinuitySession({
   sessionId,
   home,

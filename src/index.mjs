@@ -40,6 +40,7 @@ import { buildBCPanelState } from './memory/bc-panel-state.mjs';
 import { isPersonaEnabled, resolvePersona, sessionFile } from './memory/persona.mjs';
 import { installSessionGuard } from './session-guard.mjs';
 import { selectContinuityWithEnrollment } from './session-enrollment.mjs';
+import { setMemorySettingsSource } from './memory-settings-tool.mjs';
 import { createRecallExactTool } from './recall-exact-tool.mjs';
 import { createMemoryRepairTool } from './memory/memory-repair-tool.mjs';
 import { createConceptTrialTool } from './memory/concept-trial-tool.mjs';
@@ -280,6 +281,18 @@ export function apply(ctx, config = {}) {
     setHostRebuildUnavailable({ code, message });
     recordTurnPingInstallIssue({ home: turnPing.home || continuityHome(), config: turnPing, code, error, log });
   }
+  // 5.1.17: memory_settings reports these switches to the calling session and manages only that
+  // session's own allowlist entry. The same live objects the panel route uses, read through a
+  // getter because the engine instance may not exist yet.
+  setMemorySettingsSource(() => ({
+    home: continuityHome(),
+    turnPing: resolvedTurnPing,
+    allowedSessions,
+    turnPingLocalConfig: resolvedTurnPing?.localConfig ?? config.turnPing?.localConfig ?? null,
+    unifiedFoldLocalConfig: continuityState.engineInstance?.unifiedFold?.localConfig ?? config.unifiedFold?.localConfig ?? null,
+    unifiedFold: continuityState.engineInstance?.unifiedFold ?? null,
+    engine: continuityState.engineInstance ?? null,
+  }));
   // First history-map injection must not wait for compression pressure.
   try {
     ctx.on('agent/pre-step', async (payload, next) => {

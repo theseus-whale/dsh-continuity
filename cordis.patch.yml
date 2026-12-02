@@ -132,6 +132,9 @@
             name: '@theseus-whale/dsh-continuity/memory-rebuild-tool'
           - id: memory-related-tool
             name: '@theseus-whale/dsh-continuity/memory-related-tool'
+          # 5.1.17: the session's own view of the plugin switches and allowlist membership.
+          - id: memory-settings-tool
+            name: '@theseus-whale/dsh-continuity/memory-settings-tool'
           - id: command-goal
             name: '@deepseek-ai/dsh-command-goal'
           - id: tool-goal
@@ -362,6 +365,9 @@
             name: '@theseus-whale/dsh-continuity/memory-rebuild-tool'
           - id: memory-related-tool
             name: '@theseus-whale/dsh-continuity/memory-related-tool'
+          # 5.1.17: the session's own view of the plugin switches and allowlist membership.
+          - id: memory-settings-tool
+            name: '@theseus-whale/dsh-continuity/memory-settings-tool'
           - id: command-goal
             name: '@deepseek-ai/dsh-command-goal'
           - id: tool-goal

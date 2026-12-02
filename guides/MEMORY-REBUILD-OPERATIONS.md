@@ -1,10 +1,10 @@
-# DSH Continuity 5.1.16 memory_rebuild 安全操作与值守指南
+# DSH Continuity 5.1.17 memory_rebuild 安全操作与值守指南
 
-适用于 DSH Continuity 5.1.16 的 Host `memory_rebuild`，当前生成格式为 **Topic + Fact + 原始自然轮引用**，存储格式为 `citation-shadow/v2`。
+适用于 DSH Continuity 5.1.17 的 Host `memory_rebuild`，当前生成格式为 **Topic + Fact + 原始自然轮引用**，存储格式为 `citation-shadow/v2`。
 
 不适用于 Coo 同名工具，也不适用于旧版 `bc-relabel`、A／C／K 表或手工索引替换流程。
 
-用户已经明确要求“重建记忆／升级到 5.1.16 新记忆／安装并重建”后，🐋按本指南完成正常路径，不逐站反问。**异常时停止自动流程，保留现场并报告；不能用反复 probe、start、resume 或重启掩盖根因。**
+用户已经明确要求“重建记忆／升级到 5.1.17 新记忆／安装并重建”后，🐋按本指南完成正常路径，不逐站反问。**异常时停止自动流程，保留现场并报告；不能用反复 probe、start、resume 或重启掩盖根因。**
 
 ---
 
@@ -42,7 +42,7 @@ job 终态字段合格
 ## 二、开始前检查
 
 1. 当前 session 是用户明确授权的 session，不按名称猜 UUID。
-2. 只有一个 Continuity，版本为 `5.1.16`，第一次冷启动验收已通过。
+2. 只有一个 Continuity，版本为 `5.1.17`，第一次冷启动验收已通过。
 3. 当前 session 已列入 `memory-resonance.json` 的 `sessionIds`，`citationShadow.enabled = true`。选择 Continuity 预设时，Host 会自动把当前 sessionId 合并进 `memory-resonance.json` 与 `unified-fold.json` 的 `sessionIds` 并同步运行状态；只有两份 overlay 都已 `enabled: true` 才生效。
 4. 本地 BGE 模型文件完整，Host provider、embedder、sessionQuery 均可用。
 5. DSH provider 无 401 或传输故障；凭据由 DSH 管理。
@@ -89,11 +89,11 @@ memory_rebuild({ action: "status" })
 | `interrupted` | 先查明重启原因和版本兼容性；决定继续时才用同一 jobId resume 一次 |
 | `failed` | 读取 `error / failure / attempts`；先修根因，不直接 resume 或新建 start |
 | `cancelled` | 旧任务未完整激活；用户仍要求全量重建时，从 probe → 新 start 正常进入 |
-| `complete / complete-with-review` | 查询状态时做最终验收；明确要求重新全量重建时才新建 job |
+| `complete / complete-with-review` | 查询状态时做最终验收；明确要求重新全量重建时才新建 job。对它调用 `resume` 只会原样返回该状态（`resumed: false`），不会重跑；终态之后压实过、但 citation state 没有新增折时用 `catchup`（见 8.3） |
 | `incompatible-job` | 旧 job 的 schema／alignment／prompt 不兼容；禁止强续、禁止编辑 job.json |
 | `not-authorized` | 修当前 session allowlist 并冷启动；不得 start |
 
-从 5.1.1–5.1.4（生成 prompt v28）升级到 5.1.16 时，旧 job 会按 `incompatible-job` 处理：不要 resume，按本指南从 probe → 新 start 做一次全量重建，才能得到 v31 的 Topic／Fact。从 5.1.5 及以后升级不需要重建。
+从 5.1.1–5.1.4（生成 prompt v28）升级到 5.1.17 时，旧 job 会按 `incompatible-job` 处理：不要 resume，按本指南从 probe → 新 start 做一次全量重建，才能得到 v31 的 Topic／Fact。从 5.1.5 及以后升级不需要重建。
 
 ---
 
@@ -300,7 +300,7 @@ memory_rebuild({ action: "status", jobId: "<原 jobId>" })
 memory_rebuild({ action: "resume", jobId: "<原 jobId>" })
 ```
 
-resume 会复用 cacheKey、原始视图、previousContextHash、schema、alignment 和 promptVersion 都匹配的 staged folds，从最早不可复用折继续。下游折可能因上下文链变化而需要重算，这是正常行为。
+resume 会复用 cacheKey、原始视图、previousContextHash、schema、alignment 和 promptVersion 都匹配的 staged folds，从最早不可复用折继续。下游折可能因上下文链变化而需要重算，这是正常行为。5.1.17 起，续跑点之前若有 staged fold 缺失或缓存身份已变（例如任务完成后遗忘过一条 Fact），这一折会重新生成，而不是让整个任务报 `citation staging missing`；清点与执行用同一套 cacheKey。
 
 只有满足以下条件才执行：
 
@@ -335,6 +335,16 @@ resume 会复用 cacheKey、原始视图、previousContextHash、schema、alignm
 不手工回滚单个 JSON。保留故障 state、备份、job 与 staging，由维护者按存储布局处理。
 
 ---
+
+### 8.3 压实后缺折：catchup
+
+5.1.16 及以前，重建完成后落在尚未压实的尾部里的第一次压实会被丢掉（折的 checkpoint 低于 state 的 checkpoint，写入被拒绝），只留一行 warn。5.1.17 起这种折照常写入；已经丢掉的折用 `catchup` 补：
+
+```text
+memory_rebuild({ action: "catchup" })
+```
+
+它不接 jobId：列出本 session 的每一个 `compaction/summary` 标记，citation state 里缺的、且带范围、原文和已存摘要的，用摘要原文补写折（只用本地 embedding，不调 provider，不改已有折）；其余按原因列出——`already-present`、`no-range`（标记没有范围）、`no-raw-text`（范围里没有原文）、`empty-summary`。返回 `status` 为 `complete`／`partial`／`failed`／`nothing-to-do`。同一 session 有任务在跑时它返回 `rebuild-in-progress`；还没有 citation state 时返回 `no-citation-state`。每次压实现在都会记进 `citation-shadow/fold-observations.jsonl`（`projected`／`skipped`／`error`），缺折时先看这个文件。
 
 ## 九、第 4 步：终态字段验收
 

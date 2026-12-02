@@ -6,10 +6,11 @@ import { createMemoryRecallTool } from '../src/turn-ping/memory-recall-tool.mjs'
 import { createMemoryRelatedTool } from '../src/fullseed/memory-related-tool.mjs';
 import { createMemoryRestoreTool } from '../src/citation/memory-restore-tool.mjs';
 import { DEFAULT_CITATION_THRESHOLDS } from '../src/citation/settings.mjs';
+import * as ruleCueNamespace from '../src/rule-cue.mjs';
 
 const read = name => fs.readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
-test('5.1.16 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
+test('5.1.17 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
   const pkg = JSON.parse(read('package.json'));
   const readme = read('README.md');
   const install = read('INSTALL.md');
@@ -24,14 +25,14 @@ test('5.1.16 docs, co-located help, short retrieval guidance, and dynamic panel 
   const host = read('src/index.mjs');
   const presentation = read('src/citation/presentation.mjs');
 
-  assert.equal(pkg.version, '5.1.16');
-  assert.match(readme, /dsh-continuity 5\.1\.16/);
+  assert.equal(pkg.version, '5.1.17');
+  assert.match(readme, /dsh-continuity 5\.1\.17/);
   assert.match(readme, /citation-shadow\/v2/);
   assert.match(readme, /forgotten\.json/);
   assert.match(readme, /one additional fold-local Host call/);
   assert.match(readme, /action: "help"/);
   assert.match(readme, /actual observed Host schemas/);
-  assert.match(install, /Install and operate 5\.1\.16/);
+  assert.match(install, /Install and operate 5\.1\.17/);
   assert.match(install, /targetType: "fact"/);
   assert.match(install, /action: "search"/);
   assert.match(install, /Restoration itself does not require rebuild/);
@@ -77,7 +78,9 @@ test('5.1.16 docs, co-located help, short retrieval guidance, and dynamic panel 
   assert.match(panel, /seven memory values/);
   assert.match(panel, /`ruleCue\.tau`, and `ruleCue\.delta`/);
   assert.match(api, /`ruleCueTau`, and `ruleCueDelta`/);
-  assert.match(portability, /ruleCue\.tau = 0\.56/);
+  // 5.1.17: Rule cue τ default 0.56 -> 0.66, the counterpart of removing the repeat window.
+  assert.match(portability, /ruleCue\.tau = 0\.66/);
+  assert.match(panel, /default 0\.66 since 5\.1\.17/);
   assert.match(client, /memory-rule-cue-tau/);
   assert.match(client, /memory-rule-cue-delta/);
   assert.doesNotMatch(client, /Five independent values|Enter five finite numbers/);
@@ -100,6 +103,36 @@ test('5.1.16 docs, co-located help, short retrieval guidance, and dynamic panel 
   assert.match(readme, /No per-turn provider calls/);
   assert.match(portability, /0\.55 \/ 0\.68 \/ 0\.03/);
   assert.doesNotMatch(`${readme}${install}${portability}`, /"tau": 0\.7[,\s]/);
+  // 5.1.17: session_log is registered again and named in the guidance; a cue is withheld only
+  // while the same memory is still in the context, never because of when it was last injected.
+  const sessionLogTool = read('src/session-log-tool.mjs');
+  assert.doesNotMatch(sessionLogTool, /legacyAbcK/);
+  assert.match(sessionLogTool, /grep：query 是至少 2 个字符的字面文本/);
+  const cue = read('src/citation/cue.mjs');
+  assert.match(cue, /already-in-context/);
+  assert.match(cue, /keptInContext/);
+  assert.doesNotMatch(`${cue}${read('src/citation/runtime.mjs')}`,
+    /recent-duplicate|recentCitationUnitIds|historyWindowMs|1_800_000/);
+  assert.match(read('src/turn-ping/pre-step.mjs'), /visibleCueTexts: visibleCues\.map\(item => item\.text\)/);
+  // A cue is kept only while live delivery is allowed; the legacy path keeps its cue when the best
+  // memory is already in the context, so no runner-up swaps places with it turn by turn.
+  const preStep = read('src/turn-ping/pre-step.mjs');
+  assert.match(preStep, /citationDecision\?\.keptInContext === true && citationLiveInjection === true/);
+  assert.match(preStep, /result\?\.enabled && result\?\.withheldTop === true/);
+  assert.match(read('src/turn-ping/host.mjs'), /withheldTop/);
+  assert.match(read('src/turn-ping/retrieval.mjs'), /withheldTop/);
+  assert.doesNotMatch(`${read('src/turn-ping/quiet.mjs')}${read('src/turn-ping/host.mjs')}${read('src/turn-ping/config.mjs')}`,
+    /recentCueIds|markCueHistory|historyWindowMs/);
+  // Rule Cue: the 30-minute repeat window is gone too; relevance alone decides, at τ 0.66.
+  const ruleCueModule = read('src/rule-cue.mjs');
+  assert.equal(ruleCueNamespace.DEFAULT_RULE_CUE.tau, 0.66);
+  assert.equal('recentRuleCueIds' in ruleCueNamespace, false);
+  assert.equal('markRuleCueHistory' in ruleCueNamespace, false);
+  assert.doesNotMatch(preStep, /recentRuleCueIds|markRuleCueHistory|historyWindowMs/);
+  assert.doesNotMatch(preStep, /recentRuleIds/);
+  assert.match(readme, /starting at `0\.66` \(0\.56 before 5\.1\.17\)/);
+  assert.doesNotMatch(`${readme}${install}${portability}${panel}`, /keeps its own 30-minute repeat window/);
+  assert.match(readme, /session_log.*keyword/i);
   const retired = [
     'src/fullseed/runtime.mjs', 'src/fullseed/worker.mjs',
     'src/turn-ping/backfill/audit.mjs', 'src/turn-ping/backfill/staging.mjs',
@@ -131,13 +164,13 @@ test('5.1.16 docs, co-located help, short retrieval guidance, and dynamic panel 
   assert.doesNotMatch(client, /TOOL_NOTES/);
   assert.doesNotMatch(host, /PANEL_TOOL_NAMES/);
   assert.match(host, /observedToolHelp/);
-  assert.match(presentation, /CITATION_TOOLS_GUIDANCE = 'Tools: memory_rebuild, memory_recall, memory_related, read_seq_range, memory_correction, memory_forget, memory_restore；调用工具时传 action="help" 查看该工具说明。'/);
+  assert.match(presentation, /CITATION_TOOLS_GUIDANCE = 'Tools: memory_rebuild, memory_recall, memory_related, read_seq_range, session_log, memory_correction, memory_forget, memory_restore；调用工具时传 action="help" 查看该工具说明。已知准确关键词、要找它在会话原文里的其他出现位置时，用 session_log（action=grep）。'/);
   assert.match(presentation, /回忆了 \$\{\(elapsedMs \/ 1000\)\.toFixed\(2\)\} 秒/);
   assert.match(notes, /Release notes — 5\.1\.4/);
   assert.ok(pkg.files.includes('guides/*.md'), 'package ships guides/*.md');
   for (const guide of ['INSTALL-AND-UPGRADE', 'TOOLS-AND-RUNTIME-SELFCHECK', 'MEMORY-REBUILD-OPERATIONS', 'VERIFICATION-REPORT']) {
     const text = read(`guides/${guide}.md`);
-    assert.ok(text.includes('5.1.16'), `${guide} names 5.1.16`);
+    assert.ok(text.includes('5.1.17'), `${guide} names 5.1.17`);
     assert.doesNotMatch(text, /\{\{[A-Z_]+\}\}/, `${guide} has no unrendered placeholder`);
   }
   assert.doesNotMatch(client, /hybrid 0\.90|（cosine）/, 'panel hints are current');

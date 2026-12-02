@@ -25,8 +25,12 @@ import { join } from 'node:path';
 import { continuityState, markSessionLogTool } from './state.mjs';
 import { continuityToolDescription } from './tool-help.mjs';
 
-const HELP = `只读查看会话日志、gist 指针或文字检索，不属于 Topic／Fact 记忆主链，也不替代 memory_recall。
-参数：action=help 返回本说明；其他 action 按实际 schema 使用 index／get／grep／stats。只读，不启动重建或注入。`;
+const HELP = `只读检索当前会话的原始记录。它搜的是会话原文本身，不是 Topic／Fact 记忆，不替代 memory_recall，也不启动重建或注入。适合已经知道准确说法的时候：人名、文件名、报错、某个词，要看它在本次会话里出现在哪里；或在 memory_recall／自动回忆给出线索、回读原文之后，找同一个词的其他出现位置。不知道该找什么，先用 memory_recall。
+参数：action=help 返回本说明。
+grep：query 是至少 2 个字符的字面文本（不分大小写，不是正则），逐个事件搜索用户、助手、工具调用与结果（跳过系统提示），返回每处命中的 seq、角色、时间和前后片段；按时间先后排列，默认 20 条、最多 100 条，条数多时只给最早的一部分，所以查询词要写具体；context=0–10 附命中前后各 N 个事件的一行预览。
+get：按 seq 读单个事件，或用 start、end 读闭区间；范围正好等于一次折叠时，按那次折叠实际覆盖的消息返回；context=0–10 附相邻事件。
+index：列出本会话的折叠记录（最新在前）及各自覆盖的 seq 范围。stats：当前上下文各类内容的 token 占比（scope=raw 时按整个会话估算）。
+session 默认当前会话，也可传 log:<id>#seq=A-B 指针。`;
 
 export const name = 'dsh-continuity/session-log-tool';
 export const inject = ['tools', 'sessionQuery', 'tokenMeter'];
@@ -67,7 +71,7 @@ const PARAMETERS = {
     },
     limit: {
       type: 'integer',
-      description: 'Maximum gists/events/matches to return (default 20, max 100).',
+      description: 'Maximum gists/events/matches to return (default 20, max 100; gists newest first, matches oldest first).',
     },
     context: {
       type: 'integer',
@@ -297,18 +301,19 @@ export function createSessionLogTool({ sessionQuery, tokenMeter }) {
 /**
  * Preset-scoped plugin entry. The row lives inside the `continuity` preset, so
  * `standard` never sees the tool.
+ *
+ * `session_log` is registered unconditionally. From 5.0.0 to 5.1.16 it sat
+ * behind the legacy ABCK switch and was therefore absent in the shipped
+ * configuration, which left the preset with no keyword search over its own
+ * original text (`read_seq_range` reads by seq, `memory_recall` is semantic).
  */
-export function apply(ctx, config = {}) {
-  if (config?.legacyAbcK === true) {
-    const tool = createSessionLogTool({ sessionQuery: ctx.sessionQuery, tokenMeter: ctx.tokenMeter });
-    ctx.effect(() => {
-      const dispose = ctx.tools.register(tool);
-      markSessionLogTool({ name: tool.name, scope: 'continuity preset' });
-      return dispose;
-    });
-  } else {
-    try { ctx.logger?.info?.('[dsh-continuity] legacy session_log disabled (5.0.0 runtime)'); } catch { /* ignore */ }
-  }
+export function apply(ctx) {
+  const tool = createSessionLogTool({ sessionQuery: ctx.sessionQuery, tokenMeter: ctx.tokenMeter });
+  ctx.effect(() => {
+    const dispose = ctx.tools.register(tool);
+    markSessionLogTool({ name: tool.name, scope: 'continuity preset' });
+    return dispose;
+  });
   const assetTool = createSessionAssetTool({ sessionQuery: ctx.sessionQuery });
   ctx.effect(() => ctx.tools.register(assetTool));
   const childAssetTool = createChildAssetTool({ sessionQuery: ctx.sessionQuery });

@@ -14,7 +14,10 @@ export function decideCitationCue({
   query = '',
   enabled = true,
   calibration = { status: 'un-calibrated' },
-  recentUnitIds = new Set(),
+  // What the memory cues still in the model's context showed (see visibleCitationCues): `facts` are
+  // the Facts shown as a Fact hit, `topics` the Topics shown as a Topic hit. There is no time-based
+  // memory of past cues: a cue that has left the context may be injected again at once.
+  visibleCues = { facts: new Set(), topics: new Set() },
   now = new Date().toISOString(),
   cueMaxHits = 1,
 }) {
@@ -51,6 +54,13 @@ export function decideCitationCue({
   const margin = candidate && Number.isFinite(score)
     ? (second && Number.isFinite(second.score) ? score - second.score : Infinity)
     : null;
+  // Identity follows what was hit: a Fact hit is that Fact, a Topic hit is that Topic. A cue is
+  // logged with every hit it presented, so the context can be compared kind by kind.
+  const presented = presentation.status === 'ok'
+    ? (backgroundMatch
+      ? presentation.topics.map(topic => ({ kind: 'topic', topicKey: topic.topicKey ?? null, unitId: null }))
+      : presentation.hits.map(hit => ({ kind: 'fact', topicKey: hit.topic?.topicKey ?? hit.topicKey ?? null, unitId: hit.unitId ?? null })))
+    : [];
   const reasons = [];
   if (!enabled) reasons.push('disabled');
   if (!candidate || recall?.status !== 'ok') reasons.push('no-selection');
@@ -64,14 +74,23 @@ export function decideCitationCue({
       if (margin < calibration.delta) reasons.push('ambiguous-margin');
     }
   }
-  if (candidate && recentUnitIds.has(candidate.topicKey ?? candidate.unitId)) reasons.push('recent-duplicate');
+  // Already in the context when a visible cue showed the same thing of the same kind: the same Fact
+  // for a Fact hit, the same Topic for a Topic hit.
+  const inContext = candidate && (backgroundMatch
+    ? visibleCues.topics.has(candidate.topicKey)
+    : visibleCues.facts.has(candidate.unitId));
+  if (inContext) reasons.push('already-in-context');
   const wouldInject = reasons.length === 0;
+  // The same memory is the best hit again and its cue is already in the context: the pre-step keeps
+  // that cue and injects nothing. Any other reason (below τ, ambiguous margin) still retires it.
+  const keptInContext = inContext === true && reasons.every(reason => reason === 'already-in-context');
   const presentationHits = backgroundMatch ? presentation.topics.length : presentation.hits.length;
   return {
     schemaVersion: 'citation-cue-decision/v1',
     at: now,
     querySha256: sha256(query),
     matchKind: backgroundMatch ? 'topic' : 'fact',
+    presented,
     cueMaxHits: cueMaxHits === 2 ? 2 : 1,
     presentationHits,
     candidate: candidate && validReferences(candidate) ? {
@@ -95,6 +114,7 @@ export function decideCitationCue({
     calibration: { status: calibration?.status ?? 'un-calibrated', tau: calibration?.tau ?? null, delta: calibration?.delta ?? null },
     reasons,
     wouldInject,
+    keptInContext,
     injected: false,
     injectionMode: 'record-only',
   };
@@ -143,20 +163,38 @@ export function appendCitationCueDecision(root, decision) {
   return file;
 }
 
-export function recentCitationUnitIds(root, now = Date.now(), windowMs = 1_800_000, { injectedOnly = false } = {}) {
+/**
+ * What the memory cues still in the model's context showed, by kind of hit.
+ *
+ * `visibleTexts` are the memory-cue messages the pre-step found on the session surface. Each is the
+ * `injectionText` of one logged decision, so the decision log says which Facts and which Topics
+ * that cue presented (`presented`; a row written before that field names only its best hit). Topic
+ * cues also carry their TopicKey in the text, which covers a visible Topic cue whose log row is
+ * gone; a Fact cue is known only through its row. Nothing here depends on when a cue was injected.
+ */
+export function visibleCitationCues(root, visibleTexts = []) {
+  const cues = { facts: new Set(), topics: new Set() };
+  const texts = new Set((Array.isArray(visibleTexts) ? visibleTexts : []).map(text => String(text ?? '')));
+  if (texts.size === 0) return cues;
+  for (const text of texts) {
+    if (!/^\[Topic Match\]$/m.test(text)) continue;
+    for (const match of text.matchAll(/^TopicKey: (\S+)$/gm)) cues.topics.add(match[1]);
+  }
   const file = path.join(root, 'cue-decisions.jsonl');
-  if (!fs.existsSync(file)) return new Set();
-  const ids = new Set();
+  if (!fs.existsSync(file)) return cues;
   for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean)) {
     try {
       const row = JSON.parse(line);
-      const at = Date.parse(row.at);
-      const eligible = injectedOnly ? row.injected === true : row.wouldInject === true;
-      const identity = row.candidate?.topicKey ?? row.candidate?.unitId;
-      if (eligible && Number.isFinite(at) && now - at >= 0 && now - at <= windowMs && identity) {
-        ids.add(identity);
+      if (row.injected !== true || !texts.has(row.injectionText)) continue;
+      const best = row.candidate ?? {};
+      const hits = Array.isArray(row.presented) && row.presented.length > 0
+        ? row.presented
+        : [{ kind: row.matchKind === 'fact' ? 'fact' : 'topic', topicKey: best.topicKey ?? null, unitId: best.unitId ?? null }];
+      for (const hit of hits) {
+        const id = hit?.kind === 'fact' ? hit.unitId : hit?.kind === 'topic' ? hit.topicKey : null;
+        if (id) (hit.kind === 'fact' ? cues.facts : cues.topics).add(String(id));
       }
     } catch { /* Ignore a partial trailing line; never fabricate a cue. */ }
   }
-  return ids;
+  return cues;
 }

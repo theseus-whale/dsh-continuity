@@ -81,7 +81,7 @@ export function citationUnitSoftTarget(turnCount, conclusionClusters = 0) {
   return Math.min(30, Math.max(18, Math.round(12 + 0.4 * turns + 0.2 * clusters)));
 }
 
-function summaryRange(event) {
+export function summaryRange(event) {
   const data = event?.data ?? {};
   const explicit = Array.isArray(data.shadowedSeqs) ? data.shadowedSeqs
     : Array.isArray(event?.sourceEventSeqs) ? event.sourceEventSeqs : null;
@@ -178,4 +178,34 @@ export function buildCitationFoldPlans({ sessionId, events }) {
     if (plan) plans.push(plan);
   }
   return { plans, chunks };
+}
+
+/**
+ * Every `compaction/summary` marker with the fold id and range it declares. `plan` is null for a
+ * marker without a range or with an empty raw view: exactly the markers buildCitationFoldPlans
+ * leaves out, so a caller can tell "no fold" from "no material for a fold".
+ */
+export function listCitationFoldMarkers({ sessionId, events }) {
+  if (!Array.isArray(events)) throw new TypeError('citation folds: events required');
+  const ordered = [...events].sort((left, right) => Number(left.seq) - Number(right.seq));
+  const chunks = buildRawChunks(String(sessionId), ordered).chunks;
+  const rows = [];
+  const seen = new Set();
+  for (const marker of ordered) {
+    if (marker?.type !== 'compaction/summary') continue;
+    const foldId = String(marker?.data?.compactionId ?? marker?.data?.foldId ?? `fold-${marker.seq}`);
+    const range = summaryRange(marker);
+    if (!range) {
+      rows.push({ marker, foldId, range: null, plan: null });
+      continue;
+    }
+    if (seen.has(foldId)) throw new Error(`citation folds: duplicate foldId ${foldId}`);
+    seen.add(foldId);
+    const plan = buildCitationRangePlan({
+      sessionId, events: ordered, chunks, foldId, compactionSeq: Number(marker.seq),
+      from: range.from, to: range.to, shadowedSeqs: range.shadowedSeqs,
+    });
+    rows.push({ marker, foldId, range, plan });
+  }
+  return rows;
 }

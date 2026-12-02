@@ -7,7 +7,7 @@ export const CITATION_CANDIDATE_POOL = 48;
 export const CITATION_MAX_HITS = 4;
 export const CITATION_TOPIC_INLINE_LIMIT = 1500;
 export const CITATION_TEMPORAL_SCORE_BAND = 0.04;
-export const CITATION_TOOLS_GUIDANCE = 'Tools: memory_rebuild, memory_recall, memory_related, read_seq_range, memory_correction, memory_forget, memory_restore；调用工具时传 action="help" 查看该工具说明。';
+export const CITATION_TOOLS_GUIDANCE = 'Tools: memory_rebuild, memory_recall, memory_related, read_seq_range, session_log, memory_correction, memory_forget, memory_restore；调用工具时传 action="help" 查看该工具说明。已知准确关键词、要找它在会话原文里的其他出现位置时，用 session_log（action=grep）。';
 
 export function formatCitationRecallHeader(elapsedMs) {
   const timing = Number.isFinite(elapsedMs) && elapsedMs >= 0

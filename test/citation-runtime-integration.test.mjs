@@ -37,8 +37,10 @@ test('runtime serves recall and records cue history without an injection path', 
   const second = await runtime.recordCue({ sessionId: 's1', query: '苹果', cutoff: 3 });
   assert.equal(first.wouldInject, true);
   assert.equal(first.injected, false);
-  assert.equal(second.wouldInject, false);
-  assert.ok(second.reasons.includes('recent-duplicate'));
+  // Record-only never puts a cue in the context, so nothing is withheld; no time window exists.
+  assert.equal(second.wouldInject, true);
+  assert.equal(second.injected, false);
+  assert.deepEqual(second.reasons, []);
   const rows = fs.readFileSync(path.join(citationRootFor(home, 's1'), 'cue-decisions.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(rows.length, 2);
   assert.ok(rows.every(row => row.injected === false));
