@@ -63,15 +63,17 @@ function prepareRuntime(home, citationShadow) {
   };
 }
 
-test('threshold defaults and validation accept only three finite unit-interval numbers', () => {
+test('threshold defaults and validation accept only five finite unit-interval numbers', () => {
   assert.deepEqual(citationThresholds(), DEFAULT_CITATION_THRESHOLDS);
   assert.deepEqual(validateCitationThresholdPatch({ recallTau: 0.56 }), { recallTau: 0.56 });
   assert.deepEqual(validateCitationThresholdPatch({ cueTau: 0, cueDelta: 1 }), { cueTau: 0, cueDelta: 1 });
+  assert.deepEqual(validateCitationThresholdPatch({ hybridWeight: 0.6, cueHybridWeight: 0.8 }), { hybridWeight: 0.6, cueHybridWeight: 0.8 });
   const invalid = [
     null, [], {},
     { unknown: 0.5 },
     { recallTau: -0.01 }, { recallTau: 1.01 },
     { cueTau: '0.64' }, { cueTau: null }, { cueDelta: Number.NaN }, { cueDelta: Infinity },
+    { hybridWeight: 1.2 }, { cueHybridWeight: -0.1 }, { cueHybridWeight: '0.8' },
   ];
   for (const body of invalid) assert.throws(() => validateCitationThresholdPatch(body));
   const merged = applyCitationThresholds({
@@ -81,6 +83,8 @@ test('threshold defaults and validation accept only three finite unit-interval n
   }, { recallTau: 0.57, cueTau: 0.63 });
   assert.equal(merged.enabled, true);
   assert.equal(merged.rankBy, 'cosine');
+  assert.equal(merged.hybridWeight, undefined);
+  assert.equal(merged.cueHybridWeight, undefined);
   assert.equal(merged.recallTau, 0.57);
   assert.deepEqual(merged.calibration, { status: 'ready', tau: 0.63, delta: 0.02, extra: 'preserved' });
 });
@@ -138,7 +142,7 @@ test('settings route saves, applies live, and rejects invalid writes without tou
   const get = mockResponse();
   await handler(mockRequest('GET'), get);
   assert.equal(get.status, 200);
-  assert.deepEqual(JSON.parse(get.body).values, { recallTau: 0.55, cueTau: 0.64, cueDelta: 0.02 });
+  assert.deepEqual(JSON.parse(get.body).values, { recallTau: 0.55, cueTau: 0.64, cueDelta: 0.02, hybridWeight: 0.65, cueHybridWeight: 0.8 });
 
   const post = mockResponse();
   await handler(mockRequest('POST', { recallTau: 0.55, cueTau: 0.64, cueDelta: 0.02 }), post);
@@ -191,16 +195,101 @@ test('live threshold save immediately separates manual Recall from Cue with fixe
   assert.equal(changedCue.calibration.delta, 0.02);
 });
 
-test('panel exposes stable controls for all three thresholds and the restricted save route', () => {
+test('hybrid weights save independently, apply live, and a τ-only save touches neither', async () => {
+  const directory = clean('hybrid-weights');
+  const file = path.join(directory, 'memory-resonance.json');
+  const initial = {
+    enabled: true,
+    citationShadow: { enabled: true, rankBy: 'hybrid', cueRankBy: 'hybrid', hybridWeight: 0.5, cueHybridWeight: 0.5, calibration: { status: 'ready', tau: 0.64, delta: 0.02 } },
+  };
+  fs.writeFileSync(file, JSON.stringify(initial, null, 2));
+  const turnPing = structuredClone(initial);
+  const handler = createCitationSettingsHandler({ file, getLiveConfig: () => turnPing });
+  const identity = turnPing.citationShadow;
+
+  const tauOnly = mockResponse();
+  await handler(mockRequest('POST', { recallTau: 0.56 }), tauOnly);
+  assert.equal(tauOnly.status, 200);
+  assert.equal(turnPing.citationShadow, identity);
+  assert.equal(turnPing.citationShadow.hybridWeight, 0.5);
+  assert.equal(turnPing.citationShadow.cueHybridWeight, 0.5);
+
+  const cueOnly = mockResponse();
+  await handler(mockRequest('POST', { cueHybridWeight: 0.8 }), cueOnly);
+  assert.equal(JSON.parse(cueOnly.body).liveApplied, true);
+  assert.equal(turnPing.citationShadow.cueHybridWeight, 0.8);
+  assert.equal(turnPing.citationShadow.hybridWeight, 0.5);
+  assert.equal(turnPing.citationShadow.rankBy, 'hybrid');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8')).citationShadow;
+  assert.equal(saved.cueHybridWeight, 0.8);
+  assert.equal(saved.hybridWeight, 0.5);
+  assert.equal(saved.recallTau, 0.56);
+  assert.deepEqual(saved.calibration, { status: 'ready', tau: 0.64, delta: 0.02 });
+
+  const recallOnly = mockResponse();
+  await handler(mockRequest('POST', { hybridWeight: 0.3 }), recallOnly);
+  assert.equal(turnPing.citationShadow.hybridWeight, 0.3);
+  assert.equal(turnPing.citationShadow.cueHybridWeight, 0.8);
+
+  const beforeInvalid = fs.readFileSync(file, 'utf8');
+  for (const body of [{ hybridWeight: 1.2 }, { cueHybridWeight: '0.8' }, { hybridWeight: Number.NaN }]) {
+    const rejected = mockResponse();
+    await handler(mockRequest('POST', body), rejected);
+    assert.equal(rejected.status, 400);
+    assert.equal(fs.readFileSync(file, 'utf8'), beforeInvalid);
+  }
+});
+
+test('hybrid weights apply live to each path and the cue falls back to 0.8 when unset', async () => {
+  // Neither weight configured: recall 0.65, cue 0.8. The sole candidate has cosine 0.6 and BM25 1.0.
+  const plain = prepareRuntime(clean('runtime-weights-default'), {
+    enabled: true, rankBy: 'hybrid', cueRankBy: 'hybrid', calibration: { status: 'ready', tau: 0.64, delta: 0.02 },
+  });
+  const defaultRecall = await plain.runtime.recall({ sessionId: 's1', query: '阈值', cutoff: 3 });
+  const defaultCue = await plain.runtime.recordCue({ sessionId: 's1', query: '阈值', cutoff: 3 });
+  assert.match(defaultRecall.text, /阈值隔离测试结论/);
+  assert.equal(defaultRecall.result.hybridWeight, 0.65);
+  assert.equal(defaultCue.candidate.score, 0.8 * 0.6 + 0.2 * 1.0);
+  assert.equal(defaultCue.wouldInject, true);
+
+  // Both at 0.5 (an overlay written by 5.1.8–5.1.11): cue score 0.8, recall displayed.
+  const { turnPing, runtime } = prepareRuntime(clean('runtime-weights-live'), {
+    enabled: true, rankBy: 'hybrid', cueRankBy: 'hybrid', hybridWeight: 0.5, cueHybridWeight: 0.5,
+    calibration: { status: 'ready', tau: 0.64, delta: 0.02 },
+  });
+  const identity = turnPing.citationShadow;
+  assert.equal((await runtime.recordCue({ sessionId: 's1', query: '阈值', cutoff: 3 })).candidate.score, 0.8);
+  assert.match((await runtime.recall({ sessionId: 's1', query: '阈值', cutoff: 3 })).text, /阈值隔离测试结论/);
+
+  // Raising only the Cue weight to 1.0 drops the cue score to 0.6 (below τ 0.64) while recall is untouched.
+  assert.equal(applyCitationThresholdsLive(turnPing, { cueHybridWeight: 1 }), true);
+  assert.equal(turnPing.citationShadow, identity);
+  const cueAfter = await runtime.recordCue({ sessionId: 's1', query: '阈值', cutoff: 3 });
+  assert.equal(cueAfter.candidate.score, 0.6);
+  assert.equal(cueAfter.wouldInject, false);
+  assert.ok(cueAfter.reasons.includes('below-tau'));
+  assert.match((await runtime.recall({ sessionId: 's1', query: '阈值', cutoff: 3 })).text, /阈值隔离测试结论/);
+
+  // Lowering only the Recall weight to 0.3 raises the recall score; a higher Recall τ then gates it.
+  assert.equal(applyCitationThresholdsLive(turnPing, { hybridWeight: 0.3, recallTau: 0.9 }), true);
+  assert.match((await runtime.recall({ sessionId: 's1', query: '阈值', cutoff: 3 })).text, /\[citation-shadow\] no-selection/);
+  assert.equal(turnPing.citationShadow.cueHybridWeight, 1);
+});
+
+test('panel exposes stable controls for all five memory values and the restricted save route', () => {
   const client = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8');
   const host = fs.readFileSync(new URL('../src/index.mjs', import.meta.url), 'utf8');
-  for (const id of ['memory-recall-tau', 'memory-cue-tau', 'memory-cue-delta']) {
+  for (const id of ['memory-recall-tau', 'memory-cue-tau', 'memory-cue-delta', 'memory-hybrid-weight', 'memory-cue-hybrid-weight']) {
     assert.ok(client.includes(id), `missing generated control id fragment: ${id}`);
   }
   assert.ok(client.includes("const SETTINGS_URL = '/dsh-continuity/memory-settings.json'"));
   assert.ok(client.includes("type: 'range'"));
   assert.ok(client.includes("type: 'number'"));
   assert.ok(client.includes("method: 'POST'"));
+  assert.ok(client.includes('cueDelta: { min: 0, max: 0.2, step: 0.005, inputMax: 1 }'), 'Cue δ track is 0–0.2');
+  assert.ok(client.includes('hybridWeight: { min: 0, max: 1, step: 0.05 }'), 'Recall weight track');
+  assert.ok(client.includes('cueHybridWeight: { min: 0, max: 1, step: 0.05 }'), 'Cue weight track');
+  assert.ok(client.includes('.filter(key => Number(values[key]) !== Number(savedValues[key]))'), 'save posts only changed values');
   assert.ok(host.includes('scoped.webServer.register(memorySettingsRoute)'));
   assert.ok(host.includes('turnPingLocalConfig: resolvedTurnPing?.localConfig ?? config.turnPing?.localConfig'));
   assert.ok(host.includes('unifiedFoldLocalConfig: continuityState.engineInstance?.unifiedFold?.localConfig ?? config.unifiedFold?.localConfig'));

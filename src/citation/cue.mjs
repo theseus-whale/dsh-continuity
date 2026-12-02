@@ -16,8 +16,18 @@ export function decideCitationCue({
   calibration = { status: 'un-calibrated' },
   recentUnitIds = new Set(),
   now = new Date().toISOString(),
+  cueMaxHits = 1,
 }) {
-  const presentation = buildCitationPresentation(recall);
+  // An interruption, not a request: the cue injects the best hit alone (one Topic with its member
+  // Facts, or one Fact with its parent Topic). A second hit joins only when cueMaxHits is 2, it
+  // clears the Cue τ on its own, and its Topic identity is new. No earliest/latest slots.
+  const calibrated = calibration?.status === 'ready' && Number.isFinite(calibration?.tau) && Number.isFinite(calibration?.delta);
+  const presentation = buildCitationPresentation(recall, {
+    maxHits: cueMaxHits === 2 ? 2 : 1,
+    temporal: false,
+    slotFloor: calibrated ? calibration.tau : null,
+    dedupeByTopic: true,
+  });
   const backgroundMatch = recall?.matchKind === 'topic';
   const ranked = backgroundMatch
     ? (recall?.rankedTopicCandidates ?? recall?.topicCandidates ?? [])
@@ -56,11 +66,14 @@ export function decideCitationCue({
   }
   if (candidate && recentUnitIds.has(candidate.topicKey ?? candidate.unitId)) reasons.push('recent-duplicate');
   const wouldInject = reasons.length === 0;
+  const presentationHits = backgroundMatch ? presentation.topics.length : presentation.hits.length;
   return {
     schemaVersion: 'citation-cue-decision/v1',
     at: now,
     querySha256: sha256(query),
     matchKind: backgroundMatch ? 'topic' : 'fact',
+    cueMaxHits: cueMaxHits === 2 ? 2 : 1,
+    presentationHits,
     candidate: candidate && validReferences(candidate) ? {
       topicKey: candidate.topicKey,
       unitId: candidate.unitId,

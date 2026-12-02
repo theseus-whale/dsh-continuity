@@ -1,4 +1,4 @@
-# Install and operate 5.1.11
+# Install and operate 5.1.13
 
 This guide covers the scoped `@theseus-whale/dsh-continuity` package. The goal is one Continuity package, one Host bundle, and one client entry, with code installation and memory-format upgrade accepted separately.
 
@@ -7,7 +7,7 @@ This guide covers the scoped `@theseus-whale/dsh-continuity` package. The goal i
 - DSH desktop with the declared Host peer packages.
 - Node.js >=22 and npm >=11 for installation and validation.
 - An absolute local `Xenova/bge-small-zh-v1.5` model directory for embedding-enabled features; model weights are not bundled.
-- A reviewed local `theseus-whale-dsh-continuity-5.1.11.tgz` and its matching `SHA256SUMS.txt`.
+- A reviewed local `theseus-whale-dsh-continuity-5.1.13.tgz` and its matching `SHA256SUMS.txt`.
 
 Before changing an installation:
 
@@ -25,7 +25,7 @@ Remove obsolete unscoped dependency and bundle references, then install without 
 
 ```text
 npm uninstall dsh-continuity --ignore-scripts --no-audit --no-fund
-npm install <path-to-theseus-whale-dsh-continuity-5.1.11.tgz> --ignore-scripts --no-audit --no-fund
+npm install <path-to-theseus-whale-dsh-continuity-5.1.13.tgz> --ignore-scripts --no-audit --no-fund
 ```
 
 Do not use `npm update`, `latest`, `--force`, or `--legacy-peer-deps` to bypass an error. Keep a Cordis patch row whose stable `id` is `dsh-continuity` when its `name` is `@theseus-whale/dsh-continuity`; that id is not a second package reference.
@@ -34,7 +34,7 @@ After installation, inspect the profile dependency, lockfile, `dsh.profile.bundl
 
 - exactly one `@theseus-whale/dsh-continuity` dependency and bundle reference;
 - no unscoped `dsh-continuity` dependency or bundle reference;
-- installed `package.json` name `@theseus-whale/dsh-continuity` and version `5.1.11`;
+- installed `package.json` name `@theseus-whale/dsh-continuity` and version `5.1.13`;
 - no duplicate factory registration or bundle execution;
 - only `@theseus-whale/dsh-continuity/client.js` requested by the client.
 
@@ -44,9 +44,9 @@ Keep any obsolete directory in a backup until the profile and lockfile are clean
 
 Cold-start DSH before enabling memory or running a probe. Verify:
 
-1. One Continuity plugin, version `5.1.11`, with the engine mounted.
+1. One Continuity plugin, version `5.1.13`, with the engine mounted.
 2. One visible schema each for `memory_recall`, `memory_related`, `memory_rebuild`, `memory_correction`, `memory_forget`, `memory_restore`, `read_seq_range`, and `read_raw_chunk` where the Continuity preset is active.
-3. The panel opens and shows the tool catalog plus Recall τ, Cue τ, and Cue δ.
+3. The panel opens and shows the tool catalog plus Recall τ, Cue τ, Cue δ, Recall hybrid w, and Cue hybrid w.
 4. Call each visible Continuity tool with `{ action: "help" }`; it returns the tool module's Chinese usage text without session/provider/embedder access or writes. Confirm the panel catalog is generated from observed schemas and shows the same help and actual parameter names.
 5. No duplicate registration errors, missing Host rebuild prerequisites, 401, or recent gate error.
 6. Unauthorized sessions receive no Continuity memory cue, Rule Cue, history map, or rules/habits carrier.
@@ -80,21 +80,21 @@ This is the recommended initial **record-only** configuration:
     "cueEnabled": true,
     "cueMode": "record-only",
     "rankBy": "hybrid",
-    "hybridWeight": 0.5,
+    "hybridWeight": 0.65,
     "topicWeight": 0.35,
     "cueRankBy": "hybrid",
-    "cueHybridWeight": 0.5,
+    "cueHybridWeight": 0.8,
     "recallTau": 0.55,
     "calibration": {
       "status": "un-calibrated",
-      "tau": 0.64,
-      "delta": 0.02
+      "tau": 0.7,
+      "delta": 0.03
     }
   }
 }
 ```
 
-Existing explicit values take precedence over new package defaults. When upgrading an existing live installation from 5.1.7 or earlier, migrate only `citationShadow.rankBy = "hybrid"`, `hybridWeight = 0.5`, `topicWeight = 0.35`, `cueRankBy = "hybrid"`, and `cueHybridWeight = 0.5`; preserve every unrelated setting and keep a rollback copy. This query-side migration does not require rebuild. 5.1.9 and 5.1.10 are dead-code cleanups with no configuration change: an installation already on 5.1.8 keeps its overlay untouched.
+Existing explicit values take precedence over new package defaults. When upgrading an existing live installation from 5.1.7 or earlier, migrate only `citationShadow.rankBy = "hybrid"`, `hybridWeight = 0.65`, `topicWeight = 0.35`, `cueRankBy = "hybrid"`, and `cueHybridWeight = 0.8`; preserve every unrelated setting and keep a rollback copy. This query-side migration does not require rebuild. 5.1.9–5.1.11 are dead-code and documentation releases with no configuration change. **5.1.12 moves both weights.** The cue's BM25 half is max-normalized per query, so at `cueHybridWeight = 0.5` unrelated input passed the Cue τ 0.64 / δ 0.02 gates on a frozen-snapshot sweep (4 of 5 unrelated queries) while 0.8 admitted none. Manual recall moves from 0.5 to 0.65: on the same frozen snapshot, w = 0.65 kept all nine real targets displayed (one sentence query rose from rank 2 to 1; one keyword-list query fell from rank 3 to 4) while the BM25 floor dropped from 0.50 to 0.35; from 0.70 on, keyword-list queries start to lose display. An overlay migrated by 5.1.8–5.1.11 carries 0.5 for both and should move to 0.65 / 0.8 — the installer does it, or the panel's two weight sliders apply it live. **5.1.13 re-bases the cue gates and presentation:** Cue τ `0.70`, Cue δ `0.03` (the installer writes them when the overlay already has a `calibration` object, keeping its `status`), and the cue injects only the best hit (`cueMaxHits`, default `1`; `2` admits a second hit that clears Cue τ with a new Topic identity). See the 5.1.13 release notes.
 
 The local model directory must contain `config.json`, `tokenizer.json`, `tokenizer_config.json`, and `onnx/model_quantized.onnx`. Provider authentication remains in DSH; do not add credentials or endpoints to this overlay.
 
@@ -136,7 +136,7 @@ This guard covers only plugin-derived messages and does not gate the real user o
 
 | Starting point | New-memory action |
 |---|---|
-| 5.0.x or older, enabling 5.1.11 citation memory | One explicit full rebuild from completed folds and raw natural turns. |
+| 5.0.x or older, enabling 5.1.13 citation memory | One explicit full rebuild from completed folds and raw natural turns. |
 | 5.1.1–5.1.4 memory (generation prompt v28) | One explicit full rebuild to obtain v31 Topic / Fact content; older jobs report `incompatible-job` and must not be resumed. |
 | 5.1.5 or later on compatible `citation-shadow/v2` | Normally no rebuild; follow that release's notes. |
 | Installing code without enabling new memory | No rebuild; stop after cold-start acceptance. |

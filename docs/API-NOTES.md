@@ -1,4 +1,4 @@
-# API notes — 5.1.11
+# API notes — 5.1.13
 
 ## Web routes
 
@@ -13,10 +13,11 @@ GET|HEAD|POST /dsh-continuity/memory-settings.json
 The current panel uses `/dsh-continuity/state.json` for read-only runtime state.
 The memory-settings route is the sole threshold editor and never starts provider
 work. `POST` accepts a JSON object containing only finite `[0,1]` numbers under
-`recallTau`, `cueTau`, and `cueDelta` (one or more fields). It preserves every
-other local-overlay field, writes the JSON atomically, and applies the resulting
-three values to the mounted runtime. It cannot enable injection, alter calibration
-status, select a provider, rebuild memory, or modify raw history.
+`recallTau`, `cueTau`, `cueDelta`, `hybridWeight`, and `cueHybridWeight` (one or
+more fields). It preserves every other local-overlay field — including a weight
+the patch did not name — writes the JSON atomically, and applies the patched
+values to the mounted runtime. It cannot enable injection, alter calibration
+status, select a provider or `rankBy`, rebuild memory, or modify raw history.
 
 ## Host tools
 
@@ -51,7 +52,7 @@ read_raw_chunk({ chunkId, byteOffset?, maxBytes? })
 
 ## Recall/cue presentation
 
-Citation recall and cue headers include measured `performance.now()` elapsed time in seconds with two decimals; if timing is unavailable they say it was not recorded rather than displaying zero. Cue decisions also persist `elapsedMs`. Hit and no-hit recall output use the same header and short footer. The footer names only `memory_rebuild`, `memory_recall`, `memory_related`, `read_seq_range`, `memory_correction`, `memory_forget`, and `memory_restore`, and directs the caller to `action="help"`; full tutorials are not repeated after every retrieval. Recall and cue rank by equal-weight hybrid by default (`rankBy: hybrid`, `hybridWeight: 0.5`, `topicWeight: 0.35`; cue uses `cueRankBy` / `cueHybridWeight`); Recall τ applies to the best candidate only, and the fact-hit footer adds a TOP 5 evidence list with score, cosine, and bm25.
+Citation recall and cue headers include measured `performance.now()` elapsed time in seconds with two decimals; if timing is unavailable they say it was not recorded rather than displaying zero. Cue decisions also persist `elapsedMs`. Hit and no-hit recall output use the same header and short footer. The footer names only `memory_rebuild`, `memory_recall`, `memory_related`, `read_seq_range`, `memory_correction`, `memory_forget`, and `memory_restore`, and directs the caller to `action="help"`; full tutorials are not repeated after every retrieval. Recall and cue rank by equal-weight hybrid by default (`rankBy: hybrid`, `hybridWeight: 0.5`, `topicWeight: 0.35`; cue uses `cueRankBy` / `cueHybridWeight`); Recall τ applies to the best candidate only, and the fact-hit footer adds a TOP 5 evidence list with score, cosine, and bm25. Automatic cue shares the ranking but not the presentation: it injects only the best hit (`citationShadow.cueMaxHits`, default `1`, allowed `2`); a second hit must clear Cue τ on its own and carry a Topic identity different from the best hit, and the cue never includes the earliest/latest slots. Cue decision logs record `cueMaxHits` and `presentationHits`.
 
 ## Citation-shadow storage and forgetting flags
 

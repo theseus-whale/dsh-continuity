@@ -19,7 +19,7 @@ export function createCitationShadowRuntime({ home, config = {}, embedder, readS
     sessionId: String(sessionId),
     embedder,
     rankBy: settings.rankBy ?? 'hybrid',
-    hybridWeight: settings.hybridWeight ?? 0.5,
+    hybridWeight: settings.hybridWeight ?? 0.65,
     topicWeight: settings.topicWeight ?? 0.35,
   });
   const available = sessionId => enabled && typeof embedder === 'function'
@@ -85,7 +85,7 @@ export function createCitationShadowRuntime({ home, config = {}, embedder, readS
         const recall = await recallCitationShadow({
           ...common({ sessionId }), query, cutoff,
           rankBy: settings.cueRankBy ?? settings.rankBy ?? 'hybrid',
-          hybridWeight: settings.cueHybridWeight ?? settings.hybridWeight ?? 0.5,
+          hybridWeight: settings.cueHybridWeight ?? 0.8,
           minScore: settings.recallMinScore ?? null, expand: 1,
         });
         decision = decideCitationCue({
@@ -93,6 +93,7 @@ export function createCitationShadowRuntime({ home, config = {}, embedder, readS
           enabled: settings.cueEnabled !== false,
           calibration: settings.calibration ?? { status: 'un-calibrated' },
           recentUnitIds: recentCitationUnitIds(root, Date.now(), settings.historyWindowMs ?? 1_800_000, { injectedOnly: live }),
+          cueMaxHits: settings.cueMaxHits === 2 ? 2 : 1,
         });
       } catch (error) {
         decision = {

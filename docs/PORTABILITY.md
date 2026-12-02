@@ -37,15 +37,15 @@ The following is the recommended starting point for a new citation-only installa
     "cueEnabled": true,
     "cueMode": "record-only",
     "rankBy": "hybrid",
-    "hybridWeight": 0.5,
+    "hybridWeight": 0.65,
     "topicWeight": 0.35,
     "cueRankBy": "hybrid",
-    "cueHybridWeight": 0.5,
+    "cueHybridWeight": 0.8,
     "recallTau": 0.55,
     "calibration": {
       "status": "un-calibrated",
-      "tau": 0.64,
-      "delta": 0.02
+      "tau": 0.7,
+      "delta": 0.03
     }
   }
 }
@@ -55,7 +55,7 @@ The following is the recommended starting point for a new citation-only installa
 
 The absolute local model directory must provide the required `Xenova/bge-small-zh-v1.5` files, including `config.json`, tokenizer files, and `onnx/model_quantized.onnx`. Model weights are never bundled. See [MODEL.md](MODEL.md).
 
-The thresholds `0.55 / 0.64 / 0.02` are validation starting points. Recall τ gates the best manual-recall candidate; Cue τ and Cue δ control automatic-cue acceptance. They are independent and are not universal quality guarantees.
+The thresholds `0.55 / 0.70 / 0.03` and the hybrid weights (recall `0.65`, cue `0.8`) are validation starting points. Recall τ gates the best manual-recall candidate; Cue τ and Cue δ control automatic-cue acceptance; the weights set the cosine share of each path's hybrid score. They are independent and are not universal quality guarantees.
 
 `record-only` logs hypothetical cue decisions with no automatic context delivery. It is the required mode for initial rebuild, retrieval, and cue-sample acceptance.
 
@@ -87,8 +87,8 @@ Only after rebuild, raw-evidence readback, and record-only sample acceptance, me
     "liveSessionIds": ["<local-session-id>"],
     "calibration": {
       "status": "ready",
-      "tau": 0.64,
-      "delta": 0.02
+      "tau": 0.7,
+      "delta": 0.03
     }
   }
 }
@@ -141,7 +141,7 @@ For a new citation-only installation, keep both legacy worker switches false. Pr
 
 ## Rebuild and storage boundary
 
-A 5.0.x fullseed summary cannot be used directly as a 5.1.11 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
+A 5.0.x fullseed summary cannot be used directly as a 5.1.13 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
 
 The rebuild writes only beneath the authorized session's `turn-ping/citation-shadow` area and preserves raw events and legacy bases. After complete verification it enables the independent citation state for recall and cue; it does not activate a legacy fullseed base.
 

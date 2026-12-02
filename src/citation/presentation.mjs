@@ -27,6 +27,12 @@ export function selectTemporalHits(candidates, {
   kind = 'fact',
   limit = CITATION_MAX_HITS,
   scoreBand = CITATION_TEMPORAL_SCORE_BAND,
+  // Cue mode (temporal = false): score order only, no earliest/latest slots, and every hit after
+  // the first must clear slotFloor on its own. With dedupeByTopic a Fact whose Topic identity is
+  // already shown is skipped in favour of the next qualifying Fact. Nothing is backfilled.
+  temporal = true,
+  slotFloor = null,
+  dedupeByTopic = false,
 } = {}) {
   const ranked = (Array.isArray(candidates) ? candidates : [])
     .filter(row => row?.forgotten !== true && Number.isFinite(scoreOf(row)) && scoreOf(row) > 0)
@@ -46,13 +52,19 @@ export function selectTemporalHits(candidates, {
     || scoreOf(right) - scoreOf(left) || String(idOf(left, kind)).localeCompare(String(idOf(right, kind))))[0];
   const latest = [...eligible].sort((left, right) => latestOf(right, kind) - latestOf(left, kind)
     || scoreOf(right) - scoreOf(left) || String(idOf(left, kind)).localeCompare(String(idOf(right, kind))))[0];
+  const order = temporal ? [...top, earliest, latest] : ranked.filter((row, index) => index === 0 || !Number.isFinite(slotFloor) || scoreOf(row) >= slotFloor);
   const hits = [];
   const seen = new Set();
-  for (const row of [...top, earliest, latest]) {
+  const seenTopics = new Set();
+  for (const row of order) {
     if (!row) continue;
     const id = String(idOf(row, kind));
     if (seen.has(id)) continue;
-    seen.add(id); hits.push(row);
+    const topicIdentity = kind === 'fact' ? (row.topic?.topicKey ?? row.topicKey ?? null) : null;
+    if (dedupeByTopic && topicIdentity !== null && seenTopics.has(topicIdentity)) continue;
+    seen.add(id);
+    if (topicIdentity !== null) seenTopics.add(topicIdentity);
+    hits.push(row);
     if (hits.length >= limit) break;
   }
   return hits;
@@ -116,6 +128,10 @@ export function buildCitationPresentation(recall, {
   tau = CITATION_RECALL_TAU,
   poolSize = CITATION_CANDIDATE_POOL,
   inlineLimit = CITATION_TOPIC_INLINE_LIMIT,
+  maxHits = CITATION_MAX_HITS,
+  temporal = true,
+  slotFloor = null,
+  dedupeByTopic = false,
 } = {}) {
   if (recall?.status !== 'ok') return { matchKind: 'none', status: recall?.status ?? 'no-selection', topics: [], hits: [], text: '[citation-shadow] no-selection' };
   if (recall.matchKind === 'topic') {
@@ -124,7 +140,7 @@ export function buildCitationPresentation(recall, {
       text: topic.text ?? recall.topic?.text ?? '',
       members: topic.members ?? recall.selected ?? [],
     }));
-    const topics = selectTemporalHits(candidates, { kind: 'topic', tau, poolSize });
+    const topics = selectTemporalHits(candidates, { kind: 'topic', tau, poolSize, limit: maxHits, temporal, slotFloor, dedupeByTopic });
     if (!topics.length) return { matchKind: 'none', status: 'no-selection', topics: [], hits: [], text: '[citation-shadow] no-selection' };
     const bundles = topics.map(topic => topicBundle(root, topic, inlineLimit));
     return {
@@ -134,7 +150,7 @@ export function buildCitationPresentation(recall, {
     };
   }
   const candidates = recall.rankedCandidates ?? recall.candidates ?? [];
-  const hits = selectTemporalHits(candidates, { kind: 'fact', tau, poolSize });
+  const hits = selectTemporalHits(candidates, { kind: 'fact', tau, poolSize, limit: maxHits, temporal, slotFloor, dedupeByTopic });
   if (!hits.length) return { matchKind: 'none', status: 'no-selection', topics: [], hits: [], text: '[citation-shadow] no-selection' };
   const scoreLines = (recall.candidates ?? []).map((candidate, index) => {
     const refs = (candidate.references ?? []).map(reference => `${reference.seqStart}-${reference.seqEnd}${reference.turnId ? `/${reference.turnId}` : '/raw'}`).join(',');

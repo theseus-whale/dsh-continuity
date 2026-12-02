@@ -28,7 +28,7 @@ function send(res, status, payload, head = false) {
 
 /**
  * Restricted threshold editor. It cannot enable injection, change providers,
- * rebuild memory, or write any configuration field outside the three values.
+ * rebuild memory, or write any configuration field outside the five values.
  */
 export function createCitationSettingsHandler({ file = null, getLiveConfig = () => null }) {
   let writeQueue = Promise.resolve();

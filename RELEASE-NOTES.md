@@ -1,3 +1,24 @@
+# Release notes — 5.1.13
+
+## Cue injects one hit; Cue τ 0.70 and Cue δ 0.03
+
+- Automatic cue no longer reuses the four-slot recall presentation. It injects the best hit alone — one Topic with its member Facts, or one Fact with its parent Topic — and never includes the earliest/latest slots. The new `citationShadow.cueMaxHits` (default `1`, allowed `2`) admits a second hit only when that hit clears Cue τ on its own and brings a Topic identity different from the best hit; same-Topic siblings are skipped in favour of the next qualifying Fact, and nothing is backfilled below Cue τ. Manual recall keeps all four slots unchanged. Cue decision logs now record `cueMaxHits` and `presentationHits`.
+- Why: the cue is an interruption, not a request. Under the previous coupling the runner-up joined whenever the best hit passed τ, without passing any gate itself — a 2026-12-01 live injection carried two Topic Matches for that reason. Ranking and presentation are now separate decisions over the same candidate list.
+- Cue τ default 0.64 → **0.70**, Cue δ default 0.02 → **0.03** (the panel defaults and all documented examples). On the frozen-snapshot sweep at cue weight 0.8, unrelated input already failed at τ 0.64 (0 of 5) while 7 of 10 relevant queries triggered (scores 0.61–0.75); at τ 0.70 about 5 of 10 trigger. This is a deliberately conservative starting point for the 0.8 weight; tune Cue τ / δ first and leave the weight alone.
+- The installer writes `calibration.tau = 0.70` and `calibration.delta = 0.03` when the overlay already has a `calibration` object (its `status` is preserved), in addition to the five hybrid fields.
+- Validation in the real DSH Electron Node environment (ASAR enabled): `npm run check` PASS, `check:citation` PASS, citation suite **217/217 PASS**, serial full suite **239/239 PASS**. New coverage: one hit by default while manual recall keeps four; second hit needs Cue τ and a new Topic identity; no temporal slots in the cue; one Topic per Topic cue; runtime `cueMaxHits` handling.
+
+# Release notes — 5.1.12
+
+## Panel: separate Recall and Cue hybrid weights, usable Cue δ range; weight defaults 0.65 / 0.8
+
+- The memory-settings route and panel now carry five independent values: Recall τ, Cue τ, Cue δ, Recall hybrid w (`hybridWeight`), and Cue hybrid w (`cueHybridWeight`). Saving writes only the values that changed and applies them to the running process without a restart; a τ-only save leaves both weights untouched, and each slider writes only its own field.
+- Cue δ's slider track is 0–0.2 with step 0.005 (the numeric input still accepts [0, 1]); 0.02 was unusable on the former 0–1 track. Both weight sliders show a "Cosine x% · BM25 y%" readout.
+- **Cue hybrid weight default 0.5 → 0.8.** On a frozen live snapshot (1358 Facts, real local BGE, 16 queries × 8 weights) the BM25 half — max-normalized per query, so every input has a score floor of 1 − w — let 4 of 5 unrelated inputs pass the Cue τ 0.64 / δ 0.02 gates at w = 0.5 (scores 0.66–0.75), while at 0.8 none did and 7 of 10 relevant queries still triggered (6 of 10 at 0.9). Sentence queries rank the same across 0.3–0.9; keyword queries need w ≤ 0.6.
+- **Recall hybrid weight default 0.5 → 0.65.** On the same frozen snapshot, w = 0.65 kept all nine real targets displayed (one sentence query rose from rank 2 to 1; one keyword-list query fell from rank 3 to 4) while the BM25 floor dropped from 0.50 to 0.35; from 0.70 on, keyword-list queries start to lose display. Unrelated input still produced displayed hits on the recall side for 4 of 5 noise queries up to 0.65 and 3 of 5 from 0.70; the remaining ones are semantic near-misses that no weight removes. The installer migrates `hybridWeight` to 0.65 and `cueHybridWeight` to 0.8; overlays written by 5.1.8–5.1.11 carry 0.5 for both and should move, by installer or by the panel sliders.
+- `memory_recall` help now asks for a complete sentence that states the relation or meaning to find (who did what, with what result), noting that keyword-style queries are only reliable at a low cosine weight.
+- Validation in the real DSH Electron Node environment (ASAR enabled): `npm run check` PASS, `check:citation` PASS, citation suite **212/212 PASS**, serial full suite **234/234 PASS**. New coverage: five-field route, τ-only save leaves weights alone, independent weight saves with live effect, a cue weight change flips the injection decision, cue fallback 0.8 when unset, panel control ids and ranges, help sentence requirement.
+
 # Release notes — 5.1.11
 
 ## Documentation refresh and bundled guides; no memory-chain behavior change

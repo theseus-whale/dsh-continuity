@@ -28,7 +28,7 @@ export async function recallCitationShadow({
   cutoff = Infinity,
   beforeSeq = null,
   rankBy = 'hybrid',
-  hybridWeight = 0.5,
+  hybridWeight = 0.65,
   topicWeight = 0.35,
   minScore = null,
   expand = 1,

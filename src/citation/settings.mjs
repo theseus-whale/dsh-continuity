@@ -3,8 +3,15 @@ import { atomicWriteJson } from './atomic-file.mjs';
 
 export const DEFAULT_CITATION_THRESHOLDS = Object.freeze({
   recallTau: 0.55,
-  cueTau: 0.64,
-  cueDelta: 0.02,
+  // Cue gates were re-based in 5.1.13 for the 0.8 cue weight (Owner's tuning defaults).
+  cueTau: 0.7,
+  cueDelta: 0.03,
+  // Cosine share of the hybrid score. Manual recall uses 0.65 (sentence-first, still
+  // tolerant of keyword queries); automatic cue uses 0.8 because the BM25 half is
+  // max-normalized per query (floor 1 - w for every input), which made the cue gates
+  // admit unrelated input at 0.5. See release 5.1.12 notes.
+  hybridWeight: 0.65,
+  cueHybridWeight: 0.8,
 });
 
 const FIELDS = new Set(Object.keys(DEFAULT_CITATION_THRESHOLDS));
@@ -15,6 +22,8 @@ export function citationThresholds(settings = {}) {
     recallTau: validUnitInterval(settings?.recallTau) ? settings.recallTau : DEFAULT_CITATION_THRESHOLDS.recallTau,
     cueTau: validUnitInterval(settings?.calibration?.tau) ? settings.calibration.tau : DEFAULT_CITATION_THRESHOLDS.cueTau,
     cueDelta: validUnitInterval(settings?.calibration?.delta) ? settings.calibration.delta : DEFAULT_CITATION_THRESHOLDS.cueDelta,
+    hybridWeight: validUnitInterval(settings?.hybridWeight) ? settings.hybridWeight : DEFAULT_CITATION_THRESHOLDS.hybridWeight,
+    cueHybridWeight: validUnitInterval(settings?.cueHybridWeight) ? settings.cueHybridWeight : DEFAULT_CITATION_THRESHOLDS.cueHybridWeight,
   };
 }
 
@@ -32,7 +41,7 @@ export function validateCitationThresholdPatch(body) {
 export function applyCitationThresholds(settings = {}, values) {
   const current = citationThresholds(settings);
   const resolved = { ...current, ...values };
-  return {
+  const next = {
     ...settings,
     recallTau: resolved.recallTau,
     calibration: {
@@ -41,6 +50,10 @@ export function applyCitationThresholds(settings = {}, values) {
       delta: resolved.cueDelta,
     },
   };
+  // A weight is rewritten only when the patch names it, so a τ-only save leaves both weights alone.
+  if (values.hybridWeight !== undefined) next.hybridWeight = resolved.hybridWeight;
+  if (values.cueHybridWeight !== undefined) next.cueHybridWeight = resolved.cueHybridWeight;
+  return next;
 }
 
 /** Mutate the resolved Host object so the existing runtime observes the save immediately. */
@@ -49,6 +62,8 @@ export function applyCitationThresholdsLive(turnPing, values) {
   const next = applyCitationThresholds(turnPing.citationShadow, values);
   turnPing.citationShadow.recallTau = next.recallTau;
   turnPing.citationShadow.calibration = next.calibration;
+  if (values.hybridWeight !== undefined) turnPing.citationShadow.hybridWeight = next.hybridWeight;
+  if (values.cueHybridWeight !== undefined) turnPing.citationShadow.cueHybridWeight = next.cueHybridWeight;
   return true;
 }
 

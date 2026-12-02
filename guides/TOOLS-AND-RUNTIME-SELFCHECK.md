@@ -1,6 +1,6 @@
-# DSH Continuity 5.1.11 运行与工具自查表
+# DSH Continuity 5.1.13 运行与工具自查表
 
-这份表用于回答：**当前加载的是不是 5.1.11 的 Topic／Fact 记忆主链，工具和自动记忆是否符合预期？**
+这份表用于回答：**当前加载的是不是 5.1.13 的 Topic／Fact 记忆主链，工具和自动记忆是否符合预期？**
 
 判据优先级：真实加载版本与工具 schema > 当前运行返回 > 包内源码或历史原文。旧文件、旧摘要和旧会话内容可以保留，不代表旧机制仍在运行。
 
@@ -24,7 +24,7 @@ Host 完成压缩折
 
 ## 二、当前工具应该是什么
 
-| 工具 | 5.1.11 的正确用途 | 关键参数与边界 |
+| 工具 | 5.1.13 的正确用途 | 关键参数与边界 |
 |---|---|---|
 | `memory_recall` | 主动按 cosine＋BM25 等权 hybrid 寻找 Topic／Fact | `query` 必填且保留完整原句，不拆成孤立关键词；citation 模式不支持 legacy `cursor`；`beforeSeq` 可限制历史边界；最多 4 条；结果是线索，必须回读原文 |
 | `memory_related` | 从已知 `turnId`／`seq` 出发，查找前后相关原始自然轮 | citation 用 `before`／`after`，默认各 5，范围 0–20，不能同时为 0；不是 Topic 邻居列表 |
@@ -51,17 +51,17 @@ continuity（旧 save / load / tag 工具）
 
 源码目录保留旧模块不等于工具已注册。反过来，若真实 schema 出现这些工具，应检查其他插件、旧 bundle 或实验 preset，不要直接删除记忆数据。
 
-`memory_search` **不是 Continuity 5.1.11 提供的工具**。如果模型总用它绕过 `memory_recall`，先查明其独立插件来源；备份后停用对应测试插件并冷启动，避免验收被另一条检索链污染。
+`memory_search` **不是 Continuity 5.1.13 提供的工具**。如果模型总用它绕过 `memory_recall`，先查明其独立插件来源；备份后停用对应测试插件并冷启动，避免验收被另一条检索链污染。
 
 ---
 
-## 三、Recall 与 Cue：相同检索，不同门槛
+## 三、Recall 与 Cue：相同检索，不同门槛与展示
 
 ### memory_recall
 
 - 由🐋主动调用，用于“我要找哪段历史”。
 - 当前 citation state 可用时走 citation-only；错误显式返回，不静默退回 legacy。
-- 排序默认是 cosine 与 BM25 等权 hybrid（`hybridWeight = 0.5`），Fact 的词项证据包含其所属 Topic（`topicWeight = 0.35`）；query 保留完整原句比拆成关键词更有效。
+- 排序默认是 cosine 与 BM25 hybrid（Recall `hybridWeight = 0.65`），Fact 的词项证据包含其所属 Topic（`topicWeight = 0.35`）；query 保留完整原句比拆成关键词更有效。
 - Recall τ 只判定最佳候选是否可用；可用后依次展示最高分前 2 条，再从 `[best − 0.04, best]` 分数带补最早与最晚各 1 条；身份重复只显示一次，不用较弱候选补满。
 - 候选池上限 48，最多 4 个展示命中；不足 4 个是正常结果。Fact 命中末尾附 TOP 5 候选的 score／cosine／bm25 作证据，须回读原文核对。
 - Topic 命中给 Topic 与其成员 Facts；长 Topic 可给 `topic-bundle/v2` 路径。Fact 命中给所属 Topic 与该 Fact，并带 `TopicKey`。
@@ -91,17 +91,21 @@ citationShadow.enabled
 
 有 decision 日志不等于已注入；hook 返回消息也不等于已经独立证明下游 provider 请求包含它。
 
-### 三个阈值不是一个滑条
+**5.1.13 起展示与门槛分开**：Cue 只注入最佳 1 条——一个 Topic 连同成员 Facts，或一个 Fact 连同父 Topic；不再像手动 Recall 那样连带次高与带内最早／最晚。`cueMaxHits = 2` 时第二条须自己过 Cue τ 且 Topic 身份不同（同 Topic 的第二条被跳过），低于 Cue τ 不补。日志里新增 `cueMaxHits` 与 `presentationHits` 两个字段，自查时看 `presentationHits` 是否为 1。此前 12-01 18:19 的一次 live 注入带了两个 Topic Match，第二个只是“最高分前 2 条”规则带进来的——这是本次拆开的原因。
+
+### 阈值与 hybrid 权重：五个独立值
 
 | 控件 | 当前起始值 | 作用 |
 |---|---:|---|
 | Recall τ | 0.55 | 手动 recall 最佳候选的过滤线（hybrid 分数） |
-| Cue τ | 0.64 | 自动 cue 的最低分 |
-| Cue δ | 0.02 | 自动 cue 第一名与第二名的最小分差 |
+| Cue τ | 0.70 | 自动 cue 的最低分（5.1.13 起；为 0.8 权重选的保守起点） |
+| Cue δ | 0.03 | 自动 cue 第一名与第二名的最小分差（面板滑条范围 0–0.2） |
+| Recall hybrid 权重 | 0.65 | 手动 recall 的 hybrid 分数中余弦所占比例，其余为 BM25；1 = 纯余弦，0 = 纯 BM25；不宜高于 0.7 |
+| Cue hybrid 权重 | 0.8 | 自动 cue 的余弦比例；不宜低于 0.7，原因见下 |
 
-这些值是当前验证起点，不是所有 session 的永久最优值。Cue 内部还有固定的 0.55 presentation prefilter；Recall 没有 δ。面板保存阈值不应启动 rebuild、provider 或原文写入。
+这些值是当前验证起点，不是所有 session 的永久最优值。Cue 内部还有固定的 0.55 presentation prefilter；Recall 没有 δ。面板保存阈值不应启动 rebuild、provider 或原文写入；保存只写入改动过的值，并即时作用于当前进程。
 
-5.1.8 起 Cue 也默认等权 hybrid（`cueRankBy = hybrid`、`cueHybridWeight = 0.5`）。面板上“hybrid 0.90”的提示文字是过期文案，以 overlay 为准；从 5.1.7 或更早版本升级且未迁移 overlay 时，Cue 仍是 0.9 权重、Recall 仍是纯 cosine。
+5.1.8 起 Cue 也走 hybrid。**5.1.12 起 Recall 与 Cue 的权重分开**：Recall `hybridWeight = 0.65`——🐋的 query 通常是一句话：0.65 时 9 个真实目标全部展示、整句排名不变（一条还从第 2 升到第 1），关键词列查询只掉一个名次，而 BM25 的分数下限从 0.50 降到 0.35，关键词式 query 牵出的无关高分命中整体被压低；0.7 以上关键词查询开始掉出展示。若关键词式 query 持续漏召回，把 Recall 权重调回 0.5；Cue `cueHybridWeight = 0.8`。Cue 不能用 0.5 的原因是结构性的：BM25 按每次查询归一化，任何输入的最佳词项命中都恒为 1.0，所以分数下限就是 (1 − w)——w = 0.5 时下限 0.5，无关输入再加一点余弦就能过 τ 0.64。冻结快照（1358 条 Fact，真实 BGE）上 5 条无关输入在 w = 0.5 时 4 条会注入，0.8 时 0 条；10 条相关 query 在 0.5 时 10 条触发，0.8 时 7 条（Cue τ 0.64 下）；τ 提到 0.70 后约 5 条，δ 0.03 再要求第一名领先 0.03。权重只在 rankBy／cueRankBy 为 hybrid 时生效。5.1.8–5.1.11 迁移出的 overlay 仍是 0.5，在面板把“Cue hybrid 权重”调到 0.8 保存即可，不需重启。
 
 ---
 
@@ -182,7 +186,7 @@ error / failure
 
 5.1.7 起：Facts 结构错误会带反馈重试，预算复核无效时保留原始 Facts（`fact-budget-review-invalid`），Topic 超限先重试再以 `topic-budget-exceeded` 放行；全部折在内存中验证后一次原子提交，提交前失败时 active `state.json` 字节不变。
 
-详细操作与恢复见《Memory-Rebuild-5.1.11-安全操作与值守指南》。
+详细操作与恢复见《Memory-Rebuild-5.1.13-安全操作与值守指南》。
 
 ---
 
@@ -205,9 +209,10 @@ error / failure
 - 新物化压缩结果仍写 `[Background N]`；
 - 当前运行新生成 ABCK、TAG 归位、`concept_*`、`memory_repair` 工作流；
 - 用旧 `window` 指导 citation related；
-- 用旧单行摘要、`formatErrors`、`liveBaseId` 指导 5.1.11 rebuild；
+- 用旧单行摘要、`formatErrors`、`liveBaseId` 指导 5.1.13 rebuild；
 - 用 `memory_search` 代替正式 recall 验收；
 - help 文本仍是旧版（纯 cosine、最多 3 条），或短词查询持续漏掉已知记忆而 overlay 仍是 `rankBy: cosine`；
+- 无关输入频繁触发自动注入，而 `cueHybridWeight` 仍是 0.5；
 - 未授权 session 新出现 Continuity 注入。
 
 旧原文里出现旧格式不等于当前代码仍在执行；要区分“历史记录”与“本次新产生”。模型也可能遵照旧 rules／AGENTS 模仿旧工具，需同时检查真实工具、runtime 新注入和模型可见规则。
@@ -217,7 +222,7 @@ error / failure
 ## 八、🐋只读自查流程
 
 1. 报告实际加载包名、版本、插件数量和工具 schema。
-2. 确认面板工具汇总、三项阈值和 recent error。
+2. 确认面板工具汇总、三个阈值、两个 hybrid 权重和 recent error。
 3. 用一句完整原句做一次 `memory_recall`，记录 Topic／Fact、TopicKey、引用、分数与展示条数（最多 4 条）。
 4. 用返回的 turnId／seq 做 `memory_related(before=2, after=2)`，确认候选为原始自然轮。
 5. 用 `read_seq_range` 核对原文；截断就缩小范围。
@@ -233,7 +238,7 @@ error / failure
 三、Recall：命中类型、TopicKey、引用、阈值
 四、Related：参数、queryChannels、nav、候选类型
 五、原文回读：seq、是否截断、是否支持该记忆
-六、Cue：tau／delta、reasons、wouldInject／injected
+六、Cue：tau／delta／hybrid 权重、reasons、wouldInject／injected
 七、旧机制：历史残留／当前新产生／未发现
 八、结论：结构功能／内容质量／剩余问题分别说明
 ```

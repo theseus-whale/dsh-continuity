@@ -1,24 +1,31 @@
 # Continuity panel
 
 Runtime indicators are read-only and read `/dsh-continuity/state.json` from the Host.
-The only panel write operation is saving the three memory thresholds below. The
+The only panel write operation is saving the five memory values below. The
 panel never writes indexes or raw records, calls a provider, or approves a migration.
 
 ## Memory thresholds
 
 `/dsh-continuity/memory-settings.json` exposes independent slider + numeric-input
-controls for Recall τ (minimum score for the best manual-recall candidate), Cue τ (automatic injection
-minimum score), and Cue δ (automatic injection minimum top1-minus-top2 margin).
-Recall has no δ control. Cue's internal 0.55 presentation prefilter is fixed and
-does not follow Recall τ.
+controls for Recall τ (minimum score for the best manual-recall candidate), Cue τ
+(automatic injection minimum score), Cue δ (automatic injection minimum
+top1-minus-top2 margin; slider track 0–0.2, step 0.005), Recall hybrid w (cosine
+share of the manual-recall hybrid score, default 0.65), and Cue hybrid w (cosine
+share of the automatic-cue hybrid score, default 0.8). Recall has no δ control.
+Cue's internal 0.55 presentation prefilter is fixed and does not follow Recall τ.
+Both weight sliders show a "Cosine x% · BM25 y%" readout and only take effect while
+the corresponding `rankBy` / `cueRankBy` is `hybrid`.
 
-Saving writes only `citationShadow.recallTau`, `citationShadow.calibration.tau`,
-and `citationShadow.calibration.delta` to the configured local JSON overlay using
-a temporary file and rename, then mutates the already-resolved runtime object so
+Saving posts only the values that changed and writes just those fields —
+`citationShadow.recallTau`, `citationShadow.calibration.tau`,
+`citationShadow.calibration.delta`, `citationShadow.hybridWeight`,
+`citationShadow.cueHybridWeight` — to the configured local JSON overlay using a
+temporary file and rename, then mutates the already-resolved runtime object so
 the current Host observes the values without a restart. Other configuration,
-including calibration status and injection enablement, is preserved. The panel
-shows save errors and whether the running process accepted the update. Values are
-loaded on mount and on explicit reload/save, not polled over in-progress edits.
+including calibration status, `rankBy`, and injection enablement, is preserved.
+The panel shows save errors and whether the running process accepted the update.
+Values are loaded on mount and on explicit reload/save, not polled over
+in-progress edits.
 
 ## Preserved working sections
 

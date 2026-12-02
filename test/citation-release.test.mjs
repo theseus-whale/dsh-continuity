@@ -8,7 +8,7 @@ import { createMemoryRestoreTool } from '../src/citation/memory-restore-tool.mjs
 
 const read = name => fs.readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
-test('5.1.11 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
+test('5.1.13 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
   const pkg = JSON.parse(read('package.json'));
   const readme = read('README.md');
   const install = read('INSTALL.md');
@@ -23,14 +23,14 @@ test('5.1.11 docs, co-located help, short retrieval guidance, and dynamic panel 
   const host = read('src/index.mjs');
   const presentation = read('src/citation/presentation.mjs');
 
-  assert.equal(pkg.version, '5.1.11');
-  assert.match(readme, /dsh-continuity 5\.1\.11/);
+  assert.equal(pkg.version, '5.1.13');
+  assert.match(readme, /dsh-continuity 5\.1\.13/);
   assert.match(readme, /citation-shadow\/v2/);
   assert.match(readme, /forgotten\.json/);
   assert.match(readme, /one additional fold-local Host call/);
   assert.match(readme, /action: "help"/);
   assert.match(readme, /actual observed Host schemas/);
-  assert.match(install, /Install and operate 5\.1\.11/);
+  assert.match(install, /Install and operate 5\.1\.13/);
   assert.match(install, /targetType: "fact"/);
   assert.match(install, /action: "search"/);
   assert.match(install, /Restoration itself does not require rebuild/);
@@ -61,6 +61,11 @@ test('5.1.11 docs, co-located help, short retrieval guidance, and dynamic panel 
   const recallTool = createMemoryRecallTool();
   assert.match(recallTool.help, /真实检索耗时/);
   assert.match(recallTool.help, /最多 4 条/);
+  assert.match(recallTool.help, /用一句完整的话写出要找的关系或语义/);
+  assert.match(readme, /Cue hybrid w/);
+  assert.match(readme, /injects only the best hit/);
+  assert.match(api, /cueMaxHits/);
+  assert.match(install, /cueHybridWeight = 0\.8/);
   const relatedTool = createMemoryRelatedTool();
   assert.match(relatedTool.help, /原始自然轮/);
   assert.match(relatedTool.help, /0–20/);
@@ -80,7 +85,7 @@ test('5.1.11 docs, co-located help, short retrieval guidance, and dynamic panel 
   assert.ok(pkg.files.includes('guides/*.md'), 'package ships guides/*.md');
   for (const guide of ['INSTALL-AND-UPGRADE', 'TOOLS-AND-RUNTIME-SELFCHECK', 'MEMORY-REBUILD-OPERATIONS', 'VERIFICATION-REPORT']) {
     const text = read(`guides/${guide}.md`);
-    assert.ok(text.includes('5.1.11'), `${guide} names 5.1.11`);
+    assert.ok(text.includes('5.1.13'), `${guide} names 5.1.13`);
     assert.doesNotMatch(text, /\{\{[A-Z_]+\}\}/, `${guide} has no unrendered placeholder`);
   }
   assert.doesNotMatch(client, /hybrid 0\.90|（cosine）/, 'panel hints are current');

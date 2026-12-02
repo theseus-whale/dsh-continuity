@@ -22,12 +22,23 @@ window.__ModuleLoader__.load({
     const NS = 'dsh-continuity';
     const STATE_URL = '/dsh-continuity/state.json';
     const SETTINGS_URL = '/dsh-continuity/memory-settings.json';
-    const THRESHOLD_FIELDS = ['recallTau', 'cueTau', 'cueDelta'];
+    const THRESHOLD_FIELDS = ['recallTau', 'cueTau', 'cueDelta', 'hybridWeight', 'cueHybridWeight'];
     const THRESHOLD_IDS = {
       recallTau: 'memory-recall-tau',
       cueTau: 'memory-cue-tau',
       cueDelta: 'memory-cue-delta',
+      hybridWeight: 'memory-hybrid-weight',
+      cueHybridWeight: 'memory-cue-hybrid-weight',
     };
+    // Slider track per field (min / max / step); the numeric input may allow a wider range (inputMax).
+    const THRESHOLD_SPECS = {
+      recallTau: { min: 0, max: 1, step: 0.01 },
+      cueTau: { min: 0, max: 1, step: 0.01 },
+      cueDelta: { min: 0, max: 0.2, step: 0.005, inputMax: 1 },
+      hybridWeight: { min: 0, max: 1, step: 0.05 },
+      cueHybridWeight: { min: 0, max: 1, step: 0.05 },
+    };
+    const HYBRID_WEIGHT_FIELDS = new Set(['hybridWeight', 'cueHybridWeight']);
 
     const EN = {
       'panel.eyebrow': 'DSH CONTINUITY',
@@ -81,18 +92,25 @@ window.__ModuleLoader__.load({
       'tools.notObserved': 'current visibility not observed',
       'tools.parameters': 'Parameters',
       'settings.title': 'Memory thresholds',
-      'settings.hint': 'Three independent values. Saving changes no other setting.',
+      'settings.hint': 'Five independent values. Saving writes only the values you changed.',
       'settings.recallTau': 'Recall τ',
       'settings.recallTauHint': 'Manual memory_recall minimum score for the best candidate (hybrid).',
       'settings.cueTau': 'Cue τ',
-      'settings.cueTauHint': 'Minimum score for automatic cue injection (hybrid; weight follows cueHybridWeight, default 0.5).',
+      'settings.cueTauHint': 'Minimum score for automatic cue injection (hybrid score; cosine share set by Cue hybrid w).',
       'settings.cueDelta': 'Cue δ',
       'settings.cueDeltaHint': 'Minimum top1 − top2 score margin for automatic injection.',
+      'settings.hybridWeight': 'Recall hybrid w',
+      'settings.hybridWeightHint': 'Cosine share of the hybrid score for manual memory_recall; the rest is BM25 lexical evidence. 1 = cosine only, 0 = BM25 only. Lower values help keyword-style queries; 0.65 is the starting point.',
+      'settings.cueHybridWeight': 'Cue hybrid w',
+      'settings.cueHybridWeightHint': 'Cosine share for automatic cue. BM25 is normalized per query, so a low value lets unrelated input pass the Cue τ / δ gates; 0.8 is the starting point. Changing it shifts cue scores, so re-check Cue τ and δ.',
+      'settings.hybridLeft': 'BM25',
+      'settings.hybridRight': 'Cosine',
+      'settings.hybridReadout': 'Cosine {cosine}% · BM25 {bm25}%',
       'settings.save': 'Save thresholds',
       'settings.reset': 'Revert to saved',
       'settings.reload': 'Reload values',
       'settings.loading': 'Reading saved thresholds…',
-      'settings.invalid': 'Enter three finite numbers from 0 to 1.',
+      'settings.invalid': 'Enter five finite numbers from 0 to 1.',
       'settings.dirty': 'Unsaved changes',
       'settings.savedLive': 'Saved and applied to the current process.',
       'settings.savedRestart': 'Saved, but the current process was not updated; restart DSH to apply.',
@@ -155,18 +173,25 @@ window.__ModuleLoader__.load({
       'tools.notObserved': '当前可见性尚未观测',
       'tools.parameters': '参数',
       'settings.title': '记忆阈值',
-      'settings.hint': '三个数值彼此独立；保存不会改动其他配置。',
+      'settings.hint': '五个数值彼此独立；保存只写入改动过的值。',
       'settings.recallTau': 'Recall τ',
       'settings.recallTauHint': '手动 memory_recall 最佳候选的最低分（hybrid 分数）。',
       'settings.cueTau': 'Cue τ',
-      'settings.cueTauHint': '自动记忆注入的最低分（hybrid；权重见 cueHybridWeight，默认 0.5）。',
+      'settings.cueTauHint': '自动记忆注入的最低分（hybrid 分数；余弦比例见 Cue hybrid 权重）。',
       'settings.cueDelta': 'Cue δ',
       'settings.cueDeltaHint': '自动注入要求的第一名与第二名最小分差。',
+      'settings.hybridWeight': 'Recall hybrid 权重',
+      'settings.hybridWeightHint': '手动 memory_recall 的 hybrid 分数中余弦所占比例，其余为 BM25 词项证据；1 = 纯余弦，0 = 纯 BM25。调低有利于关键词式 query，起始值 0.65。',
+      'settings.cueHybridWeight': 'Cue hybrid 权重',
+      'settings.cueHybridWeightHint': '自动记忆注入的余弦比例。BM25 按每次查询归一化，权重太低会让无关输入也能通过 Cue τ／δ 门槛；起始值 0.8。改动会改变 Cue 分数分布，保存后请复核 Cue τ 与 δ。',
+      'settings.hybridLeft': 'BM25',
+      'settings.hybridRight': '余弦',
+      'settings.hybridReadout': '余弦 {cosine}% · BM25 {bm25}%',
       'settings.save': '保存阈值',
       'settings.reset': '恢复已保存值',
       'settings.reload': '重新读取',
       'settings.loading': '正在读取已保存阈值……',
-      'settings.invalid': '请输入三个 0 到 1 之间的有限数值。',
+      'settings.invalid': '请输入五个 0 到 1 之间的有限数值。',
       'settings.dirty': '有尚未保存的修改',
       'settings.savedLive': '已保存，并已在当前进程即时生效。',
       'settings.savedRestart': '已保存，但当前进程未更新；重启 DSH 后生效。',
@@ -269,6 +294,7 @@ window.__ModuleLoader__.load({
       settingHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
       settingLabel: { fontSize: 13, lineHeight: '18px', fontWeight: 650 },
       settingInputs: { display: 'grid', gridTemplateColumns: 'minmax(80px, 1fr) 76px', alignItems: 'center', gap: 12 },
+      settingScale: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, fontSize: 12 },
       slider: { width: '100%', margin: 0, accentColor: 'var(--dsw-alias-brand-primary)' },
       numberInput: {
         width: 76,
@@ -505,7 +531,10 @@ window.__ModuleLoader__.load({
             method: 'POST',
             cache: 'no-store',
             headers: { accept: 'application/json', 'content-type': 'application/json' },
-            body: JSON.stringify(Object.fromEntries(THRESHOLD_FIELDS.map(key => [key, Number(values[key])]))),
+            // Send only the values that changed: a τ-only save must not rewrite a hybrid weight.
+            body: JSON.stringify(Object.fromEntries(THRESHOLD_FIELDS
+              .filter(key => Number(values[key]) !== Number(savedValues[key]))
+              .map(key => [key, Number(values[key])]))),
           });
           const data = await response.json();
           if (!response.ok || data?.ok !== true) throw new Error(String(data?.error ?? `HTTP ${response.status}`));
@@ -537,22 +566,31 @@ window.__ModuleLoader__.load({
         h('div', { style: S.settingsGrid }, ...THRESHOLD_FIELDS.map(key => {
           const id = THRESHOLD_IDS[key];
           const disabled = busy || !writable || values === null;
+          const spec = THRESHOLD_SPECS[key];
+          const shown = values && Number.isFinite(Number(values[key])) ? Number(values[key]) : 0;
+          const scale = HYBRID_WEIGHT_FIELDS.has(key)
+            ? h('div', { style: S.settingScale, 'data-testid': `${id}-scale` },
+              h('span', null, t('settings.hybridLeft')),
+              h('span', { style: S.k }, fmt(t('settings.hybridReadout'), { cosine: Math.round(shown * 100), bm25: Math.round((1 - shown) * 100) })),
+              h('span', null, t('settings.hybridRight')))
+            : null;
           return h('div', { key, style: S.setting },
             h('div', { style: S.settingHead },
               h('label', { htmlFor: id, style: S.settingLabel }, t(`settings.${key}`)),
-              h('span', { style: S.k }, '0 – 1')),
+              h('span', { style: S.k }, `${spec.min} – ${spec.max}`)),
             h('div', { style: S.settingInputs },
               h('input', {
-                id: `${id}-slider`, 'data-testid': `${id}-slider`, type: 'range', min: 0, max: 1, step: 0.01,
-                value: values && Number.isFinite(Number(values[key])) ? Number(values[key]) : 0,
+                id: `${id}-slider`, 'data-testid': `${id}-slider`, type: 'range', min: spec.min, max: spec.max, step: spec.step,
+                value: shown,
                 disabled, 'aria-label': t(`settings.${key}`),
                 onChange: event => update(key, event.target.value),
               }),
               h('input', {
-                id, 'data-testid': id, type: 'number', min: 0, max: 1, step: 0.01,
+                id, 'data-testid': id, type: 'number', min: spec.min, max: spec.inputMax ?? spec.max, step: spec.step,
                 value: values?.[key] ?? '', disabled, style: S.numberInput,
                 onChange: event => update(key, event.target.value),
               })),
+            scale,
             h('p', { style: S.hint }, t(`settings.${key}Hint`)));
         })),
         h('div', { style: S.settingsActions },

@@ -1,15 +1,15 @@
-# DSH Continuity 5.1.11 安全自安装与升级指南
+# DSH Continuity 5.1.13 安全自安装与升级指南
 
 适用于🐋在本机安装、升级或回滚 Continuity。目标是：**任何时刻最多只有一个 Continuity 包、一个 Host 引用和一个客户端入口被加载；记忆格式升级与代码安装分开验收。**
 
 本次目标版本与安装包：
 
 ```text
-@theseus-whale/dsh-continuity@5.1.11
-theseus-whale-dsh-continuity-5.1.11.tgz
+@theseus-whale/dsh-continuity@5.1.13
+theseus-whale-dsh-continuity-5.1.13.tgz
 ```
 
-## 5.0.x → 5.1.11：这次变了什么
+## 5.0.x → 5.1.13：这次变了什么
 
 群友上一次拿到的是 5.0.10。5.1.x 换了记忆主体：**从逐块单行摘要（legacy fullseed）改为 Topic + Fact + 原始轮引用（`citation-shadow/v2`）**，旧 fullseed 索引不能直接变成新 Topic / Fact。因此：**从 5.0.x 升级并继续使用记忆，必须做一次全量 rebuild**；只装包、不启用新记忆则不需要。生成 prompt 在 5.1.5 定为 v31，之后没有再变；5.1.1–5.1.4 生成的记忆同样是旧 prompt（v28）的结果，升级后也要重建一次。各版本变化如下：
 
@@ -25,6 +25,8 @@ theseus-whale-dsh-continuity-5.1.11.tgz
 | 5.1.8 | **默认检索改为 cosine 与 BM25 等权 hybrid**；Recall τ 只判定最佳候选；help 要求 query 保留完整原句 | **老 overlay 必须手动迁移五个字段**（见 7.1），否则仍是旧的纯 cosine／0.9 配置 |
 | 5.1.9／5.1.10 | 删除 39 个从任何运行时入口都不可达的旧实验模块与 mood 运行路径；恢复 `./memory/pre-turn` 导出，公开接口与 5.1.1 相同 | 无配置变化；`mood.jsonl` 等旧文件不再增长，数据保留 |
 | 5.1.11 | 文档刷新：README／INSTALL／API 说明更新到当前事实；包内附带 4 份指南；面板阈值提示文字修正 | 无代码行为变化 |
+| 5.1.12 | 面板：Cue δ 滑条范围改为 0–0.2；新增“Recall hybrid 权重”与“Cue hybrid 权重”两个滑条，保存即时生效；**权重默认值改为 Recall 0.65、Cue 0.8**（Cue：5.1.8–5.1.11 迁移出的 0.5 会让无关输入也通过 Cue 门槛；Recall：0.65 对整句查询零代价，关键词列查询只掉一个名次，0.7 以上关键词开始掉出展示）；`memory_recall` help 加强“用整句表达关系／语义” | 5.1.8–5.1.11 用户把 `hybridWeight` 改为 0.65、`cueHybridWeight` 改为 0.8（面板滑条或手改 overlay）；无记忆链变化 |
+| 5.1.13 | **自动 Cue 只注入最佳 1 条**（不再连带四槽；`cueMaxHits = 2` 时第二条须自过 Cue τ 且 Topic 身份不同；不带最早／最晚槽）；**Cue τ 0.64 → 0.70、Cue δ 0.02 → 0.03** | 已有 `calibration` 的 overlay 由安装器迁移 τ／δ，或用面板滑条即时生效；手动 Recall 不变 |
 
 必须退役的旧包名：
 
@@ -34,18 +36,18 @@ dsh-continuity
 
 ## 先看这里：这次为什么需要 rebuild
 
-5.1.11 的记忆主体是 **Topic + Fact + 原始轮引用**，不是 5.0.x 的逐块单行摘要。旧 fullseed 索引不能直接变成新 Topic / Fact，因此：
+5.1.13 的记忆主体是 **Topic + Fact + 原始轮引用**，不是 5.0.x 的逐块单行摘要。旧 fullseed 索引不能直接变成新 Topic / Fact，因此：
 
 | 当前情况 | 代码安装后是否需要全量 rebuild | 说明 |
 |---|---:|---|
-| 4.12.9／5.0.x → 5.1.11，并继续使用新记忆 | **需要** | 从当前 session 的原始历史生成 citation-shadow/v2；旧 fullseed 保留作回滚，不手改旧 JSON |
+| 4.12.9／5.0.x → 5.1.13，并继续使用新记忆 | **需要** | 从当前 session 的原始历史生成 citation-shadow/v2；旧 fullseed 保留作回滚，不手改旧 JSON |
 | 只安装包，不启用新记忆 | 不需要 | 终点是冷启动验收，不自动 probe／start |
 | 只修改 recall／cue 阈值或规则文件 | 不需要 | 这些不是记忆格式变更 |
-| 5.1.1–5.1.4（生成 prompt v28）→ 5.1.11 | **需要** | 生成 prompt 已升到 v31；旧 state 可读但内容是旧 prompt 的结果；旧 job 为 `incompatible-job`，走 probe → 新 start，不 resume |
-| 5.1.5 及以后（已是 v31）→ 5.1.11 | 不需要 | 不改存储格式与生成 prompt；从 5.1.7 或更早升级还需迁移 7.1 的五个 hybrid 字段 |
-| 实验 shadow → 正式 5.1.11 | 不承诺直接续用旧 job | 先核对 schema、promptVersion 和 active state；旧 running／failed job 不得盲目 resume |
+| 5.1.1–5.1.4（生成 prompt v28）→ 5.1.13 | **需要** | 生成 prompt 已升到 v31；旧 state 可读但内容是旧 prompt 的结果；旧 job 为 `incompatible-job`，走 probe → 新 start，不 resume |
+| 5.1.5 及以后（已是 v31）→ 5.1.13 | 不需要 | 不改存储格式与生成 prompt；从 5.1.7 或更早升级还需迁移 7.1 的五个 hybrid 字段 |
+| 实验 shadow → 正式 5.1.13 | 不承诺直接续用旧 job | 先核对 schema、promptVersion 和 active state；旧 running／failed job 不得盲目 resume |
 
-**“5.0.x 升级后需要 rebuild”指新记忆启用流程，不是每轮维护，也不是每次启动都重建。**重建期间由🐋持续值守，完整流程见《Memory-Rebuild-5.1.11-安全操作与值守指南》。
+**“5.0.x 升级后需要 rebuild”指新记忆启用流程，不是每轮维护，也不是每次启动都重建。**重建期间由🐋持续值守，完整流程见《Memory-Rebuild-5.1.13-安全操作与值守指南》。
 
 ---
 
@@ -80,8 +82,8 @@ dsh-continuity
 
 ```powershell
 $ProfileRoot = 'C:\Users\<你的用户名>\.dsh\profiles\desktop'
-$Package = 'C:\path\to\theseus-whale-dsh-continuity-5.1.11.tgz'
-$ExpectedVersion = '5.1.11'
+$Package = 'C:\path\to\theseus-whale-dsh-continuity-5.1.13.tgz'
+$ExpectedVersion = '5.1.13'
 
 if (-not (Test-Path -LiteralPath $ProfileRoot -PathType Container)) {
   throw "Profile 不存在：$ProfileRoot"
@@ -125,7 +127,7 @@ node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json
 - `dsh.profile.bundles` 是否重复引用；
 - 是否有 `file:` 指向旧 tgz 或实验源码；
 - 是否有嵌套副本；
-- 是否存在 `@local/*-lab`、preset probe 等测试插件。它们不是 Continuity 5.1.11 的组成部分，不能用其输出替代正式工具验收。
+- 是否存在 `@local/*-lab`、preset probe 等测试插件。它们不是 Continuity 5.1.13 的组成部分，不能用其输出替代正式工具验收。
 
 ### 3.2 检查旧重建任务
 
@@ -257,7 +259,7 @@ if (Test-Path -LiteralPath $LegacyDir) {
 
 完整冷启动，不用热更新代替。依次检查：
 
-1. 插件列表只有一个 Continuity，版本为 `5.1.11`。
+1. 插件列表只有一个 Continuity，版本为 `5.1.13`。
 2. Cordis 树只有一个 Continuity 实例，引擎正常挂载。
 3. 工具目录中以下工具各出现一次：
    - `memory_recall`
@@ -268,7 +270,7 @@ if (Test-Path -LiteralPath $LegacyDir) {
    - `memory_restore`
    - `read_seq_range`
    - `read_raw_chunk`
-4. 面板可打开，“工具汇总”和 Recall τ／Cue τ／Cue δ 三项阈值可见。面板上 Cue τ 的提示文字目前仍写“hybrid 0.90”，这是过期文案，实际权重以 overlay 的 `cueHybridWeight` 为准。再调用一次 `memory_recall({ action: "help" })`：返回文本应包含“默认将 cosine 与 BM25 等权融合”“最多 4 条”“保留当前完整原句”，这是 5.1.8 以后的说明；若仍是旧文本，说明加载的不是 5.1.11。
+4. 面板可打开，“工具汇总”、Recall τ／Cue τ／Cue δ 三个阈值，以及“Recall hybrid 权重”“Cue hybrid 权重”两个滑条可见（5.1.12 起；Cue δ 滑条范围 0–0.2，两个权重滑条各带“余弦 x% · BM25 y%”读数）。再调用一次 `memory_recall({ action: "help" })`：返回文本应包含“默认将 cosine 与 BM25 等权融合”“最多 4 条”“保留当前完整原句”，这是 5.1.8 以后的说明；若仍是旧文本，说明加载的不是 5.1.13。
 5. 控制台没有：
    ```text
    duplicate factory registration
@@ -317,15 +319,15 @@ if (Test-Path -LiteralPath $LegacyDir) {
     "cueEnabled": true,
     "cueMode": "record-only",
     "rankBy": "hybrid",
-    "hybridWeight": 0.5,
+    "hybridWeight": 0.65,
     "topicWeight": 0.35,
     "cueRankBy": "hybrid",
-    "cueHybridWeight": 0.5,
+    "cueHybridWeight": 0.8,
     "recallTau": 0.55,
     "calibration": {
       "status": "un-calibrated",
-      "tau": 0.64,
-      "delta": 0.02
+      "tau": 0.7,
+      "delta": 0.03
     }
   }
 }
@@ -338,8 +340,8 @@ if (Test-Path -LiteralPath $LegacyDir) {
 - `allowLiveInjection: false` 与 `record-only` 用于重建和检索验收；此时只记录 cue，不向模型上下文自动注入。
 - 本地 BGE 目录必须包含 `config.json`、`tokenizer.json`、`tokenizer_config.json`、`onnx/model_quantized.onnx`；模型权重不随包提供。
 - `provider` 与 `model` 使用 DSH Host 已有配置；不添加 `credentials`、endpoint 或插件专用 API Key。
-- `0.55 / 0.64 / 0.02` 是当前验证起始值，不是所有会话永久最优值。先保留，完成样本评测后再调。
-- **从 5.1.7 或更早版本升级：**已有 overlay 里显式写的 `rankBy`、`hybridWeight`、`topicWeight`、`cueRankBy`、`cueHybridWeight` 会覆盖包默认值，升级包不会替你改。先备份，再只把这五个字段改成上面的值（手动 Recall 与自动 Cue 都改为等权 hybrid：`rankBy = "hybrid"`、`hybridWeight = 0.5`、`topicWeight = 0.35`、`cueRankBy = "hybrid"`、`cueHybridWeight = 0.5`），其余配置原样保留，改完冷启动。未迁移的表现是短关键词查询仍像旧版一样漏掉已知记忆。迁移字段本身不需要 rebuild（但 5.1.1–5.1.4 用户的全量 rebuild 是另一件必做的事，见前表），也不要靠调低 Recall τ 补救。
+- `0.55 / 0.70 / 0.03` 是当前验证起始值，不是所有会话永久最优值。先保留，完成样本评测后再调。
+- **从 5.1.7 或更早版本升级：**已有 overlay 里显式写的 `rankBy`、`hybridWeight`、`topicWeight`、`cueRankBy`、`cueHybridWeight` 会覆盖包默认值，升级包不会替你改。先备份，再只把这五个字段改成上面的值（`rankBy = "hybrid"`、`hybridWeight = 0.65`、`topicWeight = 0.35`、`cueRankBy = "hybrid"`、`cueHybridWeight = 0.8`；两个权重都不是 5.1.8 时的 0.5，原因见变更表 5.1.12），其余配置原样保留，改完冷启动。未迁移的表现是短关键词查询仍像旧版一样漏掉已知记忆；Cue 权重停在 0.5 的表现是无关输入也频繁触发自动注入；Recall 权重停在 0.5 则关键词式 query 更容易牵出无关高分命中。迁移字段本身不需要 rebuild（但 5.1.1–5.1.4 用户的全量 rebuild 是另一件必做的事，见前表），也不要靠调低 Recall τ 补救。
 
 ### 7.2 `local/unified-fold.json`
 
@@ -374,7 +376,7 @@ Host rebuild service、provider、embedder 或 sessionQuery 任一不可用，�
 
 ## 八、进入重建与最终启用
 
-从 5.0.x 升级并启用新记忆，或从 5.1.1–5.1.4（v28）升级到 5.1.11 时，按《Memory-Rebuild-5.1.11-安全操作与值守指南》执行一次全量重建：
+从 5.0.x 升级并启用新记忆，或从 5.1.1–5.1.4（v28）升级到 5.1.13 时，按《Memory-Rebuild-5.1.13-安全操作与值守指南》执行一次全量重建：
 
 ```text
 status
@@ -388,7 +390,7 @@ status
 → 再决定是否开启 live injection
 ```
 
-不要再用旧指南的 `formatErrors`、`completedChunks`、`totalChunks`、`liveBaseId` 或“单行第三人称摘要”作为 5.1.11 验收条件。
+不要再用旧指南的 `formatErrors`、`completedChunks`、`totalChunks`、`liveBaseId` 或“单行第三人称摘要”作为 5.1.13 验收条件。
 
 ### 开启自动 cue 的额外条件
 
@@ -404,14 +406,16 @@ status
     "liveSessionIds": ["<当前 session ID>"],
     "calibration": {
       "status": "ready",
-      "tau": 0.64,
-      "delta": 0.02
+      "tau": 0.7,
+      "delta": 0.03
     }
   }
 }
 ```
 
-`wouldInject` 是质量决策，`injected` 是 hook 实际投递，两者不能混为一谈；日志有记录也不等于 provider 请求一定包含该消息。阈值面板只修改 Recall τ、Cue τ、Cue δ，不会替用户开启 live。
+`wouldInject` 是质量决策，`injected` 是 hook 实际投递，两者不能混为一谈；日志有记录也不等于 provider 请求一定包含该消息。阈值面板只修改 Recall τ、Cue τ、Cue δ 与两个 hybrid 权重，不会替用户开启 live。
+
+5.1.13 起自动 cue 只注入最佳 1 条（一个 Topic 连同成员 Facts，或一个 Fact 连同父 Topic），不再连带手动 Recall 的四槽；`cueMaxHits = 2` 时第二条须自己过 Cue τ 且 Topic 身份不同，永远不带最早／最晚槽。Cue τ 0.70、Cue δ 0.03 是为 0.8 权重选的保守起点：冻结快照上无关输入在 0.64 时已不触发，相关 query 触发从 7/10 降到约 5/10。现场若觉得该来的没来，先微调 Cue τ（例如 0.66–0.68），不要动权重。
 
 ---
 
@@ -431,7 +435,7 @@ status
 
 ### rebuild 前 recall 仍走旧结果
 
-5.0.x 旧 fullseed 可以在过渡阶段保留。完成新重建前，不把 legacy 命中当成 5.1.11 验收；新 citation state 启用后，recall 应为 citation-only，错误不得静默回退 legacy。
+5.0.x 旧 fullseed 可以在过渡阶段保留。完成新重建前，不把 legacy 命中当成 5.1.13 验收；新 citation state 启用后，recall 应为 citation-only，错误不得静默回退 legacy。
 
 ### 未授权 session 出现记忆
 
@@ -439,11 +443,15 @@ status
 
 ### 短关键词查询找不到已知记忆，或 Recall 像旧版一样漏
 
-5.1.8 起默认检索是等权 hybrid，但老 overlay 里显式写的 `rankBy`、`hybridWeight`、`topicWeight`、`cueRankBy`、`cueHybridWeight` 会覆盖包默认值。按 7.1 只迁移这五个字段（手动 Recall 与自动 Cue 都改为 `hybrid`／`0.5`，`topicWeight = 0.35`），其余配置不动，冷启动后用一句完整原句再试。不要为此 rebuild，也不要先调低 Recall τ。
+5.1.8 起默认检索是等权 hybrid，但老 overlay 里显式写的 `rankBy`、`hybridWeight`、`topicWeight`、`cueRankBy`、`cueHybridWeight` 会覆盖包默认值。按 7.1 只迁移这五个字段（两者都改为 `hybrid`，`hybridWeight = 0.65`、`cueHybridWeight = 0.8`、`topicWeight = 0.35`），其余配置不动，冷启动后用一句完整原句再试。不要为此 rebuild，也不要先调低 Recall τ。
+
+### 无关输入也频繁出现自动记忆
+
+这是 Cue 权重停在 0.5 的典型表现（见自查表第三节的扫描数据）。在面板把“Cue hybrid 权重”调到 0.8 并保存，即时生效；不要先调高 Cue τ。
 
 ### 测试工具干扰验收
 
-`memory_search` 来自独立插件，不属于 Continuity 5.1.11。若模型绕过 `memory_recall` 使用它，先记录工具来源；备份后停用对应测试插件并冷启动，不删除其他插件源码或共享数据。
+`memory_search` 来自独立插件，不属于 Continuity 5.1.13。若模型绕过 `memory_recall` 使用它，先记录工具来源；备份后停用对应测试插件并冷启动，不删除其他插件源码或共享数据。
 
 ---
 
@@ -464,7 +472,7 @@ status
 ## 十一、🐋报告模板
 
 ```text
-目标版本：5.1.11
+目标版本：5.1.13
 安装包路径：
 SHA-256：
 ProfileRoot：
@@ -489,4 +497,4 @@ cue：record-only／live，阈值与实际 decision
 异常与证据：
 ```
 
-没有对应检查输出时，不写“应该好了”。只完成安装时不宣称新记忆已升级；只有重建与原文闭环完成后，才报告 5.1.11 记忆可用。
+没有对应检查输出时，不写“应该好了”。只完成安装时不宣称新记忆已升级；只有重建与原文闭环完成后，才报告 5.1.13 记忆可用。
