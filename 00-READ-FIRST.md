@@ -1,6 +1,6 @@
 # 00 — 先读这个
 
-`@theseus-whale/dsh-continuity` 是 DSH Host 的会话内连续性记忆插件。当前版本 **5.1.18**。
+`@theseus-whale/dsh-continuity` 是 DSH Host 的会话内连续性记忆插件。当前版本 **5.1.19**。
 
 ## 它做什么
 
@@ -41,6 +41,7 @@
 - **Cue τ 默认 0.68，且不再有逐轮摘要的后台任务**（5.1.16 起）：每轮结束后不再调用一次 LLM；`fullseedEnqueue`／`fullseedWorker` 被忽略，旧版 fullseed 库停止增长。
 - **`session_log` 回到预设，记忆提示只看上下文，规则提示取消时间窗，新增 `memory_settings`，修复重建后丢折**（5.1.17 起）：工具汇总页重新有 `session_log`（按字面关键词检索会话原文；5.0.0–5.1.16 只在 `legacyAbcK: true` 时注册）；同一条 Fact（Fact 命中）或同一个 Topic（Topic 命中）的提示还在上下文里就保留、不重注，离开上下文后下一轮即可再注入，30 分钟的 `recent-duplicate` 窗取消；规则提示的 30 分钟重复窗一并取消，τ 默认 0.56 → 0.66（安装器只在 overlay 仍写 0.56 或 0.62 时迁移）；`memory_settings` 让会话查看插件开关、管理自己的白名单成员；重建后第一次压实不再丢折，`resume` 不重跑已完成任务，新增 `catchup` 补折。
 - **`session_log` 的 `grep` 输出更安静**（5.1.18 起）：同一个模型步骤里的命中合并成一处、每处一行；只搜对话，运行环境快照、规则／记忆提示这类注入内容、系统提示和它自己以前的 grep 调用都不搜；短的本地时间，头行不带 session id；新增 `order="newest"`（从新到旧）、`afterSeq`／`beforeSeq`（限定 seq 范围）、`roles`（只搜某几类）；截断时末行写明怎么取剩下的。只改 `grep` 的输出，`index`／`get`／`stats` 不变；不动 overlay 里的任何值，不需要 rebuild。
+- **纯文档：本地小模型要在安装时下载**（5.1.19 起）：记忆用的 `Xenova/bge-small-zh-v1.5` 包里不带，插件也不会自己下载；每台机器在启用记忆前下载一次四个文件（约 24.5 MB）、核对 SHA-256，两份 overlay 的 `embeddingModel` 指向这个目录（安装指南 3.5）。没有它就没有向量——插件能加载、工具都在、冷启动验收也能过，recall、自动提示、重建和折投影却在第一次算向量时才报错。不改代码、不动 overlay 里的任何值、不需要 rebuild；记忆已经在正常用的机器不用重下。另更正 README 主链图里“等权 hybrid”的旧说法（5.1.12 起权重是 0.65／0.8）。维护者本机已于 2026-12-03 从 5.1.18 升级到 5.1.19（离线核对 PASS：安装目录与包内文件逐文件一致、overlay 一字节未变；模型检查输出 `BGE check OK: 512 dimensions`）。
 
 ## 最容易误会的地方
 

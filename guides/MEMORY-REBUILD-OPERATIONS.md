@@ -1,10 +1,10 @@
-# DSH Continuity 5.1.18 memory_rebuild 安全操作与值守指南
+# DSH Continuity 5.1.19 memory_rebuild 安全操作与值守指南
 
-适用于 DSH Continuity 5.1.18 的 Host `memory_rebuild`，当前生成格式为 **Topic + Fact + 原始自然轮引用**，存储格式为 `citation-shadow/v2`。
+适用于 DSH Continuity 5.1.19 的 Host `memory_rebuild`，当前生成格式为 **Topic + Fact + 原始自然轮引用**，存储格式为 `citation-shadow/v2`。
 
 不适用于 Coo 同名工具，也不适用于旧版 `bc-relabel`、A／C／K 表或手工索引替换流程。
 
-用户已经明确要求“重建记忆／升级到 5.1.18 新记忆／安装并重建”后，🐋按本指南完成正常路径，不逐站反问。**异常时停止自动流程，保留现场并报告；不能用反复 probe、start、resume 或重启掩盖根因。**
+用户已经明确要求“重建记忆／升级到 5.1.19 新记忆／安装并重建”后，🐋按本指南完成正常路径，不逐站反问。**异常时停止自动流程，保留现场并报告；不能用反复 probe、start、resume 或重启掩盖根因。**
 
 ---
 
@@ -42,9 +42,9 @@ job 终态字段合格
 ## 二、开始前检查
 
 1. 当前 session 是用户明确授权的 session，不按名称猜 UUID。
-2. 只有一个 Continuity，版本为 `5.1.18`，第一次冷启动验收已通过。
+2. 只有一个 Continuity，版本为 `5.1.19`，第一次冷启动验收已通过。
 3. 当前 session 已列入 `memory-resonance.json` 的 `sessionIds`，`citationShadow.enabled = true`。选择 Continuity 预设时，Host 会自动把当前 sessionId 合并进 `memory-resonance.json` 与 `unified-fold.json` 的 `sessionIds` 并同步运行状态；只有两份 overlay 都已 `enabled: true` 才生效。
-4. 本地 BGE 模型文件完整，Host provider、embedder、sessionQuery 均可用。
+4. 本地小模型 `Xenova/bge-small-zh-v1.5` 的四个文件齐全、哈希核对过（包里不带、插件也不会自己下载，每台机器下载一次：安装指南 3.5），两份 overlay 的 `embeddingModel` 指向它；Host provider、embedder、sessionQuery 均可用。
 5. DSH provider 无 401 或传输故障；凭据由 DSH 管理。
 6. profile 与 `~/.dsh/continuity` 已有备份，原始 session 不会被重建修改。
 7. 已禁用 legacy fullseed worker 作为新主链，避免双线写入；旧 fullseed base 不删除。
@@ -93,7 +93,7 @@ memory_rebuild({ action: "status" })
 | `incompatible-job` | 旧 job 的 schema／alignment／prompt 不兼容；禁止强续、禁止编辑 job.json |
 | `not-authorized` | 修当前 session allowlist 并冷启动；不得 start |
 
-从 5.1.1–5.1.4（生成 prompt v28）升级到 5.1.18 时，旧 job 会按 `incompatible-job` 处理：不要 resume，按本指南从 probe → 新 start 做一次全量重建，才能得到 v31 的 Topic／Fact。从 5.1.5 及以后升级不需要重建。
+从 5.1.1–5.1.4（生成 prompt v28）升级到 5.1.19 时，旧 job 会按 `incompatible-job` 处理：不要 resume，按本指南从 probe → 新 start 做一次全量重建，才能得到 v31 的 Topic／Fact。从 5.1.5 及以后升级不需要重建。
 
 ---
 
@@ -322,7 +322,7 @@ resume 会复用 cacheKey、原始视图、previousContextHash、schema、alignm
 | 缺 `[Facts]`、只返回模板、异常短输入 | 5.1.7 起会带上一次错误自动重试一次；仍失败则保存 attempts、usage、finishReason 与原文范围，不手工伪造折 |
 | Markdown Facts／01r JSON 解析失败 | Facts 一次带反馈重试；01r 复核两次无效则保留原始 Facts（`fact-budget-review-invalid`）。不要用文本替换绕过 parser |
 | invalid references／未知 turn／未知 chunk | 停止；由维护者检查生成与对齐，不猜一个合法地址 |
-| invalid vector／模型缺失 | 检查本地 BGE 文件与 embedding 身份；向量未修复前不 resume |
+| invalid vector／模型缺失 | 报错以 `memory embedder:` 开头就是模型目录的问题：按安装指南 3.5 核对四个文件的大小与哈希，不对就重新下载；向量未修复前不 resume |
 | `no-completed-folds` | 当前没有已完成折；保留原始历史，不制造 compaction 标记 |
 | `fact-budget-exceeded` | 非致命 review，不是 failed；记录并抽样检查 Facts 是否过碎／过多 |
 | `topic-budget-exceeded` | 非致命 review：Topic 数经一次修正重试后仍超上限，全部保留并以 complete-with-review 完成 |

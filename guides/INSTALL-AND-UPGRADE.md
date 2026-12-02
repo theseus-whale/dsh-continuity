@@ -1,15 +1,15 @@
-# DSH Continuity 5.1.18 安全自安装与升级指南
+# DSH Continuity 5.1.19 安全自安装与升级指南
 
 适用于🐋在本机安装、升级或回滚 Continuity。目标是：**任何时刻最多只有一个 Continuity 包、一个 Host 引用和一个客户端入口被加载；记忆格式升级与代码安装分开验收。**
 
 本次目标版本与安装包：
 
 ```text
-@theseus-whale/dsh-continuity@5.1.18
-theseus-whale-dsh-continuity-5.1.18.tgz
+@theseus-whale/dsh-continuity@5.1.19
+theseus-whale-dsh-continuity-5.1.19.tgz
 ```
 
-## 5.0.x → 5.1.18：这次变了什么
+## 5.0.x → 5.1.19：这次变了什么
 
 群友上一次拿到的是 5.0.10。5.1.x 换了记忆主体：**从逐块单行摘要（legacy fullseed）改为 Topic + Fact + 原始轮引用（`citation-shadow/v2`）**，旧 fullseed 索引不能直接变成新 Topic / Fact。因此：**从 5.0.x 升级并继续使用记忆，必须做一次全量 rebuild**；只装包、不启用新记忆则不需要。生成 prompt 在 5.1.5 定为 v31，之后没有再变；5.1.1–5.1.4 生成的记忆同样是旧 prompt（v28）的结果，升级后也要重建一次。各版本变化如下：
 
@@ -32,6 +32,7 @@ theseus-whale-dsh-continuity-5.1.18.tgz
 | 5.1.16 | **Cue τ 默认 0.70 → 0.68**；**移除逐轮逐块摘要的后台 worker 及依附它的 coverage／backfill**（不再有每轮一次的 LLM 调用；`fullseedEnqueue`／`fullseedWorker`／`coverage` 被忽略） | 安装器只把仍等于旧默认值（0.64 或 0.70）的 `calibration.tau` 改为 0.68，面板里自己选的值不动；旧 fullseed 库停止增长；不改存储与生成 prompt，不需要 rebuild |
 | 5.1.17 | **`session_log` 回到预设里**（5.0.0–5.1.16 只在 `legacyAbcK: true` 时注册，出厂预设没有它，工具汇总页也就没有这一行）；**记忆提示去重不再看时间**：同一条 Fact、或同一个 Topic 的提示还在上下文里就原样保留、不重注（Fact 对 Fact、Topic 对 Topic）；**规则提示的 30 分钟重复窗取消**，τ 默认值 0.56 → 0.66；**新增 `memory_settings`**（查看本 session 的开关与白名单成员，`enroll`／`release` 管理自己的名单项）；**修复重建后第一次压实丢折、`resume` 重跑已完成任务**，新增 `memory_rebuild` 的 `catchup` | 一条迁移：overlay 里 `ruleCue.tau` 仍等于 0.56 或 0.62 时改为 0.66（没有这个键的不写）；不改其他阈值、不需要 rebuild；旧 overlay 里的 `autoRecall.historyWindowMs`、`ruleCue.historyWindowMs` 被忽略。升级后看得出变化的地方：工具汇总页多出 `session_log` 与 `memory_settings`，上一轮的记忆提示不再在下一轮开头被撤掉，规则每轮重新评估 |
 | 5.1.18 | **`session_log` 的 `grep` 输出更安静**：同一个模型步骤里的命中合并成一处、每处一行；只搜对话（用户、助手、工具调用、工具结果），运行环境快照、规则／记忆提示这类注入内容、系统提示和它自己以前的 grep 调用都不搜；时间改为短的本地时间，头行不再带完整 session id；新增 `order="newest"`（从新到旧）、`afterSeq`／`beforeSeq`（限定 seq 范围）、`roles`（只搜某几类）；没显示全时末行写明剩下的怎么取 | 没有迁移：不动 overlay 里的任何值，不改存储与生成 prompt，不需要 rebuild；只改 `grep` 的输出，`index`／`get`／`stats` 不变。升级后看得出变化的地方：同一句 `session_log grep` 返回的行数变少、每行时间是 `MM-DD HH:MM`、头行不再带 `session=`、末行不再只说“被截断” |
+| 5.1.19 | **纯文档：本地小模型要在安装时下载**。记忆用的 `Xenova/bge-small-zh-v1.5` 包里不带，插件也不会自己下载：每台机器在启用记忆前下载一次四个文件（约 24.5 MB）并核对哈希，两份 overlay 的 `embeddingModel` 指向这个目录（3.5）。没有它就没有向量——插件能加载、工具都在、冷启动验收也能过，recall、自动提示、重建和折投影却在第一次算向量时才报错 | 没有迁移：不改代码，不动 overlay 里的任何值，不需要 rebuild。记忆已经在正常用的机器本来就备好了模型，不用重下；只装包、不启用记忆的机器可以不下 |
 
 必须退役的旧包名：
 
@@ -41,18 +42,18 @@ dsh-continuity
 
 ## 先看这里：这次为什么需要 rebuild
 
-5.1.18 的记忆主体是 **Topic + Fact + 原始轮引用**，不是 5.0.x 的逐块单行摘要。旧 fullseed 索引不能直接变成新 Topic / Fact，因此：
+5.1.19 的记忆主体是 **Topic + Fact + 原始轮引用**，不是 5.0.x 的逐块单行摘要。旧 fullseed 索引不能直接变成新 Topic / Fact，因此：
 
 | 当前情况 | 代码安装后是否需要全量 rebuild | 说明 |
 |---|---:|---|
-| 4.12.9／5.0.x → 5.1.18，并继续使用新记忆 | **需要** | 从当前 session 的原始历史生成 citation-shadow/v2；旧 fullseed 保留作回滚，不手改旧 JSON |
+| 4.12.9／5.0.x → 5.1.19，并继续使用新记忆 | **需要** | 从当前 session 的原始历史生成 citation-shadow/v2；旧 fullseed 保留作回滚，不手改旧 JSON |
 | 只安装包，不启用新记忆 | 不需要 | 终点是冷启动验收，不自动 probe／start |
 | 只修改 recall／cue 阈值或规则文件 | 不需要 | 这些不是记忆格式变更 |
-| 5.1.1–5.1.4（生成 prompt v28）→ 5.1.18 | **需要** | 生成 prompt 已升到 v31；旧 state 可读但内容是旧 prompt 的结果；旧 job 为 `incompatible-job`，走 probe → 新 start，不 resume |
-| 5.1.5 及以后（已是 v31）→ 5.1.18 | 不需要 | 不改存储格式与生成 prompt；从 5.1.7 或更早升级还需迁移 7.1 的五个 hybrid 字段 |
-| 实验 shadow → 正式 5.1.18 | 不承诺直接续用旧 job | 先核对 schema、promptVersion 和 active state；旧 running／failed job 不得盲目 resume |
+| 5.1.1–5.1.4（生成 prompt v28）→ 5.1.19 | **需要** | 生成 prompt 已升到 v31；旧 state 可读但内容是旧 prompt 的结果；旧 job 为 `incompatible-job`，走 probe → 新 start，不 resume |
+| 5.1.5 及以后（已是 v31）→ 5.1.19 | 不需要 | 不改存储格式与生成 prompt；从 5.1.7 或更早升级还需迁移 7.1 的五个 hybrid 字段 |
+| 实验 shadow → 正式 5.1.19 | 不承诺直接续用旧 job | 先核对 schema、promptVersion 和 active state；旧 running／failed job 不得盲目 resume |
 
-**“5.0.x 升级后需要 rebuild”指新记忆启用流程，不是每轮维护，也不是每次启动都重建。**重建期间由🐋持续值守，完整流程见《Memory-Rebuild-5.1.18-安全操作与值守指南》。
+**“5.0.x 升级后需要 rebuild”指新记忆启用流程，不是每轮维护，也不是每次启动都重建。**重建期间由🐋持续值守，完整流程见《Memory-Rebuild-5.1.19-安全操作与值守指南》。
 
 ---
 
@@ -69,6 +70,7 @@ dsh-continuity
 9. **不发布、不推送。**自安装不包含 `npm publish`、git commit 或 git push。
 10. **不泄露凭据。**不把 API Key 写入 overlay、日志或截图；provider 凭据由 DSH 自己管理。
 11. **不无差别杀进程。**只关闭确认属于相关 DSH／Host 的进程，不对全部 `node.exe` 强制结束。
+12. **装好包不等于记忆可用。**本地小模型 `Xenova/bge-small-zh-v1.5` 包里不带，插件也不会自己下载：每台机器在启用记忆前下载一次四个文件并核对哈希（3.5）。缺了它，安装验收照样能过，只是没有向量。
 
 ### 🐋的执行边界
 
@@ -87,8 +89,9 @@ dsh-continuity
 
 ```powershell
 $ProfileRoot = 'C:\Users\<你的用户名>\.dsh\profiles\desktop'
-$Package = 'C:\path\to\theseus-whale-dsh-continuity-5.1.18.tgz'
-$ExpectedVersion = '5.1.18'
+$Package = 'C:\path\to\theseus-whale-dsh-continuity-5.1.19.tgz'
+$ExpectedVersion = '5.1.19'
+$ModelRoot = Join-Path $env:LOCALAPPDATA 'dsh-models\Xenova\bge-small-zh-v1.5'
 
 if (-not (Test-Path -LiteralPath $ProfileRoot -PathType Container)) {
   throw "Profile 不存在：$ProfileRoot"
@@ -99,7 +102,7 @@ if (-not (Test-Path -LiteralPath $Package -PathType Leaf)) {
 Set-Location -LiteralPath $ProfileRoot
 ```
 
-确认当前目录确实是 DSH profile：
+最后一行是本地小模型要放的目录，3.5 会用到；想放在别处就改这一行。确认当前目录确实是 DSH profile：
 
 ```powershell
 Get-Location
@@ -132,7 +135,7 @@ node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json
 - `dsh.profile.bundles` 是否重复引用；
 - 是否有 `file:` 指向旧 tgz 或实验源码；
 - 是否有嵌套副本；
-- 是否存在 `@local/*-lab`、preset probe 等测试插件。它们不是 Continuity 5.1.18 的组成部分，不能用其输出替代正式工具验收。
+- 是否存在 `@local/*-lab`、preset probe 等测试插件。它们不是 Continuity 5.1.19 的组成部分，不能用其输出替代正式工具验收。
 
 ### 3.2 检查旧重建任务
 
@@ -169,6 +172,49 @@ Write-Host "备份位置：$Backup"
 ```
 
 备份未完成、空间不足或复制报错时停止。保留备份目录，不覆盖上一次已知良好备份。
+
+### 3.5 准备本地小模型（每台机器一次）
+
+Continuity 的记忆靠本地的小模型 `Xenova/bge-small-zh-v1.5` 算向量：Fact 和 Topic 的向量、`memory_recall` 的 query 向量、自动提示的匹配、`memory_rebuild` 与 `catchup`、修正与恢复、压缩后的折投影，都要用它。**npm 包里不带这个模型，插件也不会自己下载。**所以装好包还不算完：每台机器在启用记忆前要把四个文件（共 24,451,050 字节，约 24.5 MB）下载一次、核对哈希，再把两份 overlay 的 `embeddingModel` 指向这个目录。几个 profile 可以共用同一个目录。
+
+没有它时会发生什么，先说清楚，免得装完才发现——**检查发生在第一次算向量的时候，不在启动时**，所以第六节的冷启动验收看不出模型缺失：
+
+- overlay 里没写 `embeddingModel`：预设的默认值是 `./models/Xenova/bge-small-zh-v1.5`，指向安装目录里一个包里根本没有的目录。第一次算向量时报 `memory embedder: local Xenova model is incomplete; obtain Xenova/bge-small-zh-v1.5 before enabling memory features (missing: config.json, tokenizer.json, tokenizer_config.json, onnx/model_quantized.onnx)`。
+- 写了绝对路径，但目录里缺文件或文件没下完：同一条报错，只列缺的那一个，例如 `memory embedder: local Xenova model is incomplete; obtain Xenova/bge-small-zh-v1.5 before enabling memory features (missing: onnx/model_quantized.onnx)`。检查只看文件在不在，所以下完要核对哈希。
+- 写成了相对路径（开头没有 `./`）：报 `memory embedder: provide an absolute local directory for Xenova/bge-small-zh-v1.5; see INSTALL.md`。
+
+三种情况结果一样：没有向量，recall、自动提示、重建和折投影都跑不了。`read_seq_range`、`read_raw_chunk`、`session_log` 读的是会话原文，不需要模型，照常可用。“默认是关着的”说的是要不要给某个会话启用记忆；模型是启用之前就得备好的东西。
+
+目录放哪里：任何**绝对路径**都行，只有两处不要放——profile 的 `node_modules` 里（每次安装、升级都会被替换），和 `~/.dsh/continuity` 下（会话守卫会拦住🐋的文件工具，下载命令写不进去）。本指南用 `%LOCALAPPDATA%\dsh-models\Xenova\bge-small-zh-v1.5`，也就是第二节里的 `$ModelRoot`；想放别处就改 `$ModelRoot`。路径里有空格或中文都可以。
+
+模型是 `Xenova/bge-small-zh-v1.5`，revision 固定为 `75c43b069aac4d136ba6bc1122f995fedcfd2781`。四个文件：`config.json`（716 字节）、`tokenizer.json`（439,125 字节）、`tokenizer_config.json`（367 字节）、`onnx/model_quantized.onnx`（24,010,842 字节）。下载并核对（PowerShell。官方地址 `huggingface.co` 连不上时，把 `$Base` 那一行的域名换成 `hf-mirror.com`，路径相同。镜像只是转发同一个仓库的文件，下载后照样核对哈希，所以走哪个域名都不影响安全）：
+
+```powershell
+$ModelRoot = Join-Path $env:LOCALAPPDATA 'dsh-models\Xenova\bge-small-zh-v1.5'
+$Revision = '75c43b069aac4d136ba6bc1122f995fedcfd2781'
+$Base = "https://huggingface.co/Xenova/bge-small-zh-v1.5/resolve/$Revision"  # unreachable: use https://hf-mirror.com instead
+$ProgressPreference = 'SilentlyContinue'
+New-Item -ItemType Directory -Force -Path (Join-Path $ModelRoot 'onnx') | Out-Null
+foreach ($File in @('config.json', 'tokenizer.json', 'tokenizer_config.json', 'onnx/model_quantized.onnx')) {
+  Invoke-WebRequest -Uri "$Base/$File" -OutFile (Join-Path $ModelRoot ($File -replace '/', '\')) -UseBasicParsing -ErrorAction Stop
+}
+
+$Expected = [ordered]@{
+  'config.json' = 'd4193ead3a810fd694fa8a31d7fc72fbaebc0668b603e398734bf2f6538ff42f'
+  'tokenizer.json' = '48cea5d44424912a6fd1ea647bf4fe50b55ab8b1e5879c3275f80e339e8fae26'
+  'tokenizer_config.json' = 'e6f3b96db926a37d4039995fbf5ad17de158dfb8f6343d607e4dbaad18d75f5a'
+  'onnx/model_quantized.onnx' = '15b717c382bcb518ba457b93ea6850ede7f4f1cd8937454aa06972366cd19bcc'
+}
+foreach ($File in $Expected.Keys) {
+  $Actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $ModelRoot ($File -replace '/', '\'))).Hash.ToLower()
+  if ($Actual -ne $Expected[$File]) { throw "model file hash mismatch, delete it and download again: $File ($Actual)" }
+}
+Get-ChildItem -LiteralPath $ModelRoot -Recurse -File | Select-Object Name, Length
+```
+
+哈希对不上就不要用：多半是没下完。把那个文件删掉重下，四个都对了才往下走。revision 写死在地址里，只要上游仓库不删这个版本，下到的就是这四个文件。维护者在 2026-12-03 从镜像下载过一遍，四个文件哈希一致，并用包里的 embedder 代码加载成功（512 维）；官方地址在维护者的网络下连不上，所以指南同时写了镜像。
+
+已经在正常用记忆的机器（例如从 5.1.18 升级）不用重下：模型本来就在，核对一遍哈希即可。
 
 ---
 
@@ -264,7 +310,7 @@ if (Test-Path -LiteralPath $LegacyDir) {
 
 完整冷启动，不用热更新代替。依次检查：
 
-1. 插件列表只有一个 Continuity，版本为 `5.1.18`。
+1. 插件列表只有一个 Continuity，版本为 `5.1.19`。
 2. Cordis 树只有一个 Continuity 实例，引擎正常挂载。
 3. 工具目录中以下工具各出现一次：
    - `memory_recall`
@@ -290,6 +336,13 @@ if (Test-Path -LiteralPath $LegacyDir) {
    不得同时请求旧 `dsh-continuity/client.js`。
 7. 未授权 session 不出现 Continuity memory cue、Rule Cue、history-map 或规则／习惯 carrier。
 8. `runtime-context`、`skill-catalog`、`time-context` 是 DSH 基础上下文，不误判为 Continuity。
+9. 要启用记忆时，本地 BGE 检查通过（5.1.19 起写明做法）。上面 1–8 项在有模型、没模型的机器上表现完全一样，所以模型要单独查。先确认 3.5 的四个文件哈希都对，再执行下面三行：它是一个独立的 Node 进程，让包自己的 embedder 把四个文件加载一遍，不影响 DSH。
+   ```powershell
+   $env:CONTINUITY_PKG = Join-Path $ProfileRoot 'node_modules\@theseus-whale\dsh-continuity'
+   $env:MODEL_DIR = $ModelRoot
+   node --input-type=module -e "const { pathToFileURL } = await import('node:url'); try { const { createBgeEmbedder } = await import(pathToFileURL(process.env.CONTINUITY_PKG + '/src/turn-ping/host-adapters.mjs').href); const vector = await createBgeEmbedder({ model: process.env.MODEL_DIR })('model check', 'query'); if (vector.length !== 512) throw new Error('dimensions: ' + vector.length); console.log('BGE check OK: 512 dimensions') } catch (error) { console.error('BGE check failed: ' + error.message); process.exit(1) }"
+   ```
+   输出 `BGE check OK: 512 dimensions` 即通过，证明四个文件能被这个 profile 的运行环境加载；输出以 `BGE check failed:` 开头就是没通过，后面跟着的原因是 3.5 列出的报错之一。端到端的证明仍是重建之后在这个会话上做一次真实的 `memory_recall`。只装包、不启用记忆的，这一项可以跳过。
 
 任何一项失败：停止，不进入 overlay 启用或 rebuild。
 
@@ -343,7 +396,7 @@ if (Test-Path -LiteralPath $LegacyDir) {
 - `sessionIds` 必须显式列出，不会自动扩展到所有会话。
 - 初次升级关闭 legacy fullseed worker，避免旧逐轮摘要与新管线并行写入。
 - `allowLiveInjection: false` 与 `record-only` 用于重建和检索验收；此时只记录 cue，不向模型上下文自动注入。
-- 本地 BGE 目录必须包含 `config.json`、`tokenizer.json`、`tokenizer_config.json`、`onnx/model_quantized.onnx`；模型权重不随包提供。
+- `embeddingModel` 填 3.5 里的模型目录（绝对路径，即 `$ModelRoot`）；`unified-fold.json` 及其 `citationShadow` 里也填同一个。目录必须包含 `config.json`、`tokenizer.json`、`tokenizer_config.json`、`onnx/model_quantized.onnx`。模型权重不随包提供，插件也不会自己下载——不写这个键，用的是预设里指向安装目录的默认路径，那里没有文件，第一次算向量就会报 3.5 列出的错。
 - `provider` 与 `model` 使用 DSH Host 已有配置；不添加 `credentials`、endpoint 或插件专用 API Key。
 - `0.55 / 0.68 / 0.03` 是当前验证起始值，不是所有会话永久最优值。先保留，完成样本评测后再调。
 - **从 5.1.7 或更早版本升级：**已有 overlay 里显式写的 `rankBy`、`hybridWeight`、`topicWeight`、`cueRankBy`、`cueHybridWeight` 会覆盖包默认值，升级包不会替你改。先备份，再只把这五个字段改成上面的值（`rankBy = "hybrid"`、`hybridWeight = 0.65`、`topicWeight = 0.35`、`cueRankBy = "hybrid"`、`cueHybridWeight = 0.8`；两个权重都不是 5.1.8 时的 0.5，原因见变更表 5.1.12），其余配置原样保留，改完冷启动。未迁移的表现是短关键词查询仍像旧版一样漏掉已知记忆；Cue 权重停在 0.5 的表现是无关输入也频繁触发自动注入；Recall 权重停在 0.5 则关键词式 query 更容易牵出无关高分命中。迁移字段本身不需要 rebuild（但 5.1.1–5.1.4 用户的全量 rebuild 是另一件必做的事，见前表），也不要靠调低 Recall τ 补救。
@@ -381,7 +434,7 @@ Host rebuild service、provider、embedder 或 sessionQuery 任一不可用，�
 
 ## 八、进入重建与最终启用
 
-从 5.0.x 升级并启用新记忆，或从 5.1.1–5.1.4（v28）升级到 5.1.18 时，按《Memory-Rebuild-5.1.18-安全操作与值守指南》执行一次全量重建：
+从 5.0.x 升级并启用新记忆，或从 5.1.1–5.1.4（v28）升级到 5.1.19 时，按《Memory-Rebuild-5.1.19-安全操作与值守指南》执行一次全量重建：
 
 ```text
 status
@@ -395,7 +448,7 @@ status
 → 再决定是否开启 live injection
 ```
 
-不要再用旧指南的 `formatErrors`、`completedChunks`、`totalChunks`、`liveBaseId` 或“单行第三人称摘要”作为 5.1.18 验收条件。
+不要再用旧指南的 `formatErrors`、`completedChunks`、`totalChunks`、`liveBaseId` 或“单行第三人称摘要”作为 5.1.19 验收条件。
 
 ### 开启自动 cue 的额外条件
 
@@ -472,7 +525,7 @@ overlay 里的 `fullseedEnqueue`／`fullseedWorker`／`coverage` 被忽略，留
 
 ### rebuild 前 recall 仍走旧结果
 
-5.0.x 旧 fullseed 可以在过渡阶段保留。完成新重建前，不把 legacy 命中当成 5.1.18 验收；新 citation state 启用后，recall 应为 citation-only，错误不得静默回退 legacy。
+5.0.x 旧 fullseed 可以在过渡阶段保留。完成新重建前，不把 legacy 命中当成 5.1.19 验收；新 citation state 启用后，recall 应为 citation-only，错误不得静默回退 legacy。
 
 ### 未授权 session 出现记忆
 
@@ -488,7 +541,11 @@ overlay 里的 `fullseedEnqueue`／`fullseedWorker`／`coverage` 被忽略，留
 
 ### 测试工具干扰验收
 
-`memory_search` 来自独立插件，不属于 Continuity 5.1.18。若模型绕过 `memory_recall` 使用它，先记录工具来源；备份后停用对应测试插件并冷启动，不删除其他插件源码或共享数据。
+`memory_search` 来自独立插件，不属于 Continuity 5.1.19。若模型绕过 `memory_recall` 使用它，先记录工具来源；备份后停用对应测试插件并冷启动，不删除其他插件源码或共享数据。
+
+### 工具都在，recall／自动提示／重建却报模型错误
+
+报错以 `memory embedder:` 开头，就是本地小模型的问题，不是 provider、鉴权或记忆数据的问题：按 3.5 核对四个文件的大小与哈希，以及两份 overlay 的 `embeddingModel` 是否写成了这个目录的绝对路径。只是补齐了文件的不用重启；改了 overlay 要冷启动。修好后按第六节第 9 项再检查一次。不要为此 rebuild，也不要去动 `citation-shadow/` 下的文件。
 
 ---
 
@@ -509,7 +566,7 @@ overlay 里的 `fullseedEnqueue`／`fullseedWorker`／`coverage` 被忽略，留
 ## 十一、🐋报告模板
 
 ```text
-目标版本：5.1.18
+目标版本：5.1.19
 安装包路径：
 SHA-256：
 ProfileRoot：
@@ -523,7 +580,7 @@ client.js 请求：
 控制台错误：
 引擎与工具状态：
 overlay 启用范围：
-本地 BGE 检查：
+本地 BGE 检查（3.5 的四文件哈希；第六节第 9 项的输出）：
 任务终点：仅安装／安装并升级记忆
 probe：未运行／结果与 foldId
 rebuild jobId 与最终状态：
@@ -534,4 +591,4 @@ cue：record-only／live，阈值与实际 decision
 异常与证据：
 ```
 
-没有对应检查输出时，不写“应该好了”。只完成安装时不宣称新记忆已升级；只有重建与原文闭环完成后，才报告 5.1.18 记忆可用。
+没有对应检查输出时，不写“应该好了”。只完成安装时不宣称新记忆已升级；只有重建与原文闭环完成后，才报告 5.1.19 记忆可用。

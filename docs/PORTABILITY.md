@@ -51,7 +51,7 @@ The following is the recommended starting point for a new citation-only installa
 
 `provider` and `model` select the existing DSH Host route. No `credentials`, endpoint, direct-provider flag, or plugin-specific API key is read. Authentication remains in DSH. `fullseedEnqueue` and `fullseedWorker`, present in overlays written before 5.1.16, are accepted and ignored: the per-turn chunk-summary worker they enabled no longer exists. In a unified-fold or `citationShadow` overlay the route is named `providerId`; from 5.1.17 a string `provider` there is read the same way (until 5.1.16 it was ignored and the default route was used). An injected provider function keeps the `provider` key in engine-internal configuration.
 
-The absolute local model directory must provide the required `Xenova/bge-small-zh-v1.5` files, including `config.json`, tokenizer files, and `onnx/model_quantized.onnx`. Model weights are never bundled. See [MODEL.md](MODEL.md).
+The absolute local model directory must provide the required `Xenova/bge-small-zh-v1.5` files, including `config.json`, tokenizer files, and `onnx/model_quantized.onnx`. Model weights are never bundled and the memory chain does not download them: each machine needs the four files downloaded once and verified by SHA-256, with `embeddingModel` naming that absolute directory. See [MODEL.md](MODEL.md).
 
 The thresholds `0.55 / 0.68 / 0.03` and the hybrid weights (recall `0.65`, cue `0.8`) are validation starting points (Cue τ was 0.70 in 5.1.13–5.1.15). Recall τ gates the best manual-recall candidate; Cue τ and Cue δ control automatic-cue acceptance; the weights set the cosine share of each path's hybrid score. They are independent and are not universal quality guarantees. Rule Cue (opt-in `ruleCue` at the top level of the same overlay) uses pure cosine with its own gates, `ruleCue.tau = 0.66` (0.56 before 5.1.17) and `ruleCue.delta = 0.02` (0.06 before 5.1.15); both are editable from the panel alongside the five citation values, while `ruleCue.mode` and `ruleCue.liveSessionIds` stay hand-edited. Rule Cue has no repeat window: whether a rule applies to the turn is the only question, so a rule shown on an earlier turn is shown again on the next turn it applies to. `ruleCue.historyWindowMs` (the 30-minute window until 5.1.16) is accepted and ignored.
 
@@ -141,7 +141,7 @@ For a new citation-only installation, keep both legacy worker switches false. Pr
 
 ## Rebuild and storage boundary
 
-A 5.0.x fullseed summary cannot be used directly as a 5.1.18 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
+A 5.0.x fullseed summary cannot be used directly as a 5.1.19 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
 
 The rebuild writes only beneath the authorized session's `turn-ping/citation-shadow` area and preserves raw events and legacy bases. After complete verification it enables the independent citation state for recall and cue; it does not activate a legacy fullseed base.
 

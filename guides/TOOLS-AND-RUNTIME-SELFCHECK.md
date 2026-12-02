@@ -1,6 +1,6 @@
-# DSH Continuity 5.1.18 运行与工具自查表
+# DSH Continuity 5.1.19 运行与工具自查表
 
-这份表用于回答：**当前加载的是不是 5.1.18 的 Topic／Fact 记忆主链，工具和自动记忆是否符合预期？**
+这份表用于回答：**当前加载的是不是 5.1.19 的 Topic／Fact 记忆主链，工具和自动记忆是否符合预期？**
 
 判据优先级：真实加载版本与工具 schema > 当前运行返回 > 包内源码或历史原文。旧文件、旧摘要和旧会话内容可以保留，不代表旧机制仍在运行。
 
@@ -18,13 +18,15 @@ Host 完成压缩折
 
 `citation-shadow/v2` 是当前存储格式。Topic 不是旧 fullseed 摘要块，Fact 也不是原文本身；两者都只是带引用的定位层。
 
+主链里的向量来自本地小模型 `Xenova/bge-small-zh-v1.5`：**包里不带，插件也不会自己下载，每台机器在启用记忆前下载一次四个文件并核对哈希**（安装指南 3.5）。没有它，这张图从“本地 BGE 生成向量”那一步起就走不通——插件照常加载、工具都在，recall／cue／rebuild 在第一次算向量时报以 `memory embedder:` 开头的错误（5.1.19 起文档写明）。
+
 选择 Continuity 预设时，Host 会自动把当前 sessionId 加入 `memory-resonance.json` 和 `unified-fold.json` 的 `sessionIds`，并同步运行中的 allowlist。它是当前会话的启用授权，不是跨会话共享记忆；无需额外确认或手动编辑。只有两份 overlay 都已 `enabled: true` 才生效，空白名单可在首次选择时自动补上。
 
 ---
 
 ## 二、当前工具应该是什么
 
-| 工具 | 5.1.18 的正确用途 | 关键参数与边界 |
+| 工具 | 5.1.19 的正确用途 | 关键参数与边界 |
 |---|---|---|
 | `memory_recall` | 主动按 cosine＋BM25 加权 hybrid 寻找 Topic／Fact | `query` 必填且保留完整原句，不拆成孤立关键词；citation 模式不支持 legacy `cursor`；`beforeSeq` 可限制历史边界；最多 4 条；结果是线索，必须回读原文 |
 | `memory_related` | 从已知 `turnId`／`seq` 出发，查找前后相关原始自然轮 | citation 用 `before`／`after`，默认各 5，范围 0–20，不能同时为 0；不是 Topic 邻居列表 |
@@ -52,7 +54,7 @@ continuity（旧 save / load / tag 工具）
 
 源码目录保留旧模块不等于工具已注册。反过来，若真实 schema 出现这些工具，应检查其他插件、旧 bundle 或实验 preset，不要直接删除记忆数据。
 
-`memory_search` **不是 Continuity 5.1.18 提供的工具**。如果模型总用它绕过 `memory_recall`，先查明其独立插件来源；备份后停用对应测试插件并冷启动，避免验收被另一条检索链污染。
+`memory_search` **不是 Continuity 5.1.19 提供的工具**。如果模型总用它绕过 `memory_recall`，先查明其独立插件来源；备份后停用对应测试插件并冷启动，避免验收被另一条检索链污染。
 
 ---
 
@@ -197,7 +199,7 @@ error / failure
 
 5.1.7 起：Facts 结构错误会带反馈重试，预算复核无效时保留原始 Facts（`fact-budget-review-invalid`），Topic 超限先重试再以 `topic-budget-exceeded` 放行；全部折在内存中验证后一次原子提交，提交前失败时 active `state.json` 字节不变。
 
-详细操作与恢复见《Memory-Rebuild-5.1.18-安全操作与值守指南》。
+详细操作与恢复见《Memory-Rebuild-5.1.19-安全操作与值守指南》。
 
 ---
 
@@ -224,10 +226,11 @@ error / failure
 - 新物化压缩结果仍写 `[Background N]`；
 - 当前运行新生成 ABCK、TAG 归位、`concept_*`、`memory_repair` 工作流；
 - 用旧 `window` 指导 citation related；
-- 用旧单行摘要、`formatErrors`、`liveBaseId` 指导 5.1.18 rebuild；
+- 用旧单行摘要、`formatErrors`、`liveBaseId` 指导 5.1.19 rebuild；
 - 用 `memory_search` 代替正式 recall 验收；
 - help 文本仍是旧版（纯 cosine、最多 3 条），或短词查询持续漏掉已知记忆而 overlay 仍是 `rankBy: cosine`；
 - 无关输入频繁触发自动注入，而 `cueHybridWeight` 仍是 0.5；
+- 工具齐全，但 recall／cue／rebuild 报以 `memory embedder:` 开头的错误：本地小模型缺失，或 overlay 的 `embeddingModel` 没有指向它（安装指南 3.5）；
 - 未授权 session 新出现 Continuity 注入。
 
 旧原文里出现旧格式不等于当前代码仍在执行；要区分“历史记录”与“本次新产生”。模型也可能遵照旧 rules／AGENTS 模仿旧工具，需同时检查真实工具、runtime 新注入和模型可见规则。
