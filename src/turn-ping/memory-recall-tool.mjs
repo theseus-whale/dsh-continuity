@@ -2,7 +2,7 @@ import { turnPingBeforeAnswer } from './registry.mjs';
 import { citationRecall } from '../citation/registry.mjs';
 import { continuityToolDescription, withToolHelp } from '../tool-help.mjs';
 
-const HELP = `主动寻找 Topic／Fact 定位层；citation state 可用时只走 citation，错误不静默回退 legacy。默认将 cosine 与 BM25 加权融合（Recall 权重默认 0.65），Fact 的词项证据包含其所属 Topic。依次展示最高分前 2 条，再补 [best−0.04, best] 分数带内最早与最晚各 1 条，最多 4 条，按身份去重且不足不补低分；Topic 命中带成员 Facts，Fact 命中带父 Topic 与自己的原文 seq 引用（同一 Topic 只写一遍），均须回读原文。已经知道准确关键词、想找它在会话原文里的其他出现位置时，用 session_log（action=grep）。开头会显示本次真实检索耗时。
+const HELP = `主动寻找 Topic／Fact 定位层；citation state 可用时只走 citation，错误不静默回退 legacy。默认将 cosine 与 BM25 加权融合（Recall 权重默认 0.65），Fact 的词项证据包含其所属 Topic。Fact 与 Topic 在同一个顺位里排名，命中各带自己的种类。先展示最高分 1 条（须达到 Recall τ），再按分数顺位取另一个 Topic 里达到 Recall τ 的最高分 1 条（种类不限；同 Topic 的跳过，没有就不展示，不补低分），再补 [best−0.04, best] 分数带内最早与最晚各 1 条（带宽只管这两条，不要求达到 τ），最多 4 条，不足不补低分；一个 Topic 只出现一次：带宽条若与已展示的命中同属一个 Topic，就并进那条（Topic 行还有别的成员 Fact 时取代那个 Fact 命中，否则不展示），所以同一结果里没有重复的 Topic 或 Fact，也没有“同…，不重复。”的占位行；Topic 命中带成员 Facts，Fact 命中带父 Topic 与自己的原文 seq 引用，均须回读原文。已经知道准确关键词、想找它在会话原文里的其他出现位置时，用 session_log（action=grep）。开头会显示本次真实检索耗时。
 参数：action=help 返回本说明；正常检索时 query 必填：用一句完整的话写出要找的关系或语义（谁、做了什么、结果怎样），不要拆成孤立关键词——关键词式 query 只有词项权重高时才可靠，整句 query 在各权重下都稳定；beforeSeq 可限制历史边界；showMatches=true 时在结果末尾附候选排名（分数、原文引用、内容摘录，调阈值时用），默认不带；citationExpand 是旧参数，保留兼容，不再改变展示；cursor 仅用于 legacy fullseed。`;
 
 const pick = (owner) => (typeof owner?.get === 'function' ? owner.get('sessionQuery') : owner?.sessionQuery);

@@ -4,18 +4,21 @@ import { DEFAULT_RULE_CUE } from '../rule-cue.mjs';
 
 export const DEFAULT_CITATION_THRESHOLDS = Object.freeze({
   recallTau: 0.55,
-  // Cue gates were re-based in 5.1.13 for the 0.8 cue weight. On the frozen snapshot τ 0.70 kept
-  // unrelated input out but triggered only about 5 of 10 relevant queries; a week of live use
-  // showed the same (a clearly relevant turn scored 0.686 and was dropped), so 5.1.16 moved the
-  // default to 0.68 (Owner's tuning). δ stays 0.03: it still requires a clear runner-up margin.
-  cueTau: 0.68,
-  cueDelta: 0.03,
+  // Cue τ and Cue weight. The cue gates were re-based in 5.1.13 for a 0.8 cue weight; 5.1.16 moved
+  // the default τ to 0.68. 5.1.20 sets both by decision of the Owner: τ 0.66 and weight 0.78, the
+  // values the maintainer ran in the panel. On the maintainer's log (28 inputs that carry evidence,
+  // 18 that should stay silent) τ 0.66 / w 0.78 answers 18 of 28 with 1 false alarm, where the defaults
+  // until 5.1.19 (τ 0.68 / w 0.80) answer 12 with none: τ decides whether a question crosses the
+  // line, the weight how many unrelated inputs do. Cue δ is no longer a setting at all: until 5.1.19
+  // it was a minimum lead that silenced the best hit, the automatic cue does not read it, and the
+  // panel has no slider for it. A `calibration.delta` an overlay already stores is left as it is.
+  cueTau: 0.66,
   // Cosine share of the hybrid score. Manual recall uses 0.65 (sentence-first, still
-  // tolerant of keyword queries); automatic cue uses 0.8 because the BM25 half is
-  // max-normalized per query (floor 1 - w for every input), which made the cue gates
-  // admit unrelated input at 0.5. See release 5.1.12 notes.
+  // tolerant of keyword queries); automatic cue uses 0.78. The BM25 half is max-normalized
+  // per query (floor 1 - w for every input), which made the cue gates admit unrelated input
+  // at 0.5. See release 5.1.12 notes.
   hybridWeight: 0.65,
-  cueHybridWeight: 0.8,
+  cueHybridWeight: 0.78,
   // Rule Cue gates. Rule Cue ranks rules and habits by pure cosine, so it has no weight.
   ruleCueTau: DEFAULT_RULE_CUE.tau,
   ruleCueDelta: DEFAULT_RULE_CUE.delta,
@@ -29,7 +32,6 @@ export function citationThresholds(settings = {}) {
   return {
     recallTau: validUnitInterval(settings?.recallTau) ? settings.recallTau : DEFAULT_CITATION_THRESHOLDS.recallTau,
     cueTau: validUnitInterval(settings?.calibration?.tau) ? settings.calibration.tau : DEFAULT_CITATION_THRESHOLDS.cueTau,
-    cueDelta: validUnitInterval(settings?.calibration?.delta) ? settings.calibration.delta : DEFAULT_CITATION_THRESHOLDS.cueDelta,
     hybridWeight: validUnitInterval(settings?.hybridWeight) ? settings.hybridWeight : DEFAULT_CITATION_THRESHOLDS.hybridWeight,
     cueHybridWeight: validUnitInterval(settings?.cueHybridWeight) ? settings.cueHybridWeight : DEFAULT_CITATION_THRESHOLDS.cueHybridWeight,
     ruleCueTau: validUnitInterval(settings?.ruleCue?.tau) ? settings.ruleCue.tau : DEFAULT_CITATION_THRESHOLDS.ruleCueTau,
@@ -37,7 +39,7 @@ export function citationThresholds(settings = {}) {
   };
 }
 
-/** The seven values of a whole turn-ping config: five under `citationShadow`, two under `ruleCue`. */
+/** The six values of a whole turn-ping config: four under `citationShadow`, two under `ruleCue`. */
 export function configThresholds(config = {}) {
   return citationThresholds({ ...(config?.citationShadow ?? {}), ruleCue: config?.ruleCue });
 }
@@ -67,10 +69,10 @@ export function applyCitationThresholds(settings = {}, values) {
   const next = {
     ...settings,
     recallTau: resolved.recallTau,
+    // Only τ is written. A `delta` the overlay already stores is carried along untouched; none is created.
     calibration: {
       ...(settings?.calibration ?? {}),
       tau: resolved.cueTau,
-      delta: resolved.cueDelta,
     },
   };
   // A weight is rewritten only when the patch names it, so a τ-only save leaves both weights alone.

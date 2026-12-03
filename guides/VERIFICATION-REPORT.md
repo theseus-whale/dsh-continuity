@@ -1,14 +1,16 @@
-# DSH Continuity 5.1.19 正式包验证报告
+# DSH Continuity 5.1.20 正式包验证报告
 
-验证对象：`@theseus-whale/dsh-continuity@5.1.19`
+验证对象：`@theseus-whale/dsh-continuity@5.1.20`
 
-正式 tarball：`theseus-whale-dsh-continuity-5.1.19.tgz`
+正式 tarball：`theseus-whale-dsh-continuity-5.1.20.tgz`
 
-本版只有文档变化：**把“本地小模型要在安装时下载”写清楚**——包里不带 `Xenova/bge-small-zh-v1.5`，记忆链也不会自己下载；每台机器在启用记忆前下载一次四个文件（约 24.5 MB）并核对 SHA-256，两份 overlay 的 `embeddingModel` 指向这个目录；没有它就没有向量，而插件能加载、工具都在、冷启动验收也能过。只改随包的文档（`docs/MODEL.md`、`README.md`、`INSTALL.md`、`docs/PORTABILITY.md`、`RELEASE-NOTES.md` 与 `guides/` 下 4 份指南；`docs/API-NOTES.md` 只有标题里的版本号）：不改任何源码、随包配置与 `package.json` 的文件清单，不动 overlay 里的任何值，没有迁移，不需要 rebuild。5.1.18 与 5.1.17 的变化原样保留，见第三节后半部分。
+本版改的是 recall 与自动提示怎么挑命中、怎么写，以及 cue 的两个默认值：**Fact 与 Topic 在同一个顺位里排名**（此前两族分开排，只出最高分更高的一族）；**前两条用同一条规则**——1 选是全场最高分且过 τ，2 选是顺位上下一条过 τ、且和 1 选不在同一个 Topic 的候选，种类不限；**自动提示不再有 margin 拦截**——第二名贴近 1 选不再挡掉整条提示，`cueMaxHits` 默认 2；**Cue δ 退出设置**——它所管的 margin 已经取消，面板滑条移除，旧 overlay 里存的值原样保留、不读不写；**cue 的包默认值改为 τ 0.66／权重 0.78**（维护者本人在面板上用的两个值；此前 0.68、0.8）；**手动 recall 的第 2 条也要过 Recall τ**（此前只判 1 选），最早／最晚两条仍只看 0.04 分数带；**一个 Topic 只出一次**（分数带里与已展示命中同 Topic 的条并入那条，同一结果里没有重复的 Topic 或 Fact，也没有占位行）。改动的源码是 `src/citation/query.mjs`、`presentation.mjs`、`cue.mjs`、`runtime.mjs`、`settings.mjs`（默认值：Cue τ 与 cue 权重）、`settings-route.mjs`（只有注释）与 `memory_recall` 的 help，面板 `client.js` 少了 Cue δ 滑条；不改存储格式与生成 prompt，不需要 rebuild。overlay 里只可能有安装器写的那几处（仍等于旧默认值的 `calibration.tau` → 0.66、`cueHybridWeight` → 0.78），详见第三节。5.1.19 与 5.1.18 的变化原样保留，见第三节后半部分。
 
-上一版（5.1.18）只有一项变化，本版未改动：**`session_log` 的 `grep` 输出更安静**——同一个模型步骤里的命中合并成一处、每处一行；只搜对话，运行环境快照、规则／记忆提示这类注入内容、系统提示和它自己以前的 grep 调用都不搜；时间改为短的本地时间，头行不再带完整 session id；新增 `order="newest"`（从新到旧）、`afterSeq`／`beforeSeq`（限定 seq 范围）和 `roles`（只搜某几类）；没显示全时末行写明剩下的怎么取。只改 `grep` 的输出：`index`／`get`／`stats` 不变，不动 overlay 里的任何值；检索、排序、展示、Fact／Topic 生成、存储格式、v31 prompt 都没有变化，不需要 rebuild。
+上一版（5.1.19）只有文档变化，本版未改动：**把“本地小模型要在安装时下载”写清楚**——包里不带 `Xenova/bge-small-zh-v1.5`，记忆链也不会自己下载；每台机器在启用记忆前下载一次四个文件（约 24.5 MB）并核对 SHA-256，两份 overlay 的 `embeddingModel` 指向这个目录；没有它就没有向量，而插件能加载、工具都在、冷启动验收也能过。只改随包的文档（`docs/MODEL.md`、`README.md`、`INSTALL.md`、`docs/PORTABILITY.md`、`RELEASE-NOTES.md` 与 `guides/` 下 4 份指南；`docs/API-NOTES.md` 只有标题里的版本号）：不改任何源码、随包配置与 `package.json` 的文件清单，不动 overlay 里的任何值，没有迁移，不需要 rebuild。5.1.18 与 5.1.17 的变化原样保留，见第三节后半部分。
 
-5.1.17 有四项变化，5.1.18 与本版都未改动：**`session_log` 回到 Continuity 预设**（5.0.0–5.1.16 的出厂预设里没有它，所以工具汇总页也没有这一行）；**记忆提示的去重不再看时间，只看上下文，并且按命中的种类认人**——Fact 命中只和“以 Fact 命中展示过同一条 Fact”的提示算同一条，Topic 命中只和“以 Topic 命中展示过同一个 Topic”的提示算同一条；**规则提示（Rule Cue）的 30 分钟重复窗一并取消**，默认 τ 从 0.56 提到 0.66；**新增 `memory_settings`**，让会话自己查看插件开关、管理自己的白名单成员，不必去读配置文件；另外修复了一份 bug 报告里的两个问题：重建完成后的第一次压实不再丢折，`resume` 不再把已完成的任务重跑成 `failed`，并新增 `catchup` 补折。检索、排序、展示、Fact／Topic 生成、存储格式、v31 prompt 都没有变化，不需要 rebuild。
+5.1.18 只有一项变化，5.1.19 与本版都未改动：**`session_log` 的 `grep` 输出更安静**——同一个模型步骤里的命中合并成一处、每处一行；只搜对话，运行环境快照、规则／记忆提示这类注入内容、系统提示和它自己以前的 grep 调用都不搜；时间改为短的本地时间，头行不再带完整 session id；新增 `order="newest"`（从新到旧）、`afterSeq`／`beforeSeq`（限定 seq 范围）和 `roles`（只搜某几类）；没显示全时末行写明剩下的怎么取。只改 `grep` 的输出：`index`／`get`／`stats` 不变，不动 overlay 里的任何值；检索、排序、展示、Fact／Topic 生成、存储格式、v31 prompt 都没有变化，不需要 rebuild。
+
+5.1.17 有四项变化，5.1.18 至本版都未改动：**`session_log` 回到 Continuity 预设**（5.0.0–5.1.16 的出厂预设里没有它，所以工具汇总页也没有这一行）；**记忆提示的去重不再看时间，只看上下文，并且按命中的种类认人**——Fact 命中只和“以 Fact 命中展示过同一条 Fact”的提示算同一条，Topic 命中只和“以 Topic 命中展示过同一个 Topic”的提示算同一条；**规则提示（Rule Cue）的 30 分钟重复窗一并取消**，默认 τ 从 0.56 提到 0.66；**新增 `memory_settings`**，让会话自己查看插件开关、管理自己的白名单成员，不必去读配置文件；另外修复了一份 bug 报告里的两个问题：重建完成后的第一次压实不再丢折，`resume` 不再把已完成的任务重跑成 `failed`，并新增 `catchup` 补折。检索、排序、展示、Fact／Topic 生成、存储格式、v31 prompt 都没有变化，不需要 rebuild。
 
 对群友而言，上一版是 5.0.10，5.1.x 是记忆主体的一次换代：**从 5.0.x 升级并继续使用记忆必须做一次全量 rebuild**（逐块单行摘要 → Topic + Fact + 原始轮引用）。报告严格区分离线结构验收、真实 Host 测试与现场日志的只读统计；本机之外的实际效果由群友自行验证。
 
@@ -16,17 +18,17 @@
 
 | 项目 | 实际结果 |
 |---|---|
-| tarball 字节数 | 572833 |
-| tarball SHA-256 | `f3cacae4d0aa1db9c342fee77ab2e7ed0df13eb638b9600190d63a478126d134` |
+| tarball 字节数 | 589730 |
+| tarball SHA-256 | `ee56646c8742ea256359bcd8f637a7418bb09d4b9242c17bfc60d77ebdff613b` |
 | npm pack 文件数 | 214 |
 | manifest 内容记录 | 213 条，另含 `MANIFEST-v5.json` 自身 |
-| unpacked size | 1911080 bytes |
+| unpacked size | 1958598 bytes |
 | Node CLI | 未暴露，包内无 `bin/` |
 | 包内指南 | `guides/` 下 4 份（安装与升级、运行与工具自查、Memory-Rebuild 值守、本报告） |
 | 敏感信息与私有数据扫描 | PASS（本机用户名、本机路径、个人姓名／邮箱、token、API key 字面量均无命中） |
 | `test/`、`node_modules`、`.test-temp`、`*.tgz`、`.bak` | 均未打入 tarball |
 
-逐文件路径、字节数和 SHA-256 与解包副本一致（`verify-5.1.19/package`，0 mismatch）。5.1.0 至 5.1.18 的既有 tarball 与报告保持独立，未被改写。本版没有新增或删除文件，文件数与 5.1.18 相同。**除 `package.json` 的版本号和 `MANIFEST-v5.json` 外，包里所有不是文档的文件与 5.1.18 逐字节相同**（对两个正式 tarball 逐文件比对）；有变化的只有文档：`README.md`、`INSTALL.md`、`RELEASE-NOTES.md`、`docs/MODEL.md`、`docs/PORTABILITY.md`、`docs/API-NOTES.md` 的标题和 `guides/` 下 4 份指南。
+逐文件路径、字节数和 SHA-256 与解包副本一致（`verify-5.1.20/package`，0 mismatch）。5.1.0 至 5.1.19 的既有 tarball 与报告保持独立，未被改写。本版没有新增或删除文件，文件数与 5.1.19 相同。对两个正式 tarball 逐文件比对，有变化的文件是：`src/citation/query.mjs`、`src/citation/presentation.mjs`、`src/citation/cue.mjs`、`src/citation/runtime.mjs`、`src/citation/settings.mjs`（默认值：Cue τ 0.66、cue 权重 0.78，Cue δ 退出）、`src/citation/settings-route.mjs`（只有注释）、`src/turn-ping/memory-recall-tool.mjs`（只有 help 文本）与 `client.js`（Cue δ 滑条移除、三条提示文字）；`package.json` 只差版本号，另有 `MANIFEST-v5.json`；文档是 `README.md`、`INSTALL.md`、`RELEASE-NOTES.md`、`PANEL.md`、`docs/API-NOTES.md`、`docs/PORTABILITY.md`、`templates/rebuild.md` 与 `guides/` 下 4 份指南。**其余文件与 5.1.19 逐字节相同**。
 
 ## 二、功能范围（相对群友上一版 5.0.10）
 
@@ -50,23 +52,60 @@
 | 5.1.17 | **`session_log` 回到预设**（按字面关键词检索会话原文；5.0.0–5.1.16 只在 `legacyAbcK: true` 时注册）；**记忆提示去重只看上下文、身份按命中种类**（Fact 对 Fact、Topic 对 Topic），没有时间窗；**规则提示的 30 分钟重复窗取消，τ 默认 0.56 → 0.66**；**新增 `memory_settings`**（查看开关、管理本 session 的白名单成员）；**修复重建后第一次压实丢折、`resume` 重跑已完成任务**，新增 `memory_rebuild` 的 `catchup` |
 | 5.1.18 | **`session_log` 的 `grep` 输出更安静**：同一模型步骤里的命中合并成一处、每处一行；只搜对话，注入内容、系统提示和它自己以前的 grep 调用都不搜；短的本地时间，头行不带 session id；新增 `order="newest"`、`afterSeq`／`beforeSeq`、`roles`；截断时末行写明怎么取剩下的 |
 | 5.1.19 | **纯文档：本地小模型要在安装时下载**：包里不带 `Xenova/bge-small-zh-v1.5`，记忆链也不会自己下载；每台机器启用记忆前下载一次四个文件（约 24.5 MB）、核对 SHA-256，`embeddingModel` 指向这个目录；没有它就没有向量，而插件能加载、工具都在、冷启动验收也能过 |
+| 5.1.20 | **Fact 与 Topic 混排；前两条同规则；自动提示不再有 margin 拦截；Cue δ 退出设置；cue 默认值 τ 0.66／权重 0.78；一个 Topic 只出一次**：Fact 与 Topic 在同一个顺位里排名；1 选是全场最高分且过 τ，2 选是顺位上下一条过 τ、且和 1 选不在同一个 Topic 的候选（种类不限，Topic 命中带全部成员 Fact）；第二名贴近不再挡掉整条提示（`ambiguous-margin` 取消），`cueMaxHits` 默认 2；Cue δ 不再是设置项（面板没有滑条，旧 overlay 里的值原样保留、不读不写）；包默认值改为 Cue τ 0.66、Cue 权重 0.78（维护者本人在面板上用的两个值），安装器只把仍等于旧默认值的 `calibration.tau` 改到 0.66、把 `cueHybridWeight` 写成 0.78；手动 recall 的第 2 条也要过 Recall τ，最早／最晚两条仍只看 0.04 分数带；一个 Topic 只出一次——分数带里与已展示命中同 Topic 的条并入那条（Topic 行还有别的成员 Fact 时取代 Fact 命中，否则不展示），不补位、没有占位行 |
 
 ## 三、本版变化及其依据
 
-**本版：纯文档——本地小模型要在安装时下载。** 记忆链的每一个向量都由本地的小模型 `Xenova/bge-small-zh-v1.5` 算出：Fact 与 Topic 的向量、`memory_recall` 的 query 向量、自动提示的匹配、`memory_rebuild` 与 `catchup`、修正与恢复、压缩后的折投影。npm 包里不带这个模型，记忆链也不会自己下载。5.1.18 及以前的文档只写了“权重不随包”并列出四个必需文件，没有一处写从哪里下载、多大、怎么核对、没有它会怎样、每台机器都要在启用记忆前自己备一份。于是很容易漏掉：embedder 只在第一次使用时检查，从不在启动时检查，所以机器上没有模型时插件照样加载、工具照样列出、冷启动验收照样通过，直到第一次算向量才失败。维护者的立场：“默认关闭”说的是要不要给某个会话启用记忆；模型是比它更靠前的前提，没有它就没有向量可用。
+**本版：Fact 与 Topic 混排，前两条同规则，自动提示不再有 margin 拦截，Cue δ 退出设置，cue 默认值 τ 0.66／权重 0.78，一个 Topic 只出一次。** 前三处偏差都出自同一个来源——代码与维护者的设计不一致，而且没有任何记录说那是刻意决定；后三处是维护者看过回放与现场结果后的决定：
 
-本版只改文档：
+- **自动提示把 Cue δ 当成“第一名至少领先第二名的分差”。** 5.1.0 的 shadow 构建起就是如此：同族的第二名落在 δ 之内，整条提示就记 `ambiguous-margin`、不注入，哪怕第一名远在 Cue τ 之上。维护者的设计里 margin 从来不管第一条显示不显示——Cue τ 决定 1 选，2 选在分数顺位上选另一个 Topic 里最高的那条。维护者主会话的决策日志（只读统计）：228 条有分数的决策里 44 条注入，另有 142 条过了 Cue τ、仅因这一个原因被挡掉；现场的一例是正中的 Topic 排第二，落后一个无关 Topic 0.0135，于是什么都没出。
+- **手动 recall 的第 2 条不过 Recall τ。** 5.1.5 起的规则是“Recall τ 只判最佳候选，可用后最高分前 2 条一起给”。维护者的规则是 cue 与 recall 一样：前两条都必须过 τ；带宽是另一回事，只在 recall 里管最早／最晚两槽——从 1 选的分数往下 0.04 以内的所有匹配值里取最早与最晚，不要求过 τ，也不参与 1 选、2 选。
+- **Fact 与 Topic 从来不在同一个顺位里。** 两族各排各的，最高分更高的一族整族胜出。按维护者给的例子（Cue τ 0.68，前五名 0.688 topic1 的 fact1、0.685 topic1、0.684 topic2、0.683 topic2 的 fact1、0.683 topic1 的 fact3），旧代码走 Fact 一族，给出 fact1 与 topic2 的 fact1；设计要的是 fact1（topic1）与 topic2 整个 Topic（带它的全部 fact）。
+
+5.1.20 的规则（cue 与 recall 共用，实现在 `selectTemporalHits`）：
+
+- `recallCitationShadow` 返回 `ranked`：Fact 与 Topic 在同一个分数顺位里，每行带 `kind`。`matchKind` 现在是最高分那一行的种类；`rankedCandidates`／`rankedTopicCandidates` 仍单独保留两族。
+- **1 选**：全场最高分，须过 τ（cue 用 Cue τ，recall 用 Recall τ）。
+- **2 选**：顺位上下一条过 τ、且不属于 1 选所在 Topic 的候选，种类不限；同 Topic 的跳过，没有就不出第二条，不补低分。
+- **最早／最晚**（只在 recall）：带宽 `[best − 0.04, best]` 内所有匹配值里最早与最晚各 1 条，Fact 与 Topic 一起看，不要求过 τ；与已展示命中同属一个 Topic 的条并入那条（见下文“一个 Topic 只出一次”），不补。
+- 展示按槽位顺序、各带自己的格式：Fact 命中带父 Topic 与自己的原文引用，Topic 命中带全部成员 Fact；一个 Topic 只出一次。`memory_recall({ showMatches: true })` 的候选排名是同一个顺位，`T`／`F` 标出种类。
+- 自动提示：不再有 `ambiguous-margin`；`cueMaxHits` 默认 2，写 `1` 的 overlay 仍只出 1 条。
+
+离线回放（维护者主会话的索引，只读）：五组典型问题各写一个短版和一个长版，共 10 个有证据的输入，另有 9 组该沉默的输入 18 个；τ 0.60–0.70 × w 0.70–0.80，6×6 设计格点外加细网格。每个格点都由本版源码的 `decideCitationCue` 判定；953 个设计格点另用本版的 `recallCitationShadow` 端到端核对（喂入存好的 query 向量），0 处不一致。结果：
+
+| 格点（τ / w） | 主集命中（/10） | 该沉默的输入误触发（/18） | 说明 |
+|---|---|---|---|
+| 0.66 / 0.78（维护者现场值，本版起的包默认值） | 8 | 1 | 旧规则同一格点 7 个：多出的一条正是过去被 `ambiguous-margin` 挡掉的；误触发不变 |
+| 0.68 / 0.80（5.1.16–5.1.19 的包默认值） | 5 | 0 | τ 与 w 提高后，现场值下命中的三个候选落到线下（此处 0.657、0.658、0.675） |
+| 0.66 / 0.80 | 6 | 0 | w 到 0.80 再掉两个 0.657–0.658 的候选 |
+| 0.64 / 0.78 | 8 | 4 | τ 降低只换来误触发 |
+
+τ 是主杠杆，w 管误触发：长版输入的误触发从 w 0.70 的 7 个降到 w 0.78 的 0 个，命中不掉。2 选救回的主集只有 1 条（1 选是错的 Topic，2 选是正中的 Topic）；混排让 2 条提示同时带了 Fact 与 Topic 两种命中。没命中的两个输入一个最高分只有 0.576，另一个正中的 Topic 只有 0.611，范围内没有不大幅增加误触发的格点能捞到。全部 28 条有证据的输入合起来看，τ 0.66／w 0.78 答对 18 条、误触 1 条，τ 0.68／w 0.80 答对 12 条、误触 0 条。样本小，题目与判定由维护者定，结论只对这份索引成立。
+
+**维护者看完回放后的三个决定（2026-12-03）：**
+
+- **Cue δ 滑条删掉，包默认值用 0.66／0.78。** Cue δ 所管的 margin 已经取消，这个值也就没有设置可留：面板的 Cue δ 滑条移除，设置接口拒绝 `cueDelta`，`memory_settings` 报六个阈值，`citationShadow.calibration.delta` 不读不写——旧 overlay 里存着的值原样保留，保存不会再写出这个键（5.1.19 的安装器还会把它写成 0.03，本版不再写）。cue 的包默认值改为 τ 0.66、权重 0.78，即维护者现场的两个值；cue 权重在运行时的回退值跟随包默认值。
+- **同一个 Topic 只出一次。** 维护者在本版的候选构建上做了一次手动 recall：1 选是一条 Fact，后面又跟着同一个 Topic 的 Topic 块，带着“同…，不重复。”的占位行。他的规则：按 `topicKey` 做全局身份去重，同一个 Topic 只保留信息量更大的一个，找不到不同的 Topic 就只给一条，不输出占位行。查到的原因在最早／最晚两槽：它们此前可以与前两条同 Topic，而身份按“种类：id”算，Fact 与它的父 Topic 行是两个身份；Fact 与父 Topic 行的 BM25 部分通常相同、只差 cosine，所以“Fact 是 1 选、父 Topic 行紧随其后、差不到 0.04”是常态——把 46 条回放输入按 recall 设置（Recall τ 0.55、权重 0.65）过一遍，43 条有命中的结果里 10 条重复同一个 Topic。现在最早／最晚条若与已展示的命中同属一个 Topic（Topic key 相同，或成员 Fact 相交），就并进那条：同 Topic 的另一条 Fact 丢掉；Topic 行只有那一条 Fact 时也丢掉（信息量相同，保留 Fact 命中的外形）；Topic 行还有别的成员 Fact 时取代那个 Fact 命中的位置，因为 Topic 块带着全部成员。合并掉的位不补。同一个结果里不再有重复的 Topic 或 Fact，占位行删除；Topic key 不同但 Topic 文字相同的 Fact 命中，仍按 5.1.15 的规则文字只写一遍、后一处指回。自动提示不受影响——它的两条命中本来就分属不同的 Topic，第二条也跳过列出 1 选那条 Fact 的 Topic 行。同样 46 条输入回放，重复从 10 条降到 0 条（5 条是 Fact 命中被 Topic 块取代，5 条是重复位去掉）。
+- **旧库里“双重引用”的单元不用管，正确做法是 rebuild。** 指解析器直接写入的单元：它的 `displayText` 同时带 Topic 文字和 Fact 的 token 形式，所以同一个 Fact 的文字会出现两遍。本版不为它加处理；维护者的索引里没有这种单元——全部 Fact 都是 `citation-unit/v3`，`displayText` 与 `text` 相同，维护者的日志里注入过的 23 个 Fact Match 块引用都只写一遍。
+
+安装器的改动沿用 5.1.12、5.1.16 的先例，只动仍等于旧默认值的值：五个 hybrid 字段照写，其中 `cueHybridWeight` 现在写 0.78；`calibration.tau` 只在它仍是 0.64、0.68 或 0.70（5.1.12、5.1.16、5.1.13 的默认值）时改到 0.66，`calibration.status` 不变，面板上自己选的值保留；`calibration.delta` 不再写。维护者自己的 overlay 上什么都不动：它本来就运行在 τ 0.66、w 0.78。不改存储格式与生成 prompt，不需要 rebuild。
+
+### 5.1.19 的一项变化（本版未改动，照录）
+
+**5.1.19：纯文档——本地小模型要在安装时下载。** 记忆链的每一个向量都由本地的小模型 `Xenova/bge-small-zh-v1.5` 算出：Fact 与 Topic 的向量、`memory_recall` 的 query 向量、自动提示的匹配、`memory_rebuild` 与 `catchup`、修正与恢复、压缩后的折投影。npm 包里不带这个模型，记忆链也不会自己下载。5.1.18 及以前的文档只写了“权重不随包”并列出四个必需文件，没有一处写从哪里下载、多大、怎么核对、没有它会怎样、每台机器都要在启用记忆前自己备一份。于是很容易漏掉：embedder 只在第一次使用时检查，从不在启动时检查，所以机器上没有模型时插件照样加载、工具照样列出、冷启动验收照样通过，直到第一次算向量才失败。维护者的立场：“默认关闭”说的是要不要给某个会话启用记忆；模型是比它更靠前的前提，没有它就没有向量可用。
+
+5.1.19 只改文档：
 
 - **`docs/MODEL.md`** 围绕下载重写：固定的仓库与 revision、四个文件的大小与 SHA-256、官方地址与镜像地址、目录放在哪里、`embeddingModel` 怎么写、一次调用的模型检查，以及 embedder 实际抛出的三种报错。
 - **`README.md`、`INSTALL.md`、`docs/PORTABILITY.md`** 用简短的形式说同一件事；`INSTALL.md` 的冷启动验收一节写明验收本身看不出模型缺失。
 - **中文安装指南**：规则第 12 条（装好包不等于记忆可用）、3.5 节（下载并核对）、第六节第 9 项（本地 BGE 检查）、分诊一节的一条、变更表的 5.1.19 一行；**重建指南**的前置条件第 4 条和**自查表**的主链说明指向它。
 - **顺手更正**：README 的主链图还把 hybrid 检索写成“等权”，而 5.1.12 起两个权重分别是 0.65 与 0.8。
 
-不改任何源码、随包配置和 `package.json` 的文件清单。不动 overlay 里的任何值，没有迁移，不需要 rebuild。记忆已经在正常用的机器本来就备好了模型，什么都不用做。
+5.1.19 不改任何源码、随包配置和 `package.json` 的文件清单，不动 overlay 里的任何值，没有迁移，不需要 rebuild。记忆已经在正常用的机器本来就备好了模型，什么都不用做。
 
 模型的身份：仓库 `Xenova/bge-small-zh-v1.5`，revision `75c43b069aac4d136ba6bc1122f995fedcfd2781`；四个文件共 24,451,050 字节，逐个的大小与 SHA-256 见 `docs/MODEL.md`，其中权重文件 `onnx/model_quantized.onnx`（24,010,842 字节）的 SHA-256 为 `15b717c382bcb518ba457b93ea6850ede7f4f1cd8937454aa06972366cd19bcc`。这四个哈希取自源码仓库的 `models/CHECKSUMS.txt`。
 
-2026-12-03 的核对：
+5.1.19 在 2026-12-03 的核对：
 
 - 官方地址 `huggingface.co` 在维护者的网络下连接超时。四个文件从镜像 `hf-mirror.com` 按固定 revision 下载，HTTP 200，逐个与哈希一致（24,010,842 字节的权重文件用了约 6 秒）。
 - 下载下来的文件用包里的 `createBgeEmbedder` 加载：输出 512 维、模长为 1 的向量，首次加载约 0.6 秒；放在带空格和中文的路径下结果逐位相同。
@@ -74,7 +113,7 @@
 - 指南里的 PowerShell 代码块按原文在 Windows PowerShell 5.1 下执行：下载与哈希核对对镜像通过，并列出四个文件的大小；模型检查输出 `BGE check OK: 512 dimensions`；对缺权重文件的目录输出 `BGE check failed: memory embedder: local Xenova model is incomplete; …` 并以退出码 1 结束。对官方地址，下载在第一处连接错误处即停止，与指南的说明一致。sh 版本的代码块在 Git Bash 下对镜像执行，四个文件 `shasum -c` 全部 OK。
 - 维护者本机正在使用的模型目录（只读核对）：四个文件的大小与哈希与本报告一致。
 
-没有验证的：官方地址或其他网络下的下载；Node 22、23 下的模型检查（只在 Windows 的 Node 24.21 上跑过）。模型检查证明的是文件与这个 profile 的运行环境；端到端的证明仍是重建之后真实的 `memory_recall`。
+5.1.19 没有验证的：官方地址或其他网络下的下载；Node 22、23 下的模型检查（只在 Windows 的 Node 24.21 上跑过）。模型检查证明的是文件与这个 profile 的运行环境；端到端的证明仍是重建之后真实的 `memory_recall`。
 
 ### 5.1.18 的一项变化（本版未改动，照录）
 
@@ -93,7 +132,7 @@
 
 5.1.18 不动 overlay 里的任何值，没有迁移，不需要 rebuild。工具清点不变：源码里 19 个工具定义，预设注册 13 个。
 
-### 5.1.17 的四项变化（本版未改动，照录）
+### 5.1.17 的四项变化（记忆提示“何时撤掉”的一句已由 5.1.20 改写，其余未改动，照录）
 
 **1. `session_log` 回到预设。** 面板的“工具汇总”只列出实际观测到的 Continuity 工具 schema，没有注册的工具不会出现。`session_log` 一直在包里，但 5.0.0 的发布提交（2026-11-18）把它的注册放到了 `legacyAbcK === true` 之后，而随包的预设补丁写的是 `legacyAbcK: false`；从那次提交到 v5.1.16，这道门一直在源码里。结果是从 5.0.0 到 5.1.16 的每个版本里，Continuity 预设都没有关键词检索：`read_seq_range` 按 seq 读、`memory_recall` 是语义检索，宿主自带的文件 grep 搜的是磁盘文件，而会话记录在磁盘上是 zstd 压缩帧。维护者主会话的日志里，最后一次 `session_log` 调用停在 2026-11-18 04:16（seq 99715），此后再没有。
 
@@ -111,7 +150,7 @@
 - **身份按命中的种类算**（维护者对初稿的更正——初稿只按 Topic 比较）：Fact 命中只和“当时以 Fact 命中展示了同一条 Fact”的提示算同一条记忆；Topic 命中只和“当时以 Topic 命中展示了同一个 Topic”的提示算同一条记忆。两者是或的关系：Fact–Fact 相同，或 Topic–Topic 相同。
 - 两种命中互不顶替：Topic 提示里列出的成员 Facts 不算“展示过这些 Fact 命中”，Fact 提示里带出的父 Topic 也不算“展示过这个 Topic 命中”。Topic 提示之后，命中其成员 Fact 仍是一条新提示；Fact 提示之后，命中其父 Topic 仍是新提示。
 - 最佳命中已在上下文里时，提示原地保留、本轮不注入：decision 带 `keptInContext: true`，原因只有 `already-in-context`，`wouldInject` 与 `injected` 都是 false。
-- 最佳命中换成同类里的另一条记忆，或者没有候选过 Cue τ／δ，旧提示才被撤掉。保留只在 live 投递被允许时发生；关掉 `boundaries.allowLiveInjection` 后下一轮照旧撤掉。
+- 最佳命中换成同类里的另一条记忆，或者没有候选过 Cue τ（5.1.19 及以前还要过 δ；5.1.20 起 δ 不再参与），旧提示才被撤掉。保留只在 live 投递被允许时发生；关掉 `boundaries.allowLiveInjection` 后下一轮照旧撤掉。
 - 提示只要离开了上下文——被折叠，或被别的记忆替换——下一轮就可以再注入，不管隔了多久。`recent-duplicate`、`recentCitationUnitIds` 与 `autoRecall.historyWindowMs` 都不再存在。
 - 没有 citation state 的会话走的旧版回退检索同理：只对仍在上下文里的指针不重复；最佳命中已在上下文里时原提示保留（`withheldTop`），不让次优记忆顶替，否则两条提示会逐轮互换。
 
@@ -135,7 +174,7 @@
 
 5.1.17 给 Continuity 预设注册 `memory_settings`。它没有 session 参数，永远只描述和修改调用它的那个会话：
 
-- `show`（只读）：记忆共振（是否启用、模式、本 session 能否 recall、memory 工具是否授权、白名单数量、是否允许 live、provider 与 model）、citation shadow（是否启用、cue 模式、本 session 是否 live、calibration、是否已有 citation state、七个阈值）、规则提示（模式、本 session 是否 live、τ、δ）、unified fold（本 session 是否允许、citation fold 是否允许）、两份 overlay 的状态与本 session 是否在名单里，以及现在能否 `enroll`／`release`（不能时给原因）。其他 session 只给数量，不返回 overlay 路径。
+- `show`（只读）：记忆共振（是否启用、模式、本 session 能否 recall、memory 工具是否授权、白名单数量、是否允许 live、provider 与 model）、citation shadow（是否启用、cue 模式、本 session 是否 live、calibration、是否已有 citation state、七个阈值；5.1.20 起为六个，`cueDelta` 退出设置）、规则提示（模式、本 session 是否 live、τ、δ）、unified fold（本 session 是否允许、citation fold 是否允许）、两份 overlay 的状态与本 session 是否在名单里，以及现在能否 `enroll`／`release`（不能时给原因）。其他 session 只给数量，不返回 overlay 路径。
 - `enroll`：等同于在面板上选一次 Continuity 预设——把本 session 加进两份 overlay 的 `sessionIds`，下一轮起生效。
 - `release`：把本 session 从两份名单里移除；本 session 的记忆检索、自动提示和折写从下一轮起停止，其他 session 不受影响，再次 `enroll` 可恢复。
 
@@ -159,9 +198,10 @@
 | `npm run check` | PASS |
 | `npm run check:citation` | PASS |
 | `npm run check:turn-ping` | PASS |
-| 全量 `npm test`（串行） | **284/284 PASS**，0 failed |
-| citation 专项 | **245/245 PASS**，0 failed |
-| 新增覆盖（5.1.19） | 一个测试文件 `citation-model-docs`（不随包，4 个用例）：`docs/MODEL.md` 固定仓库、revision、四个文件的大小与哈希、两个下载地址，文档里不再出现其他哈希；中文安装指南带同一份身份和同样的两条命令；包里没有模型文件（`package.json` 的 `files` 与 MANIFEST 都没有 `models/`）；三份入口文档都把模型写成单独下载；文档里的两条报错与 embedder 实际抛出的一致。5.1.18 与 5.1.17 的覆盖全部保留并通过 |
+| 全量 `npm test`（串行） | **289/289 PASS**，0 failed |
+| citation 专项 | **250/250 PASS**，0 failed |
+| 新增覆盖（5.1.20） | `citation-cue-presentation`（重写，8 个用例）：1 选加另一个 Topic 里的 2 选，手动 recall 保留四槽；第二名贴近不再静音、Cue δ 不读（δ 0.03／0／0.5 结论相同，τ 仍然把关）；维护者的五条例子（0.702／0.695／0.689／0.681／0.680，τ 0.68 → 出 0.702 与 0.681）；2 选必须过 τ 且换 Topic；永不带最早／最晚；**混排**——维护者的例子（0.688 topic1 的 fact1、0.685 topic1、0.684 topic2……，τ 0.68 → 出 fact1 与 topic2 整个 Topic），Topic 最高分在前、Fact 第二的反向混排，手动 recall 从同一个顺位取槽位；runtime 默认 2 条、`1` 只出 1 条、其他值回落 2。`citation-four-slot-presentation`、`citation-topic-presentation`、`citation-recall-quality-regression` 改到新规则：2 选要过 τ、要换 Topic，带宽内最早／最晚不过 τ 也给（维护者的例子：τ 0.55、1 选 0.57、带宽 0.04、2 选 0.56、最早 0.53、最晚 0.54）；同 Topic 的成员不再当 2 选，也不经时间槽重复出现。`citation-four-slot-presentation` 另加一例：**一个 Topic 只出一次**——1 选的 Fact 与同 Topic 的 Topic 行同为带宽内最早且最晚时只出一条、没有占位行；Topic 行还有别的成员 Fact 时取代 Fact 命中并列出两条；同 Topic 的 Fact 在带宽里不占位而别的 Topic 照出，不补位；Topic 命中在前时它在带宽里的成员 Fact 不占位（内联与 bundle 两种）；自动提示的第二条跳过列出 1 选那条 Fact 的 Topic 行。`citation-cue-presentation`、`citation-topic-presentation`、`citation-presentation-noise` 同步改到“带宽里与已展示命中同 Topic 的条并入那条”。`citation-query-cue`：δ 为 2、缺失或非数字都不再影响判定，τ 非数字才是 `invalid-calibration`。`citation-threshold-settings`：包默认值 τ 0.66／权重 0.78，设置模型里没有 `cueDelta`（带它的请求被拒绝；已存的 `calibration.delta` 原样带着、从不新建），面板没有 Cue δ 控件与提示、共六个数值，cue 权重的运行时回退值跟随包默认值。`citation-presentation-noise`、`citation-release`：候选排名带 `T`／`F`，文档与发布说明写明三条规则、两个新默认值与“一个 Topic 只出一次”，`cue.mjs` 的代码里不再有 `ambiguous-margin`、δ 只剩日志一处，`client.js` 里没有 Cue δ 控件。5.1.19、5.1.18 与 5.1.17 的覆盖全部保留并通过 |
+| 5.1.19 覆盖（保留） | 一个测试文件 `citation-model-docs`（不随包，4 个用例）：`docs/MODEL.md` 固定仓库、revision、四个文件的大小与哈希、两个下载地址，文档里不再出现其他哈希；中文安装指南带同一份身份和同样的两条命令；包里没有模型文件（`package.json` 的 `files` 与 MANIFEST 都没有 `models/`）；三份入口文档都把模型写成单独下载；文档里的两条报错与 embedder 实际抛出的一致。5.1.18 与 5.1.17 的覆盖全部保留并通过 |
 | 5.1.18 覆盖（保留） | `grep` 的头行不带 session id、一处一行；同一模型步骤里的命中合并、长区间写成跨度；注入内容与内部事件不被搜索；`context` 的邻行只有对话；`order`、`afterSeq`／`beforeSeq` 的翻页提示，`roles` 过滤及其两种无命中提示，三个参数校验错误；一次搜索搜不到自己以前的 grep 调用（助手消息里的调用块、调用事件、结果都被跳过，而同一消息里的其他文字和 `get` 的结果仍可搜到）。5.1.17 的覆盖全部保留并通过：身份按命中种类、`keptInContext`、规则提示 τ 0.66、`memory_settings` 的边界、漏折与 `resume` 修复、`catchup` |
 | 5.1.17 覆盖（保留） | 预设入口在 `legacyAbcK: false` 下注册 `session_log`，两份预设都注册 `memory_settings`；`grep` 是字面检索（`H.P` 不当正则）、不分大小写、跳过系统消息、按时间先后列出、少于 2 个字符被拒；**身份按命中种类**：同一条 Fact 被 Fact 提示拦下而不被 Topic 提示拦下，同一个 Topic 被 Topic 提示拦下而不被 Fact 提示拦下，同一 Topic 下的另一条 Fact 会替换提示；pre-step 保留同一条、撤掉不再过门槛的那条、换成别的记忆，live 不被允许时不保留；`recent-duplicate`／`recentCitationUnitIds`／`historyWindowMs` 不再出现在 cue、runtime、quiet、host、config 与规则提示里，规则提示的历史记录函数已从模块中删除；规则提示 τ 默认 0.66，overlay 里显式的值和 `ruleCue.historyWindowMs` 都按约定处理；`memory_settings` 的输出不含其他 session 的 id，`enroll`／`release` 只改本 session 且同时落在文件和运行中的对象上，最后一个 session 拒绝 `release`，第二次写入失败时回滚，`autoEnroll: false` 时不执行；checkpoint 低于 state 的折被写入且 state 的 checkpoint 不动；观察器记录 projected／skipped／failed 三类结果并在日志里带 id；对已完成任务的 `resume` 不运行（包括完成后遗忘过 Fact 的情况）；过期的 staged fold 被重新生成而不是报 `staging missing`；`catchup` 不调 provider 就补上漏掉的折并报告跳过的标记，同一 session 有任务在跑时拒绝；overlay 上字符串 `provider` 被当作路由读取 |
 
@@ -173,24 +213,28 @@
 
 - 解包副本与工作副本逐文件一致；MANIFEST 213/213；无 `.bak`／`test/`／`node_modules`。
 - `guides/` 下 4 份指南与发布到群友的版本内容一致（tarball 字节数与哈希以本报告所在分享包的 `SHA256SUMS.txt` 为准）。
-- 面板七个控件（Recall τ、Cue τ、Cue δ、Recall hybrid 权重、Cue hybrid 权重、规则提示 τ、规则提示 δ）存在且没有改动，规则提示 τ 的默认值显示为 0.66；工具汇总页的 `session_log` 与 `memory_settings` 两行来自实际观测到的 schema。
-- 从解包副本加载 `createBgeEmbedder`：对缺权重文件的目录与不带 `./` 的相对路径，报错原文与 `docs/MODEL.md` 所写逐字相同；`docs/MODEL.md` 与安装指南里的下载、核对和模型检查命令取自解包副本的文档原文，在 Windows PowerShell 5.1 下执行通过（模型检查经维护者本机已安装的包模块运行，该模块与本包逐字节相同）。
+- 面板六个控件（Recall τ、Cue τ、Recall hybrid 权重、Cue hybrid 权重、规则提示 τ、规则提示 δ）存在，没有 Cue δ 控件；5.1.20 改了 Cue τ、Cue hybrid 权重、Recall τ 三个控件的提示文字（Cue τ 的提示写明第一条和第二条都要达到，Cue hybrid 权重的提示以 0.78 为起始值）；规则提示 τ 的默认值显示为 0.66；工具汇总页的 `session_log` 与 `memory_settings` 两行来自实际观测到的 schema。
+- 从解包副本加载 `createBgeEmbedder`：对缺权重文件的目录与不带 `./` 的相对路径，报错原文与 `docs/MODEL.md` 所写逐字相同；`docs/MODEL.md` 与安装指南里的下载、核对和模型检查命令取自解包副本的文档原文，在 Windows PowerShell 5.1 下执行通过（模型检查经维护者本机已安装的包模块运行，`host-adapters.mjs` 与本包逐字节相同）；
+- 从解包副本加载 `decideCitationCue`、`selectTemporalHits`（cue 与 recall 共用的选择函数）与 `recallCitationShadow`，按本版的规则逐条核对：维护者的两个例子（五条过 0.68 的候选 → 出 0.702 与 0.681；混排例子 → 出 fact1 与 topic2 整个 Topic）、2 选须过 τ 且换 Topic、带宽内最早／最晚不过 τ 也给、第二名贴近不再静音、Cue δ 不读；再在一份合成索引上跑 `recallCitationShadow`，确认返回的 `ranked` 把 Fact 与 Topic 排在同一个顺位里、每行带 `kind`；
+- 一个 Topic 只出一次：从解包副本加载 `buildCitationPresentation`，三例——1 选的 Fact 与同 Topic 的 Topic 行同为带宽内最早且最晚时只出一条、没有占位行；Topic 行还有别的成员 Fact 时取代 Fact 命中、块里列出两条；Topic 命中在前时它在带宽里的成员 Fact 不占位；
+- 包默认值：从解包副本加载 `DEFAULT_CITATION_THRESHOLDS`，Cue τ 为 0.66、cue 权重为 0.78、没有 `cueDelta`；解包副本的 `client.js` 里没有 Cue δ 控件（`memory-cue-delta`），设置接口的源码不再接受 `cueDelta`。
 
-机器结果：`theseus-whale-dsh-continuity-5.1.19.verification.json`、`PACKAGE-VERIFICATION-5.1.19.json`、`5.1.19-scan.json`。
+机器结果：`theseus-whale-dsh-continuity-5.1.20.verification.json`、`PACKAGE-VERIFICATION-5.1.20.json`、`5.1.20-scan.json`、`unpacked-rule-check.json`。
 
 ## 六、隔离安装
 
-`install-5.1.19.ps1` 在独立目录以假 profile 与假 pnpm 执行，结果 PASS：`installedVersion = 5.1.19`，`unrelatedConfigPreserved = true`，安装目录的 213 个文件逐一核对。
+`install-5.1.20.ps1` 在独立目录以假 profile 与假 pnpm 执行，结果 PASS：`installedVersion = 5.1.20`，`unrelatedConfigPreserved = true`，安装目录的 213 个文件逐一核对。
 
-本版没有新的迁移规则，不动 overlay 里的任何值。5.1.17 的那条规则保留：overlay 里 `ruleCue.tau` 仍等于 0.56 或 0.62 时改为 0.66；没有这个键的 overlay 不写入（跟随默认值），其他值保留。隔离测试跑了三遍：第一遍的 overlay 带 `ruleCue.tau = 0.56`，装后为 0.66，`mode` 与 `liveSessionIds` 不变；第二遍带 0.62，装后为 0.66；第三遍带 0.6，装后仍为 0.6。其余规则沿用：补上五个 hybrid 字段；`calibration.tau` 仅在仍等于 0.64 或 0.70 时改为 0.68，`calibration.delta` 仅在仍等于 0.02 时改为 0.03；不读也不写 `autoRecall`——隔离测试里 overlay 的 `autoRecall` 前后一致。
+本版的安装器有三处会动 overlay，都只动仍等于旧默认值的值：`calibration.tau` 仍是 0.64、0.68 或 0.70 时改到 0.66（`status` 不变，面板上自己选的值保留；没有 `tau` 的 calibration 对象写上 0.66）；五个 hybrid 字段照写，其中 `cueHybridWeight` 写 0.78；`calibration.delta` 不再写（旧值原样保留，没有这个键也不新建）。5.1.17 的那条规则保留：overlay 里 `ruleCue.tau` 仍等于 0.56 或 0.62 时改为 0.66；没有这个键的 overlay 不写入（跟随默认值），其他值保留。隔离测试跑了三遍：第一遍的 overlay 带 `ruleCue.tau = 0.56`，装后为 0.66，`mode` 与 `liveSessionIds` 不变；第二遍带 0.62，装后为 0.66；第三遍带 0.6，装后仍为 0.6。cue 的规则另跑七个 overlay，每个都核对安装后的值、`status`、安装器报告与“无关配置未变”：`calibration.tau` 0.68、0.70、0.64 各自改到 0.66；面板上选的 0.72 保留；没有 `tau` 的 calibration 对象写上 0.66；`cueHybridWeight` 0.8 与 0.5 都写成 0.78；`calibration.delta` 0.02、0.03、0.05 原样不动（0.02 不再像 5.1.13–5.1.19 那样被改成 0.03），没有这个键的装后仍没有。不读也不写 `autoRecall`——隔离测试里 overlay 的 `autoRecall` 前后一致。
 
-安装器保留 5.1.16 起的两项保护：依赖路径指向 `analysis/release-5.1.19/`，与上一版不同，迫使 pnpm 重新解析；装完后从 tgz 里直接读出 `MANIFEST-v5.json`，比对安装目录的 MANIFEST 哈希并逐文件核对全部条目，不一致就抛错回滚。
+安装器保留 5.1.16 起的两项保护：依赖路径指向 `analysis/release-5.1.20/`，与上一版不同，迫使 pnpm 重新解析；装完后从 tgz 里直接读出 `MANIFEST-v5.json`，比对安装目录的 MANIFEST 哈希并逐文件核对全部条目，不一致就抛错回滚。
 
-隔离测试含一个反向用例：假 profile 里预先放旧构建、pnpm 为空操作时，安装器必须拒绝并回滚，回滚后目录里仍是 5.1.18（按文档标记核对：旧构建的 `docs/MODEL.md` 里没有 5.1.19 的下载说明），overlay 里的 `ruleCue.tau` 也保持原值。结果 PASS。
+隔离测试含一个反向用例：假 profile 里预先放旧构建、pnpm 为空操作时，安装器必须拒绝并回滚，回滚后目录里仍是 5.1.19（按代码标记核对：旧构建的 `src/citation/cue.mjs` 里仍有 `ambiguous-margin`），overlay 里的 `ruleCue.tau` 也保持原值。结果 PASS。
 
 ## 七、真实环境边界
 
-- **打包与隔离测试完成时，5.1.19 尚未安装到维护者本机**；本版的安装器只在隔离目录里验证过（第六节）。维护者本机随后用它从 5.1.18 升级，结果记在源码仓库的发布记录里，不在本报告内。本机正在使用的模型目录四个文件的大小与哈希与本报告一致（只读核对）。
+- **打包与隔离测试完成时，本构建尚未安装到维护者本机**；维护者本机运行的是本版的前一个构建（混排与两条默认值已于 2026-12-03 13:44 装上并通过验收，去重规则除外），要去重的重复是维护者在它的一次手动 recall 里看到并要求处理的。本构建的安装器只在隔离目录里验证过（第六节），去重规则只在离线回放与测试里跑过。维护者本机随后装上本构建，结果记在源码仓库的发布记录里，不在本报告内。
+- **5.1.19 已于 2026-12-03 02:16 安装到维护者本机并通过验收**：离线核对与模型检查 PASS；启动验收 PASS（09:06 插件加载，没有新的崩溃日志）。
 - **5.1.18 已于 2026-12-02 23:03 安装到维护者本机并通过验收。** 启动验收（23:04）：进程晚于安装完成时间启动，插件 23:04:10 加载，主会话 23:04:17 重开，没有新的崩溃日志，配置、citation state 与 app.asar 的哈希与安装前一致。第一轮（23:19–23:20）：`session_log grep` 返回新头行——22 个命中、17 处、共 10 行、约 2.1k 字符；同一轮里 **`keptInContext` 路径第一次在真机出现**：上一轮注入的 Topic 提示仍在上下文里，本轮最佳命中是同一个 Topic，提示原样保留、没有重注；规则提示 τ 0.66，最高分 0.625 未过线、没有注入。当时装到本机的是修正文档前的 5.1.18 构建：代码与 5.1.18 正式包逐字节相同，只有 `RELEASE-NOTES.md` 与报告的措辞不同（正式包把 5.1.17 那次调用的匹配数由 27 更正为 25）。尚未在真机上遇到触发条件的只剩 `fold-observations.jsonl`（重建完成后的第一次压实）。
 - **漏折修复只在合成数据上验证**：报告者的 state 没有被改动，`catchup` 也没有在那份会话上执行过。装上 5.1.17 或之后的版本后，对该会话调用一次 `memory_rebuild({ action: "catchup" })` 即可补上缺的折——它不调 provider。
 - **未执行真实 rebuild、probe、forget、correction、restore 或 resume**；开发测试全部在隔离合成 home 中运行。

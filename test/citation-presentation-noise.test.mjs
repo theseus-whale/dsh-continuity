@@ -7,8 +7,9 @@ import { decideCitationCue } from '../src/citation/cue.mjs';
 import { formatCitationRecall } from '../src/citation/query.mjs';
 import { createMemoryRecallTool } from '../src/turn-ping/memory-recall-tool.mjs';
 
-// 5.1.15: a Fact hit carries its own raw references, a Topic shared by several hits is written
-// once, and the ranked-candidate list is printed only by memory_recall({ showMatches: true }).
+// 5.1.15: a Fact hit carries its own raw references, and the ranked-candidate list is printed only
+// by memory_recall({ showMatches: true }). Since 5.1.20 one Topic is one hit: a band slot that shows
+// a Topic the result already shows is merged into that hit instead of being written again.
 const ref = (seq, turnId = `turn-${String(seq).padStart(6, '0')}`) => ({ seqStart: seq, seqEnd: seq + 2, turnId });
 const fact = (id, score, seq, overrides = {}) => ({
   unitId: id, score, cosine: score, bm25: score, references: [ref(seq)], text: `${id} 的结论。`, displayText: `${id} 的结论。`, ...overrides,
@@ -36,14 +37,15 @@ test('Fact hits carry their own raw references; no ranked list and no blind cand
   assert.doesNotMatch(text, /300-302/);
 });
 
-test('a Topic shared by several hits is written once and later hits point back', () => {
+test('a Topic shared by several candidates is one hit: the band slot that repeats it is merged, no pointer line', () => {
   const text = buildCitationPresentation(factRecall(root), { root }).text;
   assert.equal(text.split('Activity: 共用主题。').length - 1, 1);
   assert.equal(text.split('[Topic]').length - 1, 2);
   assert.match(text, /\[Fact Match 1\]\nTopicKey: tk-shared\n\[Topic\]\nActivity: 共用主题。\nCurrent: 现状。\nNext: 无。\nbest 的结论。 \[seq 100-102｜turn-000100\]/);
-  assert.match(text, /\[Fact Match 3\]\nTopicKey: tk-shared\nTopic 同 Fact Match 1，不重复。\nearly 的结论。 \[seq 1-3｜turn-000001\]/);
+  // `early` shares the best hit's Topic: until 5.1.19 the band listed it with a pointer line.
+  assert.doesNotMatch(text, /early 的结论|不重复/);
   // A hit without Topic text keeps only what it has.
-  assert.match(text, /\[Fact Match 4\]\nlate 的结论。 \[seq 200-202｜turn-000200\]$/);
+  assert.match(text, /\[Fact Match 3\]\nlate 的结论。 \[seq 200-202｜turn-000200\]$/);
 });
 
 test('hits without a TopicKey but with the same Topic text are deduplicated too', () => {
@@ -61,11 +63,13 @@ test('showMatches appends the ranked list with scores, references, an excerpt, a
   const withList = buildCitationPresentation(factRecall(root), { root, showMatches: true }).text;
   assert.ok(withList.startsWith(hitsOnly));
   const list = withList.slice(hitsOnly.length);
-  assert.match(list, /\n\n候选排名（最多 10 条；\* 为已展示；/);
-  assert.match(list, /^1\. \*score=0\.9500｜cosine=0\.9500｜bm25=0\.9500｜100-102\/turn-000100｜best 的结论。$/m);
-  assert.match(list, /^3\. \*score=0\.9300｜cosine=0\.9300｜bm25=0\.9300｜1-3\/turn-000001｜early 的结论。$/m);
+  assert.match(list, /\n\n候选排名（最多 10 条，Fact 与 Topic 同一顺位，T＝Topic、F＝Fact；\* 为已展示；/);
+  assert.match(list, /^1\. \*F score=0\.9500｜cosine=0\.9500｜bm25=0\.9500｜100-102\/turn-000100｜best 的结论。$/m);
+  // Ranked third but merged into the first hit: no star. The third hit is the fourth candidate.
+  assert.match(list, /^3\.  F score=0\.9300｜cosine=0\.9300｜bm25=0\.9300｜1-3\/turn-000001｜early 的结论。$/m);
+  assert.match(list, /^4\. \*F score=0\.9200｜cosine=0\.9200｜bm25=0\.9200｜200-202\/turn-000200｜late 的结论。$/m);
   // Ranked but not displayed: no star, yet now readable instead of a blind coordinate.
-  assert.match(list, /^5\.  score=0\.7000｜cosine=0\.7000｜bm25=0\.7000｜300-302\/turn-000300｜hidden 的结论。$/m);
+  assert.match(list, /^5\.  F score=0\.7000｜cosine=0\.7000｜bm25=0\.7000｜300-302\/turn-000300｜hidden 的结论。$/m);
   assert.equal(CITATION_MATCH_LIST_LIMIT, 10);
   const many = Array.from({ length: 12 }, (_, index) => fact(`f${index}`, 0.95 - index * 0.01, 400 + index));
   const listed = buildCitationPresentation(factRecall(root, many), { root, showMatches: true }).text;
@@ -85,9 +89,9 @@ test('Topic recall with showMatches lists ranked topics', () => {
   assert.doesNotMatch(plain, /候选排名/);
   const listed = buildCitationPresentation(recall, { root, showMatches: true }).text;
   // t-b is the band-earliest slot and therefore displayed; t-c is ranked but outside the band.
-  assert.match(listed, /^1\. \*score=0\.9000｜cosine=0\.9000｜bm25=0\.5000｜主题甲。$/m);
-  assert.match(listed, /^2\. \*score=0\.6000｜cosine=0\.6000｜bm25=0\.2000｜主题乙。$/m);
-  assert.match(listed, /^3\.  score=0\.5000｜cosine=0\.5000｜bm25=0\.1000｜主题丙。$/m);
+  assert.match(listed, /^1\. \*T score=0\.9000｜cosine=0\.9000｜bm25=0\.5000｜主题甲。$/m);
+  assert.match(listed, /^2\. \*T score=0\.6000｜cosine=0\.6000｜bm25=0\.2000｜主题乙。$/m);
+  assert.match(listed, /^3\.  T score=0\.5000｜cosine=0\.5000｜bm25=0\.1000｜主题丙。$/m);
 });
 
 test('the automatic cue carries references but never the ranked list', () => {

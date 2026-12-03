@@ -28,7 +28,7 @@ function send(res, status, payload, head = false) {
 
 /**
  * Restricted threshold editor. It cannot enable injection, change providers,
- * rebuild memory, or write any configuration field outside the seven values
+ * rebuild memory, or write any configuration field outside the six values
  * (five citation gates and the two Rule Cue gates).
  */
 export function createCitationSettingsHandler({ file = null, getLiveConfig = () => null }) {

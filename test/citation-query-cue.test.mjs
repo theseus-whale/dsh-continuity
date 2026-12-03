@@ -42,7 +42,7 @@ test('recall output shows the top hit with its reference and prints the ranked l
   assert.doesNotMatch(output, /TOP 5|候选排名/);
   const withList = formatCitationRecall(result, { elapsedMs: 420, showMatches: true });
   assert.match(withList, /候选排名（最多 10 条/);
-  assert.match(withList, /^2\.  score=[\d.]+｜cosine=[\d.]+｜bm25=[\d.]+｜3-4\/turn-000001｜香蕉状态仍待验收。$/m);
+  assert.match(withList, /^2\.  F score=[\d.]+｜cosine=[\d.]+｜bm25=[\d.]+｜3-4\/turn-000001｜香蕉状态仍待验收。$/m);
   assert.match(output, /Tools: memory_rebuild, memory_recall, memory_related, read_seq_range, session_log, memory_correction, memory_forget, memory_restore/);
   assert.match(output, /action="help"/);
   assert.doesNotMatch(output, /wrong-hit repair|triggering user\/recall query|memory_recall=semantic/);
@@ -104,16 +104,24 @@ test('cutoff, beforeSeq and threshold produce no-selection without expanding tex
   assert.equal(gated.selected.length, 0);
 });
 
-test('cue is record-only and remains off while calibration is absent or ambiguous', async () => {
+test('cue is record-only and remains off while calibration is absent or invalid', async () => {
   fixture();
   const recall = await recallCitationShadow({ root, query: '苹果', embedder });
   const uncalibrated = decideCitationCue({ recall, query: '苹果' });
   assert.equal(uncalibrated.wouldInject, false);
   assert.equal(uncalibrated.injected, false);
   assert.ok(uncalibrated.reasons.includes('un-calibrated'));
-  const ambiguous = decideCitationCue({ recall, query: '苹果', calibration: { status: 'ready', tau: 0.2, delta: 2 } });
-  assert.equal(ambiguous.wouldInject, false);
-  assert.ok(ambiguous.reasons.includes('ambiguous-margin'));
+  const invalid = decideCitationCue({ recall, query: '苹果', calibration: { status: 'ready', tau: 'wide', delta: 0.03 } });
+  assert.equal(invalid.wouldInject, false);
+  assert.ok(invalid.reasons.includes('invalid-calibration'));
+  // Cue δ is not read any more: a wide, missing or non-numeric δ neither silences the best hit nor
+  // invalidates the calibration (since 5.1.20 only τ is read).
+  for (const calibration of [{ status: 'ready', tau: 0.2, delta: 2 }, { status: 'ready', tau: 0.2 }, { status: 'ready', tau: 0.2, delta: 'wide' }]) {
+    const anyDelta = decideCitationCue({ recall, query: '苹果', calibration });
+    assert.equal(anyDelta.wouldInject, true);
+    assert.ok(!anyDelta.reasons.includes('ambiguous-margin'));
+    assert.ok(!anyDelta.reasons.includes('invalid-calibration'));
+  }
   const accepted = decideCitationCue({ recall, query: '苹果', calibration: { status: 'ready', tau: 0.2, delta: 0.1 } });
   assert.equal(accepted.wouldInject, true);
   assert.equal(accepted.injected, false);

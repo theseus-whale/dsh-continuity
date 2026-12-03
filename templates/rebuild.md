@@ -145,7 +145,7 @@ foldId 唯一；Fact 有 unitId；Topic 有 topicKey
 2. 用返回锚点调用 `memory_related({ turnId, before: 2, after: 2 })`；候选必须是原始自然轮，`nav.prev/next` 只是时间导航。
 3. 用 `read_seq_range({ fromSeq, toSeq })` 核对原文；截断时缩小范围，不编造未读内容。
 4. 长 Topic 可返回 `topic-bundle/v2` 路径；核对 topicKey 与成员 Facts，确认不是全库 Facts。
-5. 先在 `record-only` 下验收 cue，区分 score、margin、wouldInject、injected 和 injectionMode；通过样本评测后才考虑 live。
+5. 先在 `record-only` 下验收 cue，区分 score、wouldInject、injected 和 injectionMode（Cue τ 单独决定 1 选；`margin` 仍记录在案，但 5.1.20 起不参与判定）；通过样本评测后才考虑 live。
 
 分别报告：
 

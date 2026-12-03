@@ -17,65 +17,123 @@ export function formatCitationRecallHeader(elapsedMs) {
 }
 
 const scoreOf = row => Number(row?.score ?? 0);
-const idOf = (row, kind) => kind === 'topic' ? row?.topicKey : row?.unitId;
-const earliestOf = (row, kind) => kind === 'topic' ? Number(row?.foldFrom ?? row?.seqStart ?? 0) : Math.min(...(row?.references ?? []).map(ref => Number(ref.seqStart)));
-const latestOf = (row, kind) => kind === 'topic' ? Number(row?.foldTo ?? row?.seqEnd ?? 0) : Math.max(...(row?.references ?? []).map(ref => Number(ref.seqEnd)));
+// Since 5.1.20 Facts and Topics share one ranking; every row says its `kind` ('fact' | 'topic'). A row
+// that does not say it belongs to the family the caller names (`kind`), which is Facts by default.
+const kindOf = (row, fallback = 'fact') => (row?.kind === 'topic' || row?.kind === 'fact' ? row.kind : fallback);
+const idOf = (row, fallback = 'fact') => String(kindOf(row, fallback) === 'topic' ? row?.topicKey : row?.unitId);
+/** Whether a row of the ranking is a Topic hit (otherwise a Fact hit). */
+export const isTopicHit = row => kindOf(row) === 'topic';
+const earliestOf = (row, fallback = 'fact') => kindOf(row, fallback) === 'topic'
+  ? Number(row?.foldFrom ?? row?.seqStart ?? 0) : Math.min(...(row?.references ?? []).map(ref => Number(ref.seqStart)));
+const latestOf = (row, fallback = 'fact') => kindOf(row, fallback) === 'topic'
+  ? Number(row?.foldTo ?? row?.seqEnd ?? 0) : Math.max(...(row?.references ?? []).map(ref => Number(ref.seqEnd)));
+// The Topic a row belongs to: a Topic is itself, a Fact is its parent.
+const topicOf = (row, fallback = 'fact') => (kindOf(row, fallback) === 'topic' ? row?.topicKey : row?.topic?.topicKey ?? row?.topicKey) ?? null;
+// The Facts a row shows: a Fact hit is one Fact, a Topic hit its member Facts that are not forgotten.
+const unitsOf = (row, fallback = 'fact') => (kindOf(row, fallback) === 'topic'
+  ? (row?.members ?? []).filter(unit => unit?.forgotten !== true && unit?.unitId)
+  : row?.unitId ? [row] : []);
+// Whether two rows show the same Topic: one Topic key, or a Fact that both of them name.
+const sameTopic = (left, right, fallback = 'fact') => {
+  const topic = topicOf(left, fallback);
+  if (topic !== null && topic === topicOf(right, fallback)) return true;
+  const facts = new Set(unitsOf(left, fallback).map(unit => unit.unitId));
+  return unitsOf(right, fallback).some(unit => facts.has(unit.unitId));
+};
 
+/**
+ * The one ranking of a recall result: Facts and Topics in the same score order. A result from before
+ * 5.1.20 (`ranked` absent) named one family and stays that family alone.
+ */
+export function rankedRows(recall) {
+  if (Array.isArray(recall?.ranked)) return recall.ranked;
+  if (recall?.matchKind === 'topic') {
+    return (recall.rankedTopicCandidates ?? recall.topicCandidates ?? []).map(topic => ({
+      ...topic, kind: 'topic', text: topic.text ?? recall.topic?.text ?? '', members: topic.members ?? recall.selected ?? [],
+    }));
+  }
+  return (recall.rankedCandidates ?? recall.candidates ?? []).map(row => ({ ...row, kind: 'fact' }));
+}
+
+// The first two slots follow one rule in both paths, over the mixed ranking. Recall (temporal = true)
+// then adds two temporal slots; the cue (temporal = false) stops after the second and takes slotFloor
+// in place of τ.
 export function selectTemporalHits(candidates, {
   poolSize = CITATION_CANDIDATE_POOL,
   tau = CITATION_RECALL_TAU,
   kind = 'fact',
   limit = CITATION_MAX_HITS,
   scoreBand = CITATION_TEMPORAL_SCORE_BAND,
-  // Cue mode (temporal = false): score order only, no earliest/latest slots, and every hit after
-  // the first must clear slotFloor on its own. With dedupeByTopic a Fact whose Topic identity is
-  // already shown is skipped in favour of the next qualifying Fact. Nothing is backfilled.
   temporal = true,
   slotFloor = null,
-  dedupeByTopic = false,
 } = {}) {
   const ranked = (Array.isArray(candidates) ? candidates : [])
     .filter(row => row?.forgotten !== true && Number.isFinite(scoreOf(row)) && scoreOf(row) > 0)
-    .sort((left, right) => scoreOf(right) - scoreOf(left) || String(idOf(left, kind)).localeCompare(String(idOf(right, kind))))
+    .sort((left, right) => scoreOf(right) - scoreOf(left) || Number(right?.cosine ?? 0) - Number(left?.cosine ?? 0)
+      || idOf(left, kind).localeCompare(idOf(right, kind)))
     .slice(0, poolSize);
   const best = ranked[0];
-  // Tau decides whether the best candidate is usable. Once usable, the second
-  // and temporal slots are selected by rank/band, not independently amputated
-  // by the same absolute threshold. Never backfill outside the score band.
   if (!best || scoreOf(best) < tau) return [];
-  // Four slots: the two highest scores always come first, then the earliest
-  // and latest identities inside the score band. Missing or duplicate slots
-  // collapse instead of being backfilled with weaker candidates.
-  const top = ranked.slice(0, 2);
+  // One Topic, one hit (5.1.20): a result never shows a Topic twice — not as a Fact hit next to the
+  // Topic row of that Topic, not as two Facts of one Topic, not as a Topic hit next to one of its
+  // member Facts. Until 5.1.19 a band slot could repeat the Topic of the first two and the result
+  // carried pointer lines in place of the second copy.
+  const shownTopics = new Set();
+  const shownFacts = new Set();
+  const show = row => {
+    const topic = topicOf(row, kind);
+    if (topic !== null) shownTopics.add(topic);
+    for (const unit of unitsOf(row, kind)) shownFacts.add(unit.unitId);
+  };
+  const fresh = row => {
+    const topic = topicOf(row, kind);
+    if (topic !== null && shownTopics.has(topic)) return false;
+    return !unitsOf(row, kind).some(unit => shownFacts.has(unit.unitId));
+  };
+  show(best);
+  // Slot one: the best hit of either kind, and τ decides whether it is shown at all. Slot two, the
+  // same in recall and in the cue: after the score order, the first candidate of either kind that
+  // clears the floor on its own (τ; slotFloor for the cue) and is not a Topic already shown. A
+  // Fact without a Topic identity qualifies; nothing is backfilled.
+  const floor = temporal ? tau : slotFloor;
+  const second = Number.isFinite(floor) ? ranked.slice(1).find(row => scoreOf(row) >= floor && fresh(row)) ?? null : null;
+  const head = second ? [best, second] : [best];
+  if (second) show(second);
+  if (!temporal) return head.slice(0, Math.max(0, limit));
+  // The band is a separate thing: it only bounds the two temporal slots — the earliest and the
+  // latest identity of either kind inside [best − scoreBand, best] — which need not clear τ. A
+  // missing slot collapses instead of being backfilled.
   const eligible = ranked.filter(row => scoreOf(row) >= scoreOf(best) - scoreBand);
   const earliest = [...eligible].sort((left, right) => earliestOf(left, kind) - earliestOf(right, kind)
-    || scoreOf(right) - scoreOf(left) || String(idOf(left, kind)).localeCompare(String(idOf(right, kind))))[0];
+    || scoreOf(right) - scoreOf(left) || idOf(left, kind).localeCompare(idOf(right, kind)))[0];
   const latest = [...eligible].sort((left, right) => latestOf(right, kind) - latestOf(left, kind)
-    || scoreOf(right) - scoreOf(left) || String(idOf(left, kind)).localeCompare(String(idOf(right, kind))))[0];
-  const order = temporal ? [...top, earliest, latest] : ranked.filter((row, index) => index === 0 || !Number.isFinite(slotFloor) || scoreOf(row) >= slotFloor);
+    || scoreOf(right) - scoreOf(left) || idOf(left, kind).localeCompare(idOf(right, kind)))[0];
+  // A temporal slot that shows a Topic the result already shows is merged into that hit (the
+  // Owner's rule: of one Topic keep the hit that says more). A later Fact of a shown Topic, or a
+  // Topic row with that Fact alone, is dropped; a Topic row with another member Fact takes the
+  // Fact hit's place, since the Topic block carries every member. The slot is not backfilled.
   const hits = [];
-  const seen = new Set();
-  const seenTopics = new Set();
-  for (const row of order) {
+  for (const row of [...head, earliest, latest]) {
     if (!row) continue;
-    const id = String(idOf(row, kind));
-    if (seen.has(id)) continue;
-    const topicIdentity = kind === 'fact' ? (row.topic?.topicKey ?? row.topicKey ?? null) : null;
-    if (dedupeByTopic && topicIdentity !== null && seenTopics.has(topicIdentity)) continue;
-    seen.add(id);
-    if (topicIdentity !== null) seenTopics.add(topicIdentity);
-    hits.push(row);
-    if (hits.length >= limit) break;
+    const at = hits.findIndex(hit => sameTopic(hit, row, kind));
+    if (at === -1) {
+      hits.push(row);
+      continue;
+    }
+    const hit = hits[at];
+    if (kindOf(row, kind) === 'topic' && kindOf(hit, kind) !== 'topic' && unitsOf(row, kind).length > 1
+      && unitsOf(row, kind).some(unit => unit.unitId === hit.unitId)) hits[at] = row;
   }
-  return hits;
+  return hits.slice(0, Math.max(0, limit));
 }
 
 const atomicJson = atomicWriteJson;
 
-function referencesFor(topics) {
+// Raw references of a mixed list of hits: a Fact brings its own, a Topic hit those of its member Facts.
+function referencesFor(hits) {
   const seen = new Set();
   const references = [];
-  for (const topic of topics) for (const unit of topic.members ?? []) for (const reference of unit.references ?? []) {
+  for (const hit of hits) for (const unit of isTopicHit(hit) ? (hit.members ?? []) : [hit]) for (const reference of unit.references ?? []) {
     const key = `${reference.turnId}:${reference.seqStart}:${reference.seqEnd}`;
     if (seen.has(key)) continue;
     seen.add(key); references.push(reference);
@@ -99,29 +157,38 @@ function topicBundle(root, topic, inlineLimit) {
   return { inline: false, path: file, facts: members };
 }
 
+// Each Fact carries its own raw references, as the Facts inside a Topic hit do.
+const inlineReference = reference => `[seq ${reference.seqStart}-${reference.seqEnd}｜${reference.turnId}]`;
+
+// One Fact, one line, with its own references. A Fact is written once per result: selectTemporalHits
+// never puts a Fact hit next to the Topic hit that lists it.
+const factLine = (text, references) => `${text} ${(references ?? []).map(inlineReference).join('；')}`.trim();
+
 function formatTopicHit(topic, bundle) {
   const lines = ['[Topic Match]', `TopicKey: ${topic.topicKey}`, topic.text, ''];
   if (bundle.inline) {
     lines.push('[Facts]');
-    for (const unit of bundle.facts) {
-      const refs = (unit.references ?? []).map(inlineReference).join('；');
-      lines.push(`${unit.text} ${refs}`.trim());
-    }
+    for (const unit of bundle.facts) lines.push(factLine(unit.text, unit.references));
   } else {
     lines.push(`Facts: ${bundle.facts.length} 条。完整 Facts 位于：${bundle.path}`);
   }
   return lines.join('\n');
 }
 
-// Each Fact carries its own raw references, as the Facts inside a Topic hit do.
-const inlineReference = reference => `[seq ${reference.seqStart}-${reference.seqEnd}｜${reference.turnId}]`;
-
-function formatFactHits(hits) {
-  // The [Topic] block is written once per Topic identity. A later hit of the same Topic keeps its
-  // TopicKey and points back to the first hit instead of repeating the Topic text.
+// A mixed list of hits in slot order: each hit keeps its own format. A Fact hit is numbered among the
+// Fact hits and carries its own raw references; a Topic hit is one block with its member Facts. One
+// Topic appears once in a list (selectTemporalHits), so no hit repeats a Topic or a Fact of another
+// hit and there are no pointer lines. What remains is the 5.1.15 rule for Fact hits of different
+// Topic keys that carry the same Topic text: the text is written once and a later hit points back.
+function formatMixedHits(hits, bundles) {
+  // Topic identity → the label of the Fact hit that wrote the Topic text.
   const topicAt = new Map();
-  return hits.map((hit, index) => {
-    const lines = [`[Fact Match ${index + 1}]`];
+  let factIndex = 0;
+  return hits.map(hit => {
+    if (isTopicHit(hit)) return formatTopicHit(hit, bundles.get(hit));
+    factIndex += 1;
+    const label = `Fact Match ${factIndex}`;
+    const lines = [`[${label}]`];
     const display = hit.displayText ?? hit.text;
     const key = hit.topic?.topicKey ?? null;
     const topicText = hit.topic?.text
@@ -130,31 +197,29 @@ function formatFactHits(hits) {
     if (key) lines.push(`TopicKey: ${key}`);
     if (topicText !== null) {
       const first = identity !== null ? topicAt.get(identity) : undefined;
-      if (first !== undefined) lines.push(`Topic 同 Fact Match ${first}，不重复。`);
+      if (first !== undefined) lines.push(`Topic 同 ${first}，不重复。`);
       else {
         lines.push('[Topic]', topicText);
-        if (identity !== null) topicAt.set(identity, index + 1);
+        if (identity !== null) topicAt.set(identity, label);
       }
     }
-    const references = (hit.references ?? []).map(inlineReference).join('；');
-    lines.push(references ? `${display} ${references}` : display);
+    lines.push(factLine(display, hit.references));
     return lines.join('\n');
   }).join('\n\n');
 }
 
 export const CITATION_MATCH_LIST_LIMIT = 10;
 
-/** Diagnostics for `memory_recall({ showMatches: true })`: ranked candidates with scores and an excerpt. */
-function formatMatchList(recall, shown, kind) {
-  const rows = (kind === 'topic' ? recall.rankedTopicCandidates ?? recall.topicCandidates ?? [] : recall.rankedCandidates ?? recall.candidates ?? [])
-    .slice(0, CITATION_MATCH_LIST_LIMIT);
-  const shownIds = new Set(shown.map(row => String(idOf(row, kind))));
-  const lines = [`候选排名（最多 ${CITATION_MATCH_LIST_LIMIT} 条；* 为已展示；分数用于调阈值，内容仍须回读原文核对）：`];
+/** Diagnostics for `memory_recall({ showMatches: true })`: the mixed ranking with scores and an excerpt. */
+function formatMatchList(recall, shown) {
+  const rows = rankedRows(recall).slice(0, CITATION_MATCH_LIST_LIMIT);
+  const shownIds = new Set(shown.map(row => `${kindOf(row)}:${idOf(row)}`));
+  const lines = [`候选排名（最多 ${CITATION_MATCH_LIST_LIMIT} 条，Fact 与 Topic 同一顺位，T＝Topic、F＝Fact；* 为已展示；分数用于调阈值，内容仍须回读原文核对）：`];
   rows.forEach((row, index) => {
     const refs = (row.references ?? []).map(reference => `${reference.seqStart}-${reference.seqEnd}${reference.turnId ? `/${reference.turnId}` : '/raw'}`).join(',');
     const excerpt = String(row.text ?? '').replace(/\s+/g, ' ').slice(0, 80);
     const scores = `score=${Number(row.score ?? 0).toFixed(4)}｜cosine=${Number(row.cosine ?? 0).toFixed(4)}｜bm25=${Number(row.bm25 ?? 0).toFixed(4)}`;
-    lines.push(`${index + 1}. ${shownIds.has(String(idOf(row, kind))) ? '*' : ' '}${scores}${refs ? `｜${refs}` : ''}${excerpt ? `｜${excerpt}` : ''}`);
+    lines.push(`${index + 1}. ${shownIds.has(`${kindOf(row)}:${idOf(row)}`) ? '*' : ' '}${isTopicHit(row) ? 'T' : 'F'} ${scores}${refs ? `｜${refs}` : ''}${excerpt ? `｜${excerpt}` : ''}`);
   });
   return lines.join('\n');
 }
@@ -167,36 +232,26 @@ export function buildCitationPresentation(recall, {
   maxHits = CITATION_MAX_HITS,
   temporal = true,
   slotFloor = null,
-  dedupeByTopic = false,
   // The ranked-candidate list is diagnostics, not recall: it is printed only when a manual
   // memory_recall asks for it. Automatic cue never passes this, so 5.1.15 dropped the TOP 5
   // block that used to ride along with every Fact presentation.
   showMatches = false,
 } = {}) {
   if (recall?.status !== 'ok') return { matchKind: 'none', status: recall?.status ?? 'no-selection', topics: [], hits: [], text: '[citation-shadow] no-selection' };
-  if (recall.matchKind === 'topic') {
-    const candidates = (recall.rankedTopicCandidates ?? recall.topicCandidates ?? []).map(topic => ({
-      ...topic,
-      text: topic.text ?? recall.topic?.text ?? '',
-      members: topic.members ?? recall.selected ?? [],
-    }));
-    const topics = selectTemporalHits(candidates, { kind: 'topic', tau, poolSize, limit: maxHits, temporal, slotFloor, dedupeByTopic });
-    if (!topics.length) return { matchKind: 'none', status: 'no-selection', topics: [], hits: [], text: '[citation-shadow] no-selection' };
-    const bundles = topics.map(topic => topicBundle(root, topic, inlineLimit));
-    const text = topics.map((topic, index) => formatTopicHit(topic, bundles[index])).join('\n\n');
-    return {
-      matchKind: 'topic', status: 'ok', topics, bundles,
-      references: referencesFor(topics),
-      text: showMatches === true ? `${text}\n\n${formatMatchList(recall, topics, 'topic')}` : text,
-    };
-  }
-  const candidates = recall.rankedCandidates ?? recall.candidates ?? [];
-  const hits = selectTemporalHits(candidates, { kind: 'fact', tau, poolSize, limit: maxHits, temporal, slotFloor, dedupeByTopic });
+  // Facts and Topics come from one ranking; a hit keeps its kind.
+  const hits = selectTemporalHits(rankedRows(recall), { tau, poolSize, limit: maxHits, temporal, slotFloor });
   if (!hits.length) return { matchKind: 'none', status: 'no-selection', topics: [], hits: [], text: '[citation-shadow] no-selection' };
-  const text = formatFactHits(hits);
+  const topics = hits.filter(isTopicHit);
+  const bundles = new Map(topics.map(topic => [topic, topicBundle(root, topic, inlineLimit)]));
+  const text = formatMixedHits(hits, bundles);
+  const kinds = new Set(hits.map(kindOf));
   return {
-    matchKind: 'fact', status: 'ok', topics: [], hits,
-    references: referencesFor(hits.map(hit => ({ members: [hit] }))),
-    text: showMatches === true ? `${text}\n\n${formatMatchList(recall, hits, 'fact')}` : text,
+    matchKind: kinds.size > 1 ? 'mixed' : [...kinds][0],
+    status: 'ok',
+    hits,
+    topics,
+    bundles: [...bundles.values()],
+    references: referencesFor(hits),
+    text: showMatches === true ? `${text}\n\n${formatMatchList(recall, hits)}` : text,
   };
 }

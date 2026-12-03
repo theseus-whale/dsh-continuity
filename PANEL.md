@@ -1,21 +1,24 @@
 # Continuity panel
 
 Runtime indicators are read-only and read `/dsh-continuity/state.json` from the Host.
-The only panel write operation is saving the seven memory values below. The
+The only panel write operation is saving the six memory values below. The
 panel never writes indexes or raw records, calls a provider, or approves a migration.
 
 ## Memory thresholds
 
 `/dsh-continuity/memory-settings.json` exposes independent slider + numeric-input
-controls for Recall τ (minimum score for the best manual-recall candidate), Cue τ
-(automatic injection minimum score), Cue δ (automatic injection minimum
-top1-minus-top2 margin; slider track 0–0.2, step 0.005), Recall hybrid w (cosine
+controls for Recall τ (minimum score for the two best manual-recall hits; the band-bounded earliest/latest hits need not reach it), Cue τ
+(automatic injection minimum score, for the best hit and the second alike;
+default 0.66 since 5.1.20, 0.68 in 5.1.16–5.1.19), Recall hybrid w (cosine
 share of the manual-recall hybrid score, default 0.65), Cue hybrid w (cosine
-share of the automatic-cue hybrid score, default 0.8), Rule cue τ (minimum cosine
+share of the automatic-cue hybrid score, default 0.78 since 5.1.20, 0.8 before), Rule cue τ (minimum cosine
 between the user turn and a rules/habits block, default 0.66 since 5.1.17, 0.56
 before), and Rule cue δ
 (band width below the best rule; every rule within δ of the top is injected
 together; slider track 0–0.2, step 0.005; default 0.02 since 5.1.15, 0.06 in 5.1.14). Recall has no δ control.
+The panel has no Cue δ slider since 5.1.20: until 5.1.19 it was the minimum lead
+of the best hit over the runner-up, the automatic cue does not read δ, and a
+`calibration.delta` that an older overlay stores is left as it is.
 Cue's internal 0.55 presentation prefilter is fixed and does not follow Recall τ.
 Both weight sliders show a "Cosine x% · BM25 y%" readout and only take effect while
 the corresponding `rankBy` / `cueRankBy` is `hybrid`. Rule Cue is pure cosine and
@@ -23,7 +26,7 @@ has no weight row.
 
 Saving posts only the values that changed and writes just those fields —
 `citationShadow.recallTau`, `citationShadow.calibration.tau`,
-`citationShadow.calibration.delta`, `citationShadow.hybridWeight`,
+`citationShadow.hybridWeight`,
 `citationShadow.cueHybridWeight`, `ruleCue.tau`, and `ruleCue.delta` (the
 `ruleCue` object is created when the overlay has none) — to the configured
 local JSON overlay using a temporary file and rename, then mutates the
@@ -31,7 +34,8 @@ already-resolved runtime object so the current Host observes the values without
 a restart; Rule Cue re-reads its gates on every turn. Other configuration,
 including calibration status, `rankBy`, `ruleCue.mode`, `ruleCue.liveSessionIds`,
 and injection enablement, is preserved. The panel shows save errors and whether
-the running process accepted the update.
+the running process accepted the update. A `calibration.delta` that an older
+overlay stores is carried along unchanged; a save never writes one.
 Values are loaded on mount and on explicit reload/save, not polled over
 in-progress edits.
 

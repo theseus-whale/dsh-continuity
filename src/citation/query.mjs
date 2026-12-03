@@ -123,19 +123,6 @@ export async function recallCitationShadow({
     lexicalCoverage: candidate.lexicalCoverage,
     score: candidate.score,
   }));
-  const reliable = candidates.length > 0 && (minScore === null || candidates[0].score >= Number(minScore));
-  const selected = reliable ? candidates.slice(0, expand).map(candidate => ({
-    unitId: candidate.unitId,
-    text: candidate.text,
-    topicText: candidate.topicText,
-    topicHeader: candidate.topicHeader,
-    scopeKind: candidate.scopeKind,
-    scopeReferences: candidate.scopeReferences,
-    displayText: candidate.displayText,
-    references: candidate.references,
-    score: candidate.score,
-  })) : [];
-
   const backgroundRows = state.folds.filter(fold => Number(fold.availableCutoff ?? fold.checkpoint) <= cutoff)
     .flatMap(fold => (fold.topics ?? []).map(background => ({
       ...background,
@@ -146,13 +133,15 @@ export async function recallCitationShadow({
       members: rows.filter(unit => unit.foldId === fold.foldId && unit.topicKey === background.topicKey),
     })))
     .filter(background => background.forgotten !== true && Array.isArray(background.vector) && background.members.length > 0);
+  // The Topic family: one candidate per Topic background, scored like a Fact.
+  const topicCandidates = [];
   if (backgroundRows.length > 0) {
     const backgroundIndex = new BM25Index().build(backgroundRows.map(background => ({
       turn: background.topicKey, seqStart: 0, seqEnd: 0, text: background.text,
     })));
     const backgroundHits = new Map(backgroundIndex.search(text, { topK: backgroundRows.length }).map(hit => [hit.turn, hit]));
     const maxBackground = Math.max(0, ...[...backgroundHits.values()].map(hit => Number(hit.score) || 0));
-    const topicCandidates = backgroundRows.map(background => {
+    topicCandidates.push(...backgroundRows.map(background => {
       const backgroundCosine = cosine(queryVector, background.vector);
       const rawBm25 = Number(backgroundHits.get(background.topicKey)?.score ?? 0);
       const backgroundBm25 = maxBackground > 0 ? rawBm25 / maxBackground : 0;
@@ -171,54 +160,65 @@ export async function recallCitationShadow({
         score,
         members: background.members,
       };
-    }).sort((left, right) => right.score - left.score || right.cosine - left.cosine
+    }));
+    topicCandidates.sort((left, right) => right.score - left.score || right.cosine - left.cosine
       || left.topicKey.localeCompare(right.topicKey));
-    const best = topicCandidates[0];
-    const backgroundReliable = best && (minScore === null || best.score >= Number(minScore));
-    if (backgroundReliable && (candidates.length === 0 || best.score >= candidates[0].score)) {
-      return {
-        status: 'ok',
-        matchKind: 'topic',
-        rankBy,
-        hybridWeight: rankBy === 'hybrid' ? weight : null,
-        minScore,
-        checkpoint: state.checkpoint,
-        shadowRoot: root,
-        candidateCount: topicCandidates.length,
-        unitCandidateCount: candidates.length,
-        topic: { foldId: best.foldId, topicKey: best.topicKey, slot: best.slot, text: best.text },
-        topicCandidates: topicCandidates.slice(0, 5).map(({ members, ...candidate }) => candidate),
-        rankedTopicCandidates: topicCandidates,
-        rankedCandidates: candidates,
-        candidates: top,
-        selected: best.members.map(unit => ({
-          unitId: unit.unitId,
-          foldId: unit.foldId,
-          topicKey: unit.topicKey,
-          text: unit.text,
-          displayText: unit.displayText,
-          references: unit.references,
-          alignmentKind: unit.alignmentKind ?? null,
-          reviewFlag: Boolean(unit.reviewFlag),
-          candidateReferences: unit.candidateReferences ?? null,
-          score: unit.score,
-        })),
-      };
-    }
   }
+  // One ranking since 5.1.20: Facts and Topics compete in the same score order and every row keeps
+  // its kind (`kind`). Until 5.1.19 the two families were ranked apart and the family with the higher
+  // best score was shown alone.
+  const ranked = [
+    ...candidates.map(candidate => ({ ...candidate, kind: 'fact' })),
+    ...topicCandidates.map(topic => ({ ...topic, kind: 'topic' })),
+  ].sort((left, right) => right.score - left.score || right.cosine - left.cosine
+    || String(left.kind === 'topic' ? left.topicKey : left.unitId).localeCompare(String(right.kind === 'topic' ? right.topicKey : right.unitId)));
+  const reliable = ranked.length > 0 && (minScore === null || ranked[0].score >= Number(minScore));
+  const best = ranked[0] ?? null;
+  const bestTopic = topicCandidates[0] ?? null;
   return {
-    matchKind: 'fact',
     status: reliable ? 'ok' : 'no-selection',
+    // The kind of the best row. A presentation may mix kinds since 5.1.20; `ranked` says which.
+    matchKind: best?.kind ?? 'fact',
     rankBy,
     hybridWeight: rankBy === 'hybrid' ? weight : null,
     topicWeight: resolvedTopicWeight,
     minScore,
     checkpoint: state.checkpoint,
     shadowRoot: root,
-    candidateCount: candidates.length,
+    candidateCount: ranked.length,
+    unitCandidateCount: candidates.length,
+    topicCandidateCount: topicCandidates.length,
+    ranked,
+    // The two families on their own, for callers that need one of them.
     rankedCandidates: candidates,
     candidates: top,
-    selected,
+    rankedTopicCandidates: topicCandidates,
+    topicCandidates: topicCandidates.slice(0, 5).map(({ members, ...candidate }) => candidate),
+    topic: bestTopic ? { foldId: bestTopic.foldId, topicKey: bestTopic.topicKey, slot: bestTopic.slot, text: bestTopic.text } : null,
+    // `selected` keeps the shape it had before 5.1.20: the member Facts of the best row when that is a
+    // Topic, otherwise the best Facts expanded.
+    selected: !reliable ? [] : (best.kind === 'topic' ? best.members.map(unit => ({
+      unitId: unit.unitId,
+      foldId: unit.foldId,
+      topicKey: unit.topicKey,
+      text: unit.text,
+      displayText: unit.displayText,
+      references: unit.references,
+      alignmentKind: unit.alignmentKind ?? null,
+      reviewFlag: Boolean(unit.reviewFlag),
+      candidateReferences: unit.candidateReferences ?? null,
+      score: unit.score,
+    })) : candidates.slice(0, expand).map(candidate => ({
+      unitId: candidate.unitId,
+      text: candidate.text,
+      topicText: candidate.topicText,
+      topicHeader: candidate.topicHeader,
+      scopeKind: candidate.scopeKind,
+      scopeReferences: candidate.scopeReferences,
+      displayText: candidate.displayText,
+      references: candidate.references,
+      score: candidate.score,
+    }))),
   };
 }
 
