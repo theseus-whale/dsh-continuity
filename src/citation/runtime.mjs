@@ -4,7 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { recallCitationShadow, formatCitationRecall } from './query.mjs';
 import { decideCitationCue, finalizeCitationCueDecision, appendCitationCueDecision, visibleCitationCues } from './cue.mjs';
 import { relatedCitationShadow } from './related.mjs';
-import { citationThresholds } from './settings.mjs';
+import { citationThresholds, DEFAULT_CITATION_THRESHOLDS } from './settings.mjs';
 import { correctCitationShadow } from './correction.mjs';
 import { forgetCitationShadow } from './forget.mjs';
 import { restoreCitationShadow, searchForgottenMemory } from './restore.mjs';
@@ -85,7 +85,7 @@ export function createCitationShadowRuntime({ home, config = {}, embedder, readS
         const recall = await recallCitationShadow({
           ...common({ sessionId }), query, cutoff,
           rankBy: settings.cueRankBy ?? settings.rankBy ?? 'hybrid',
-          hybridWeight: settings.cueHybridWeight ?? 0.8,
+          hybridWeight: settings.cueHybridWeight ?? DEFAULT_CITATION_THRESHOLDS.cueHybridWeight,
           minScore: settings.recallMinScore ?? null, expand: 1,
         });
         decision = decideCitationCue({
@@ -93,7 +93,8 @@ export function createCitationShadowRuntime({ home, config = {}, embedder, readS
           enabled: settings.cueEnabled !== false,
           calibration: settings.calibration ?? { status: 'un-calibrated' },
           visibleCues: visibleCitationCues(root, visibleCueTexts),
-          cueMaxHits: settings.cueMaxHits === 2 ? 2 : 1,
+          // Two hits by default since 5.1.20 (the second: the best candidate in a different Topic that clears Cue τ); 1 keeps the best hit alone.
+          cueMaxHits: settings.cueMaxHits === 1 ? 1 : 2,
         });
       } catch (error) {
         decision = {

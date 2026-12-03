@@ -10,7 +10,7 @@ import * as ruleCueNamespace from '../src/rule-cue.mjs';
 
 const read = name => fs.readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
-test('5.1.19 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
+test('5.1.20 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
   const pkg = JSON.parse(read('package.json'));
   const readme = read('README.md');
   const install = read('INSTALL.md');
@@ -25,14 +25,14 @@ test('5.1.19 docs, co-located help, short retrieval guidance, and dynamic panel 
   const host = read('src/index.mjs');
   const presentation = read('src/citation/presentation.mjs');
 
-  assert.equal(pkg.version, '5.1.19');
-  assert.match(readme, /dsh-continuity 5\.1\.19/);
+  assert.equal(pkg.version, '5.1.20');
+  assert.match(readme, /dsh-continuity 5\.1\.20/);
   assert.match(readme, /citation-shadow\/v2/);
   assert.match(readme, /forgotten\.json/);
   assert.match(readme, /one additional fold-local Host call/);
   assert.match(readme, /action: "help"/);
   assert.match(readme, /actual observed Host schemas/);
-  assert.match(install, /Install and operate 5\.1\.19/);
+  assert.match(install, /Install and operate 5\.1\.20/);
   assert.match(install, /targetType: "fact"/);
   assert.match(install, /action: "search"/);
   assert.match(install, /Restoration itself does not require rebuild/);
@@ -65,43 +65,79 @@ test('5.1.19 docs, co-located help, short retrieval guidance, and dynamic panel 
   assert.match(recallTool.help, /最多 4 条/);
   assert.match(recallTool.help, /用一句完整的话写出要找的关系或语义/);
   assert.match(readme, /Cue hybrid w/);
-  assert.match(readme, /injects only the best hit/);
+  // 5.1.20: no margin gate. Cue τ alone decides the best hit; the second hit is the best candidate in a different Topic.
+  assert.match(readme, /The cue takes the best hit when it clears Cue τ/);
+  assert.match(readme, /belongs to a different Topic than the best hit/);
+  assert.doesNotMatch(readme, /injects only the best hit/);
   assert.match(api, /cueMaxHits/);
-  assert.match(install, /cueHybridWeight = 0\.8/);
+  assert.match(api, /default `2`/);
+  assert.match(readme, /Cue δ is no longer a setting at all/);
+  assert.match(panel, /The panel has no Cue δ slider since 5\.1\.20/);
+  assert.doesNotMatch(`${readme}${api}${portability}${panel}`, /minimum top1-minus-top2 margin/);
+  // Cue δ left the panel with the gate it belonged to: no control, no hint, no settings field.
+  assert.doesNotMatch(client, /memory-cue-delta|settings\.cueDelta|cueDelta:/);
+  assert.equal('cueDelta' in DEFAULT_CITATION_THRESHOLDS, false);
+  assert.match(notes, /Release notes — 5\.1\.20[\s\S]*Facts and Topics share one ranking; a close runner-up no longer withholds the cue/);
+  // 5.1.20: Facts and Topics share one ranking, in recall and in the cue; the second slot needs τ in both.
+  const querySource = read('src/citation/query.mjs');
+  assert.match(querySource, /kind: 'fact'/);
+  assert.match(querySource, /kind: 'topic'/);
+  assert.match(querySource, /^\s+ranked,$/m);
+  assert.match(api, /rank Facts and Topics in one list/);
+  assert.match(api, /Recall τ applies to the best candidate and to the second alike/);
+  assert.match(readme, /Facts and Topics in one bounded pool/);
+  assert.match(readme, /the next candidate of either kind that clears Cue τ/);
+  assert.match(install, /ranks Facts and Topics together/);
+  assert.match(recallTool.help, /Fact 与 Topic 在同一个顺位里排名/);
+  assert.match(recallTool.help, /两条都须达到 Recall τ|须达到 Recall τ/);
+  assert.match(install, /cueHybridWeight = 0\.78/);
   // 5.1.14: the Rule Cue gates join the panel; Rule Cue stays pure cosine.
   assert.match(readme, /Rule cue τ/);
   assert.match(readme, /Rule cue δ/);
-  assert.match(readme, /seven independent values/);
+  assert.match(readme, /six independent values/);
   assert.match(readme, /Rule Cue has no weight slider, and a hybrid blend would not help/);
   // 5.1.15: Rule cue δ default 0.06 -> 0.02 (README bullet states the starting value).
   assert.match(readme, /starting at `0\.02` \(slider track 0–0\.2\)\. 5\.1\.14 shipped 0\.06/);
-  assert.match(panel, /seven memory values/);
+  assert.match(panel, /six memory values/);
   assert.match(panel, /`ruleCue\.tau`, and `ruleCue\.delta`/);
-  assert.match(api, /`ruleCueTau`, and `ruleCueDelta`/);
+  assert.match(api, /`ruleCueTau`, and\s+`ruleCueDelta`/);
   // 5.1.17: Rule cue τ default 0.56 -> 0.66, the counterpart of removing the repeat window.
   assert.match(portability, /ruleCue\.tau = 0\.66/);
   assert.match(panel, /default 0\.66 since 5\.1\.17/);
   assert.match(client, /memory-rule-cue-tau/);
   assert.match(client, /memory-rule-cue-delta/);
   assert.doesNotMatch(client, /Five independent values|Enter five finite numbers/);
-  // 5.1.15: Fact hits carry their own references, a shared Topic is written once, and the ranked
-  // list is opt-in (memory_recall showMatches); the cue never carries it.
+  // 5.1.15: Fact hits carry their own references, and the ranked list is opt-in (memory_recall
+  // showMatches); the cue never carries it.
   assert.match(recallTool.help, /showMatches=true/);
-  assert.match(recallTool.help, /同一 Topic 只写一遍/);
   assert.doesNotMatch(recallTool.help, /等权融合|TOP 5/);
   assert.match(readme, /showMatches: true/);
-  assert.match(readme, /a Topic shared by several hits is written once/);
+  // 5.1.20: one Topic, one hit — a band slot that repeats a shown Topic is merged into that hit, so
+  // no Fact is written twice and there is no pointer line for a repeat (the 5.1.15 rule for Fact hits
+  // of different keys that carry the same Topic text stays).
+  assert.match(readme, /One Topic is one hit/);
+  assert.match(readme, /Fact hits of different Topic keys that carry the same Topic text still write that text once/);
+  assert.match(recallTool.help, /一个 Topic 只出现一次/);
+  assert.match(recallTool.help, /没有“同…，不重复。”的占位行/);
+  assert.match(presentation, /const sameTopic = /);
+  assert.doesNotMatch(presentation, /Fact 同 /);
   assert.match(api, /showMatches\?: boolean/);
   assert.match(install, /showMatches: true/);
   assert.doesNotMatch(`${readme}${api}${install}`, /TOP 5 evidence list|citationExpand: 1\|3/);
-  assert.match(presentation, /Topic 同 Fact Match \$\{first\}，不重复。/);
+  assert.match(presentation, /Topic 同 \$\{first\}，不重复。/);
   // The rendered block header is gone from the formatter (a code comment may still name it).
   assert.doesNotMatch(presentation, /TOP 5 \(evidence and scores/);
-  // 5.1.16: Cue τ default 0.68, and the per-turn chunk-summary worker is retired for good.
-  assert.equal(DEFAULT_CITATION_THRESHOLDS.cueTau, 0.68);
-  assert.match(readme, /Cue τ: automatic cue minimum score, starting at `0\.68`/);
+  // 5.1.16 moved the Cue τ default to 0.68; 5.1.20 sets τ 0.66 / w 0.78, the values the maintainer
+  // runs in the panel. The per-turn chunk-summary worker stays retired.
+  assert.equal(DEFAULT_CITATION_THRESHOLDS.cueTau, 0.66);
+  assert.equal(DEFAULT_CITATION_THRESHOLDS.cueHybridWeight, 0.78);
+  assert.match(readme, /Cue τ: automatic cue minimum score, for the best hit and for the second alike, starting at `0\.66` since 5\.1\.20/);
+  assert.match(readme, /Cue hybrid w: cosine share for automatic cue, starting at `0\.78` since 5\.1\.20/);
+  const runtimeSource = read('src/citation/runtime.mjs');
+  assert.match(runtimeSource, /hybridWeight: settings\.cueHybridWeight \?\? DEFAULT_CITATION_THRESHOLDS\.cueHybridWeight/);
   assert.match(readme, /No per-turn provider calls/);
-  assert.match(portability, /0\.55 \/ 0\.68 \/ 0\.03/);
+  assert.match(portability, /0\.55 \/ 0\.66` and the hybrid weights \(recall `0\.65`, cue `0\.78`\)/);
+  assert.doesNotMatch(`${readme}${install}${portability}`, /"delta": 0\.03|"tau": 0\.68/);
   assert.doesNotMatch(`${readme}${install}${portability}`, /"tau": 0\.7[,\s]/);
   // 5.1.17: session_log is registered again and named in the guidance; a cue is withheld only
   // while the same memory is still in the context, never because of when it was last injected.
@@ -111,6 +147,12 @@ test('5.1.19 docs, co-located help, short retrieval guidance, and dynamic panel 
   const cue = read('src/citation/cue.mjs');
   assert.match(cue, /already-in-context/);
   assert.match(cue, /keptInContext/);
+  // 5.1.20: the margin gate is gone from the code, not only from the documents. Comments may still name it.
+  const cueCode = cue.replace(/\/\/.*$/gm, '');
+  assert.doesNotMatch(cueCode, /ambiguous-margin/);
+  // δ survives in one place: the decision row logs it as stored (`delta: calibration?.delta ?? null`).
+  assert.equal(cueCode.split('delta').length - 1, 2, 'Cue δ is logged as stored and read nowhere else');
+  assert.match(cueCode, /slotFloor: calibrated \? calibration\.tau : null/);
   assert.doesNotMatch(`${cue}${read('src/citation/runtime.mjs')}`,
     /recent-duplicate|recentCitationUnitIds|historyWindowMs|1_800_000/);
   assert.match(read('src/turn-ping/pre-step.mjs'), /visibleCueTexts: visibleCues\.map\(item => item\.text\)/);
@@ -170,7 +212,7 @@ test('5.1.19 docs, co-located help, short retrieval guidance, and dynamic panel 
   assert.ok(pkg.files.includes('guides/*.md'), 'package ships guides/*.md');
   for (const guide of ['INSTALL-AND-UPGRADE', 'TOOLS-AND-RUNTIME-SELFCHECK', 'MEMORY-REBUILD-OPERATIONS', 'VERIFICATION-REPORT']) {
     const text = read(`guides/${guide}.md`);
-    assert.ok(text.includes('5.1.19'), `${guide} names 5.1.19`);
+    assert.ok(text.includes('5.1.20'), `${guide} names 5.1.20`);
     assert.doesNotMatch(text, /\{\{[A-Z_]+\}\}/, `${guide} has no unrendered placeholder`);
   }
   assert.doesNotMatch(client, /hybrid 0\.90|（cosine）/, 'panel hints are current');

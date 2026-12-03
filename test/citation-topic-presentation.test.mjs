@@ -9,9 +9,10 @@ import { rankCitationRelatedCandidates } from '../src/citation/related.mjs';
 import { readCitationShadow } from '../src/citation/store.mjs';
 
 const ref = (seq, turnId = `turn-${String(seq).padStart(6, '0')}`) => ({ seqStart: seq, seqEnd: seq, turnId });
-const unit = (id, score, seq, text = id, topicKey = 'b1') => ({ unitId: id, score, references: [ref(seq)], text, displayText: text, topicKey });
+// Since 5.1.20 the second slot leaves the best hit's Topic, so a unit carries its own Topic unless told otherwise.
+const unit = (id, score, seq, text = id, topicKey = `t-${id}`) => ({ unitId: id, score, references: [ref(seq)], text, displayText: text, topicKey });
 
-test('temporal hits use best, band-earliest and band-latest with identity deduplication', () => {
+test('temporal hits use best, band-earliest and band-latest with one hit per Topic', () => {
   const rows = [unit('old', 0.93, 10), unit('best', 0.95, 50), unit('new', 0.94, 90), unit('noise', 0.2, 1)];
   assert.deepEqual(selectTemporalHits(rows).map(row => row.unitId), ['best', 'new', 'old']);
   assert.deepEqual(selectTemporalHits(rows.slice(0, 2)).map(row => row.unitId), ['best', 'old']);
@@ -19,6 +20,11 @@ test('temporal hits use best, band-earliest and band-latest with identity dedupl
   assert.deepEqual(selectTemporalHits([rows[0], rows[0], rows[1]]).map(row => row.unitId), ['best', 'old']);
   assert.deepEqual(selectTemporalHits([unit('late-low', 0.88, 99), unit('early-high', 0.9, 1)]).map(row => row.unitId), ['early-high', 'late-low']);
   assert.deepEqual(selectTemporalHits([unit('excluded', 0.54, 1)]), []);
+
+  // All in one Topic: one hit. Since 5.1.20 a temporal slot that shows a Topic the result already shows
+  // is merged into that hit, so the same-Topic rows take no slot (until 5.1.19 they followed in time order).
+  const oneTopic = rows.map(row => ({ ...row, topicKey: 'b1' }));
+  assert.deepEqual(selectTemporalHits(oneTopic).map(row => row.unitId), ['best']);
 
   const scattered = [unit('low-old', 0.59, 1), unit('near-old', 0.68, 10), unit('peak', 0.70, 50), unit('near-new', 0.67, 90), unit('low-new', 0.55, 99)];
   assert.deepEqual(selectTemporalHits(scattered).map(row => row.unitId), ['peak', 'near-old', 'near-new']);

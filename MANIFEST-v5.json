@@ -1,12 +1,12 @@
 {
   "kind": "dsh-continuity-5.0.0-rewrite-source-manifest",
-  "version": "5.1.19",
+  "version": "5.1.20",
   "count": 213,
   "files": [
     {
       "path": "INSTALL.md",
-      "bytes": 24578,
-      "sha256": "13fdaec89c02ef6ad7822b0415bafee5a80edd0613f9080978416ff9ab8f2c46"
+      "bytes": 27326,
+      "sha256": "df4dcbe0a8953ca883b1f267a06b21eeac69dd79c2cc345baf48dfda932ecc3d"
     },
     {
       "path": "LICENSE",
@@ -15,23 +15,23 @@
     },
     {
       "path": "PANEL.md",
-      "bytes": 5357,
-      "sha256": "da9e619196c145b5aa4ddca29e19baa0f67695a87dfbc307e71047e2a2cfe109"
+      "bytes": 5728,
+      "sha256": "b15b92a84853e2a47dd6eb1ea52941644f1dd911d0f4af2e60055ae038160da8"
     },
     {
       "path": "README.md",
-      "bytes": 28208,
-      "sha256": "9b0df1ddf10ba52195f58382cfb5f80c5d85a5a7e25dd46077caf5ecdaa5a98f"
+      "bytes": 30666,
+      "sha256": "4db5003529903e7cd1097dc15251216bf46b2443aa374590f79c61d5a1ea47eb"
     },
     {
       "path": "RELEASE-NOTES.md",
-      "bytes": 99532,
-      "sha256": "44193a174f04c52b28650636c5445c5a344a1bc2b67b47d8a120f6012596425d"
+      "bytes": 109585,
+      "sha256": "8ecf779cc3731603d7e9a0aa06c42a9f4e1d64790584ebde96c9403bda756006"
     },
     {
       "path": "client.js",
-      "bytes": 39810,
-      "sha256": "92270d68862540384dc144c8cf3132c89c85f2290e7a15e0662e5054114fb886"
+      "bytes": 39729,
+      "sha256": "df71e96246c8e66f5625c884d6d2a71b912b2470469ecfeff214f65dce236c6a"
     },
     {
       "path": "cordis.patch.yml",
@@ -40,8 +40,8 @@
     },
     {
       "path": "docs/API-NOTES.md",
-      "bytes": 12952,
-      "sha256": "8f199b350eaaa3693c502edbc04bd3679820502c4a6d61fc3907d8b7421fef9d"
+      "bytes": 14739,
+      "sha256": "f2afbc35470bea25c53331776e13a570392f036236b23ae041023760ed184caa"
     },
     {
       "path": "docs/MODEL.md",
@@ -50,8 +50,8 @@
     },
     {
       "path": "docs/PORTABILITY.md",
-      "bytes": 9337,
-      "sha256": "fe9d41abf5598f99bec9c5c8996e0e4f181f3ed889348b7aaa59cad60e56d61e"
+      "bytes": 9746,
+      "sha256": "4f31f8bfae7e4f3e942e055eec0df4bc8ae244bb4955f15f231a898f5e877427"
     },
     {
       "path": "docs/README.md",
@@ -65,23 +65,23 @@
     },
     {
       "path": "guides/INSTALL-AND-UPGRADE.md",
-      "bytes": 46886,
-      "sha256": "cccf487092b63fb12976ef04ddbcb0907805209c85721e65690584cb1be7f489"
+      "bytes": 51374,
+      "sha256": "035375cdfc55a359591fa91bfc97d3462c07d6e1ac17da30d946e32cccbad543"
     },
     {
       "path": "guides/MEMORY-REBUILD-OPERATIONS.md",
-      "bytes": 21157,
-      "sha256": "c75be7a5df586f778b134fd0829ae2d106dd28fda6053fc336516d80f38fbb38"
+      "bytes": 21451,
+      "sha256": "22cbfa6582589c88e52e43aadf10112fce33c5269db1000c2409d1c383ce17d1"
     },
     {
       "path": "guides/TOOLS-AND-RUNTIME-SELFCHECK.md",
-      "bytes": 23672,
-      "sha256": "7f265527c75fb518feaf6aaf58820a27dcb712c0a7abd419ea57dea2b999fe9e"
+      "bytes": 26495,
+      "sha256": "eff8b96630fb47c18c26a1090c93c50f736e972be994ca73dee1df71f77ace01"
     },
     {
       "path": "guides/VERIFICATION-REPORT.md",
-      "bytes": 37557,
-      "sha256": "be8b9ff29a92dc5d5d066e2523708e56c406d1c44423cec0f274764cefede284"
+      "bytes": 53972,
+      "sha256": "8767bda749841f3b982e9ee1070f83d51ceb20b0f8a3cbf9e9181af16055eb54"
     },
     {
       "path": "icon.svg",
@@ -101,7 +101,7 @@
     {
       "path": "package.json",
       "bytes": 12565,
-      "sha256": "46abb5c5326715dcf16532e6bac0e3f91de19079c81cdd3adc3c7b5fdb691df8"
+      "sha256": "1c781ea633f3f42345b6a85d58bd77d394f30d2578ce3cc648c6aecb0c129989"
     },
     {
       "path": "src/asset-tool.mjs",
@@ -145,8 +145,8 @@
     },
     {
       "path": "src/citation/cue.mjs",
-      "bytes": 9891,
-      "sha256": "bff9914c47b5fddd2d48029ee0b3b573fbafec3a0467da864b03b4598ca7ee93"
+      "bytes": 10405,
+      "sha256": "21b8e1d4ed1182212b3ee74fce87978b9a00fb7e12cb039d69f810f388c9052b"
     },
     {
       "path": "src/citation/fold.mjs",
@@ -205,13 +205,13 @@
     },
     {
       "path": "src/citation/presentation.mjs",
-      "bytes": 10746,
-      "sha256": "d56e7a09876a3f01ce5b6dbe8cc89bb62fb776fa97adf90db5ca47595705e4b2"
+      "bytes": 14172,
+      "sha256": "8b6db4364f61da143379b93beded68771d1ae2f5b1ea219fb5787e0edc5c2065"
     },
     {
       "path": "src/citation/query.mjs",
-      "bytes": 10412,
-      "sha256": "783088f4d9be7efc6a00f714154efcc1274ce83a0c9dc19d0360a599fc298445"
+      "bytes": 11046,
+      "sha256": "17a4557a42797515cf5db184c65f06a1a994c8559e96fda60797c3442c659acf"
     },
     {
       "path": "src/citation/rebuild.mjs",
@@ -235,18 +235,18 @@
     },
     {
       "path": "src/citation/runtime.mjs",
-      "bytes": 5276,
-      "sha256": "c2c2f8615901d6b43b49f95d20985d55376854ecacc46649c8c3b296079b742d"
+      "bytes": 5493,
+      "sha256": "b3f19ddd9ad16ce00b72f7c3f895dc46fbf7ada8de6d361e137980e82c3776d6"
     },
     {
       "path": "src/citation/settings-route.mjs",
-      "bytes": 3129,
-      "sha256": "4946ef47efcfc27938d413d11e5bfffe5cd363e39687c5600a3fa39df5724eff"
+      "bytes": 3127,
+      "sha256": "00b9e0ad70237a50f1d97ca8b90a7fc70870dd60a2d564c336c1d8de519e0b85"
     },
     {
       "path": "src/citation/settings.mjs",
-      "bytes": 6352,
-      "sha256": "4b03c0bd2d86fcf0ca654481b7d29c72e3b418a003d4539a41a23d7ba8ec963e"
+      "bytes": 6694,
+      "sha256": "f01f962c9618915ab2a8e701572b6dda15c28c73597b51704bccd2ebc11f6e1b"
     },
     {
       "path": "src/citation/store.mjs",
@@ -935,8 +935,8 @@
     },
     {
       "path": "src/turn-ping/memory-recall-tool.mjs",
-      "bytes": 6180,
-      "sha256": "e4abeb408bae9b23c6c0e6027cb8154e6447aedc6d76baa78c2825ea9fd2a51b"
+      "bytes": 6719,
+      "sha256": "e7a7cd12fa9e8f903ad454001e10b8d8f37365784da77c8b19435deabbe3309c"
     },
     {
       "path": "src/turn-ping/ping.mjs",
@@ -1055,8 +1055,8 @@
     },
     {
       "path": "templates/rebuild.md",
-      "bytes": 9027,
-      "sha256": "cc2b586cf54ff766053deb217517fd5d842a93a0b29993592b7a614387516848"
+      "bytes": 9108,
+      "sha256": "eeeeb64863b10cd5483f4f4c3e765d13d8c9fe61f6e86bbf64ca59efcc517643"
     },
     {
       "path": "templates/rules-safe.md",

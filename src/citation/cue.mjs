@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { buildCitationPresentation, CITATION_TOOLS_GUIDANCE, formatCitationRecallHeader } from './presentation.mjs';
+import { buildCitationPresentation, CITATION_TOOLS_GUIDANCE, formatCitationRecallHeader, isTopicHit, rankedRows } from './presentation.mjs';
 
 const sha256 = value => createHash('sha256').update(String(value), 'utf8').digest('hex');
 const validReferences = unit => Array.isArray(unit?.references) && unit.references.length > 0
@@ -19,32 +19,36 @@ export function decideCitationCue({
   // memory of past cues: a cue that has left the context may be injected again at once.
   visibleCues = { facts: new Set(), topics: new Set() },
   now = new Date().toISOString(),
-  cueMaxHits = 1,
+  cueMaxHits = 2,
 }) {
-  // An interruption, not a request: the cue injects the best hit alone (one Topic with its member
-  // Facts, or one Fact with its parent Topic). A second hit joins only when cueMaxHits is 2, it
-  // clears the Cue τ on its own, and its Topic identity is new. No earliest/latest slots.
-  const calibrated = calibration?.status === 'ready' && Number.isFinite(calibration?.tau) && Number.isFinite(calibration?.delta);
-  const presentation = buildCitationPresentation(recall, {
-    maxHits: cueMaxHits === 2 ? 2 : 1,
-    temporal: false,
-    slotFloor: calibrated ? calibration.tau : null,
-    dedupeByTopic: true,
-  });
-  const backgroundMatch = recall?.matchKind === 'topic';
-  const ranked = backgroundMatch
-    ? (recall?.rankedTopicCandidates ?? recall?.topicCandidates ?? [])
-    : (recall?.rankedCandidates ?? recall?.candidates ?? []);
+  // An interruption, not a request. Cue τ decides whether the best hit is shown at all. One hit is
+  // one Topic with its member Facts, or one Fact with its parent Topic; with cueMaxHits 2 a second
+  // hit joins as the Owner designed it: after the score order, the best candidate that clears Cue τ
+  // on its own and belongs to a different Topic than the best hit. No margin is involved — until
+  // 5.1.19 a runner-up within Cue δ of the best hit withheld the whole cue (`ambiguous-margin`) — and
+  // there are no earliest/latest slots.
+  // Only τ is read. δ is logged as stored and nothing else: it is neither a gate nor required to be present.
+  const calibrated = calibration?.status === 'ready' && Number.isFinite(calibration?.tau);
+  // Facts and Topics come from one ranking; the best row may be of either kind and a second hit may be
+  // the other kind (a Topic hit then brings its member Facts).
+  const ranked = rankedRows(recall);
   const scoring = ranked[0] ?? null;
   const second = ranked[1] ?? null;
+  const bestIsTopic = scoring ? isTopicHit(scoring) : false;
   const score = Number.isFinite(scoring?.score) ? scoring.score : null;
-  const topicText = backgroundMatch
-    ? String(scoring?.text ?? recall?.topic?.text ?? '')
-    : String(scoring?.topic?.text ?? scoring?.topicHeader ?? '');
+  // The same first two slots as manual recall (selectTemporalHits): the best hit, then — with
+  // cueMaxHits 2 — the first candidate in score order that clears Cue τ on its own and sits in
+  // another Topic. No temporal slots.
+  const presentation = buildCitationPresentation(recall, {
+    maxHits: calibrated && cueMaxHits !== 1 ? 2 : 1,
+    temporal: false,
+    slotFloor: calibrated ? calibration.tau : null,
+  });
+  const topicText = String(bestIsTopic ? scoring?.text ?? '' : scoring?.topic?.text ?? scoring?.topicHeader ?? '');
   const topicHeader = topicText ? topicText.split('\n')[0] : null;
   const candidate = scoring && presentation.status === 'ok' ? {
     topicKey: scoring.topicKey ?? scoring.topic?.topicKey ?? null,
-    unitId: backgroundMatch ? null : scoring.unitId ?? null,
+    unitId: bestIsTopic ? null : scoring.unitId ?? null,
     text: presentation.text,
     topicText: topicText || null,
     topicHeader,
@@ -57,9 +61,9 @@ export function decideCitationCue({
   // Identity follows what was hit: a Fact hit is that Fact, a Topic hit is that Topic. A cue is
   // logged with every hit it presented, so the context can be compared kind by kind.
   const presented = presentation.status === 'ok'
-    ? (backgroundMatch
-      ? presentation.topics.map(topic => ({ kind: 'topic', topicKey: topic.topicKey ?? null, unitId: null }))
-      : presentation.hits.map(hit => ({ kind: 'fact', topicKey: hit.topic?.topicKey ?? hit.topicKey ?? null, unitId: hit.unitId ?? null })))
+    ? presentation.hits.map(hit => (isTopicHit(hit)
+      ? { kind: 'topic', topicKey: hit.topicKey ?? null, unitId: null }
+      : { kind: 'fact', topicKey: hit.topic?.topicKey ?? hit.topicKey ?? null, unitId: hit.unitId ?? null }))
     : [];
   const reasons = [];
   if (!enabled) reasons.push('disabled');
@@ -68,30 +72,30 @@ export function decideCitationCue({
   if (candidate && !Number.isFinite(score)) reasons.push('invalid-score');
   if (calibration?.status !== 'ready') reasons.push('un-calibrated');
   if (calibration?.status === 'ready') {
-    if (!Number.isFinite(calibration.tau) || !Number.isFinite(calibration.delta)) reasons.push('invalid-calibration');
+    if (!Number.isFinite(calibration.tau)) reasons.push('invalid-calibration');
     else if (Number.isFinite(score)) {
       if (score < calibration.tau) reasons.push('below-tau');
-      if (margin < calibration.delta) reasons.push('ambiguous-margin');
     }
   }
   // Already in the context when a visible cue showed the same thing of the same kind: the same Fact
   // for a Fact hit, the same Topic for a Topic hit.
-  const inContext = candidate && (backgroundMatch
+  const inContext = candidate && (bestIsTopic
     ? visibleCues.topics.has(candidate.topicKey)
     : visibleCues.facts.has(candidate.unitId));
   if (inContext) reasons.push('already-in-context');
   const wouldInject = reasons.length === 0;
   // The same memory is the best hit again and its cue is already in the context: the pre-step keeps
-  // that cue and injects nothing. Any other reason (below τ, ambiguous margin) still retires it.
+  // that cue and injects nothing. Any other reason (below τ) still retires it.
   const keptInContext = inContext === true && reasons.every(reason => reason === 'already-in-context');
-  const presentationHits = backgroundMatch ? presentation.topics.length : presentation.hits.length;
+  const presentationHits = presentation.hits.length;
   return {
     schemaVersion: 'citation-cue-decision/v1',
     at: now,
     querySha256: sha256(query),
-    matchKind: backgroundMatch ? 'topic' : 'fact',
+    // The kind of the best hit; `presented` gives the kind of every hit (a cue may mix kinds).
+    matchKind: bestIsTopic ? 'topic' : 'fact',
     presented,
-    cueMaxHits: cueMaxHits === 2 ? 2 : 1,
+    cueMaxHits: calibrated && cueMaxHits !== 1 ? 2 : 1,
     presentationHits,
     candidate: candidate && validReferences(candidate) ? {
       topicKey: candidate.topicKey,
@@ -105,6 +109,7 @@ export function decideCitationCue({
       margin: Number.isFinite(margin) ? margin : null,
     } : null,
     alternatives: ranked.slice(0, 5).map(item => ({
+      kind: isTopicHit(item) ? 'topic' : 'fact',
       unitId: item.unitId ?? item.topicKey ?? null,
       topicKey: item.topicKey ?? null,
       score: item.score ?? null,

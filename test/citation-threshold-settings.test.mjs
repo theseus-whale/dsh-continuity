@@ -65,17 +65,24 @@ function prepareRuntime(home, citationShadow) {
   };
 }
 
-test('threshold defaults and validation accept only seven finite unit-interval numbers', () => {
+test('threshold defaults and validation accept only six finite unit-interval numbers (Cue δ left in 5.1.20)', () => {
   assert.deepEqual(citationThresholds(), DEFAULT_CITATION_THRESHOLDS);
+  // 5.1.20: Cue τ 0.66 and Cue weight 0.78 by decision of the Owner (0.68 / 0.8 until 5.1.19); Cue δ is no longer a value.
+  assert.equal(DEFAULT_CITATION_THRESHOLDS.cueTau, 0.66);
+  assert.equal(DEFAULT_CITATION_THRESHOLDS.cueHybridWeight, 0.78);
+  assert.equal('cueDelta' in DEFAULT_CITATION_THRESHOLDS, false);
+  assert.deepEqual(Object.keys(citationThresholds()).sort(), ['cueHybridWeight', 'cueTau', 'hybridWeight', 'recallTau', 'ruleCueDelta', 'ruleCueTau']);
   assert.deepEqual(validateCitationThresholdPatch({ recallTau: 0.56 }), { recallTau: 0.56 });
-  assert.deepEqual(validateCitationThresholdPatch({ cueTau: 0, cueDelta: 1 }), { cueTau: 0, cueDelta: 1 });
+  assert.deepEqual(validateCitationThresholdPatch({ cueTau: 0, ruleCueDelta: 0.06 }), { cueTau: 0, ruleCueDelta: 0.06 });
   assert.deepEqual(validateCitationThresholdPatch({ hybridWeight: 0.6, cueHybridWeight: 0.8 }), { hybridWeight: 0.6, cueHybridWeight: 0.8 });
   assert.deepEqual(validateCitationThresholdPatch({ ruleCueTau: 0.62, ruleCueDelta: 0.03 }), { ruleCueTau: 0.62, ruleCueDelta: 0.03 });
   const invalid = [
     null, [], {},
     { unknown: 0.5 },
     { recallTau: -0.01 }, { recallTau: 1.01 },
-    { cueTau: '0.64' }, { cueTau: null }, { cueDelta: Number.NaN }, { cueDelta: Infinity },
+    { cueTau: '0.64' }, { cueTau: null }, { ruleCueDelta: Number.NaN }, { ruleCueDelta: Infinity },
+    // The panel no longer sends it, and the route no longer accepts it: a stale panel gets a clear error, not a silent write.
+    { cueDelta: 0.03 },
     { hybridWeight: 1.2 }, { cueHybridWeight: -0.1 }, { cueHybridWeight: '0.8' },
     { ruleCueTau: 1.5 }, { ruleCueDelta: '0.06' },
   ];
@@ -90,7 +97,10 @@ test('threshold defaults and validation accept only seven finite unit-interval n
   assert.equal(merged.hybridWeight, undefined);
   assert.equal(merged.cueHybridWeight, undefined);
   assert.equal(merged.recallTau, 0.57);
+  // A stored δ is carried along untouched; a save never writes one and never creates the key.
   assert.deepEqual(merged.calibration, { status: 'ready', tau: 0.63, delta: 0.02, extra: 'preserved' });
+  assert.deepEqual(applyCitationThresholds({ calibration: { status: 'ready' } }, { cueTau: 0.6 }).calibration, { status: 'ready', tau: 0.6 });
+  assert.equal(applyCitationThresholds({}, { cueTau: 0.6 }).calibration.delta, undefined);
 });
 
 test('atomic file update preserves unrelated config and live update keeps object identity', () => {
@@ -109,7 +119,7 @@ test('atomic file update preserves unrelated config and live update keeps object
     },
   };
   fs.writeFileSync(file, JSON.stringify(original, null, 2));
-  const result = updateCitationThresholdsFile(file, { recallTau: 0.58, cueTau: 0.63, cueDelta: 0.03 });
+  const result = updateCitationThresholdsFile(file, { recallTau: 0.58, cueTau: 0.63 });
   const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.deepEqual(saved, result.config);
   assert.equal(saved.enabled, true);
@@ -118,7 +128,7 @@ test('atomic file update preserves unrelated config and live update keeps object
   assert.equal(saved.citationShadow.cueRankBy, 'hybrid');
   assert.equal(saved.citationShadow.cueHybridWeight, 0.9);
   assert.equal(saved.citationShadow.recallTau, 0.58);
-  assert.deepEqual(saved.citationShadow.calibration, { status: 'ready', tau: 0.63, delta: 0.03 });
+  assert.deepEqual(saved.citationShadow.calibration, { status: 'ready', tau: 0.63, delta: 0.02 });
   assert.deepEqual(fs.readdirSync(directory), ['memory-resonance.json']);
 
   const turnPing = structuredClone(original);
@@ -127,7 +137,7 @@ test('atomic file update preserves unrelated config and live update keeps object
   assert.equal(turnPing.citationShadow, identity);
   assert.equal(turnPing.citationShadow.recallTau, 0.58);
   assert.equal(turnPing.citationShadow.calibration.tau, 0.63);
-  assert.equal(turnPing.citationShadow.calibration.delta, 0.03);
+  assert.equal(turnPing.citationShadow.calibration.delta, 0.02);
   assert.equal(turnPing.citationShadow.calibration.status, 'ready');
   assert.equal(applyCitationThresholdsLive({}, result.values), false);
 });
@@ -147,12 +157,12 @@ test('settings route saves, applies live, and rejects invalid writes without tou
   await handler(mockRequest('GET'), get);
   assert.equal(get.status, 200);
   assert.deepEqual(JSON.parse(get.body).values, {
-    recallTau: 0.55, cueTau: 0.64, cueDelta: 0.02, hybridWeight: 0.65, cueHybridWeight: 0.8,
+    recallTau: 0.55, cueTau: 0.64, hybridWeight: 0.65, cueHybridWeight: 0.78,
     ruleCueTau: 0.66, ruleCueDelta: 0.02,
   });
 
   const post = mockResponse();
-  await handler(mockRequest('POST', { recallTau: 0.55, cueTau: 0.64, cueDelta: 0.02 }), post);
+  await handler(mockRequest('POST', { recallTau: 0.55, cueTau: 0.64 }), post);
   const payload = JSON.parse(post.body);
   assert.equal(post.status, 200);
   assert.equal(payload.liveApplied, true);
@@ -162,7 +172,7 @@ test('settings route saves, applies live, and rejects invalid writes without tou
   assert.equal('ruleCue' in JSON.parse(fs.readFileSync(file, 'utf8')), false);
   const beforeInvalid = fs.readFileSync(file, 'utf8');
 
-  for (const body of [{ cueTau: 0.59, unknown: true }, { cueDelta: 1.1 }, { recallTau: '0.55' }, { ruleCueTau: 1.2 }]) {
+  for (const body of [{ cueTau: 0.59, unknown: true }, { cueDelta: 1.1 }, { cueDelta: 0.02 }, { recallTau: '0.55' }, { ruleCueTau: 1.2 }]) {
     const rejected = mockResponse();
     await handler(mockRequest('POST', body), rejected);
     assert.equal(rejected.status, 400);
@@ -192,7 +202,7 @@ test('live threshold save immediately separates manual Recall from Cue with fixe
   assert.equal(initialCue.candidate.score, 0.6);
   assert.ok(initialCue.reasons.includes('below-tau'));
 
-  assert.equal(applyCitationThresholdsLive(turnPing, { recallTau: 0.99, cueTau: 0.5, cueDelta: 0.02 }), true);
+  assert.equal(applyCitationThresholdsLive(turnPing, { recallTau: 0.99, cueTau: 0.5 }), true);
   const changedRecall = await runtime.recall({ sessionId: 's1', query: '阈值', cutoff: 3 });
   const changedCue = await runtime.recordCue({ sessionId: 's1', query: '阈值', cutoff: 3 });
   assert.match(changedRecall.text, /\[citation-shadow\] no-selection/);
@@ -249,8 +259,8 @@ test('hybrid weights save independently, apply live, and a τ-only save touches 
   }
 });
 
-test('hybrid weights apply live to each path and the cue falls back to 0.8 when unset', async () => {
-  // Neither weight configured: recall 0.65, cue 0.8. The sole candidate has cosine 0.6 and BM25 1.0.
+test('hybrid weights apply live to each path and the cue falls back to 0.78 when unset', async () => {
+  // Neither weight configured: recall 0.65, cue 0.78 (5.1.20; 0.8 until 5.1.19). The sole candidate has cosine 0.6 and BM25 1.0.
   const plain = prepareRuntime(clean('runtime-weights-default'), {
     enabled: true, rankBy: 'hybrid', cueRankBy: 'hybrid', calibration: { status: 'ready', tau: 0.64, delta: 0.02 },
   });
@@ -258,7 +268,7 @@ test('hybrid weights apply live to each path and the cue falls back to 0.8 when 
   const defaultCue = await plain.runtime.recordCue({ sessionId: 's1', query: '阈值', cutoff: 3 });
   assert.match(defaultRecall.text, /阈值隔离测试结论/);
   assert.equal(defaultRecall.result.hybridWeight, 0.65);
-  assert.equal(defaultCue.candidate.score, 0.8 * 0.6 + 0.2 * 1.0);
+  assert.equal(defaultCue.candidate.score, 0.78 * 0.6 + (1 - 0.78) * 1.0);
   assert.equal(defaultCue.wouldInject, true);
 
   // Both at 0.5 (an overlay written by 5.1.8–5.1.11): cue score 0.8, recall displayed.
@@ -374,24 +384,31 @@ test('Rule Cue gates save to the top-level ruleCue object, apply live, and drive
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).ruleCue, 'off');
 });
 
-test('panel exposes stable controls for all seven memory values and the restricted save route', () => {
+test('panel exposes stable controls for all six memory values (no Cue δ since 5.1.20) and the restricted save route', () => {
   const client = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8');
   const host = fs.readFileSync(new URL('../src/index.mjs', import.meta.url), 'utf8');
-  for (const id of ['memory-recall-tau', 'memory-cue-tau', 'memory-cue-delta', 'memory-hybrid-weight', 'memory-cue-hybrid-weight', 'memory-rule-cue-tau', 'memory-rule-cue-delta']) {
+  for (const id of ['memory-recall-tau', 'memory-cue-tau', 'memory-hybrid-weight', 'memory-cue-hybrid-weight', 'memory-rule-cue-tau', 'memory-rule-cue-delta']) {
     assert.ok(client.includes(id), `missing generated control id fragment: ${id}`);
   }
   assert.ok(client.includes("const SETTINGS_URL = '/dsh-continuity/memory-settings.json'"));
   assert.ok(client.includes("type: 'range'"));
   assert.ok(client.includes("type: 'number'"));
   assert.ok(client.includes("method: 'POST'"));
-  assert.ok(client.includes('cueDelta: { min: 0, max: 0.2, step: 0.005, inputMax: 1 }'), 'Cue δ track is 0–0.2');
+  // 5.1.20: the Cue δ slider is gone with the value (the automatic cue does not read δ).
+  for (const gone of ['memory-cue-delta', "'settings.cueDelta'", "'settings.cueDeltaHint'", 'cueDelta: {']) {
+    assert.equal(client.includes(gone), false, `the panel still carries ${gone}`);
+  }
+  assert.ok(client.includes("const THRESHOLD_FIELDS = ['recallTau', 'cueTau', 'hybridWeight', 'cueHybridWeight', 'ruleCueTau', 'ruleCueDelta']"));
   assert.ok(client.includes('hybridWeight: { min: 0, max: 1, step: 0.05 }'), 'Recall weight track');
   assert.ok(client.includes('cueHybridWeight: { min: 0, max: 1, step: 0.05 }'), 'Cue weight track');
   assert.ok(client.includes('ruleCueDelta: { min: 0, max: 0.2, step: 0.005, inputMax: 1 }'), 'Rule cue δ track is 0–0.2');
   // Rule Cue has no BM25 half, so it gets no weight row.
   assert.equal(client.includes("'settings.ruleCueHybridWeight'"), false);
-  assert.ok(client.includes("'settings.invalid': 'Enter seven finite numbers from 0 to 1.'"));
-  assert.ok(client.includes("'settings.invalid': '请输入七个 0 到 1 之间的有限数值。'"));
+  assert.ok(client.includes("'settings.invalid': 'Enter six finite numbers from 0 to 1.'"));
+  assert.ok(client.includes("'settings.invalid': '请输入六个 0 到 1 之间的有限数值。'"));
+  assert.ok(client.includes("'settings.hint': 'Six independent values. Saving writes only the values you changed.'"));
+  assert.ok(client.includes('0.78 is the starting point'));
+  assert.equal(/0\.8 is the starting point|起始值 0\.8。/.test(client), false);
   assert.ok(client.includes('.filter(key => Number(values[key]) !== Number(savedValues[key]))'), 'save posts only changed values');
   assert.ok(host.includes('scoped.webServer.register(memorySettingsRoute)'));
   assert.ok(host.includes('turnPingLocalConfig: resolvedTurnPing?.localConfig ?? config.turnPing?.localConfig'));

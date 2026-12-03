@@ -19,10 +19,14 @@ test('Chinese tokenizer preserves boundaries and aligns concrete with unknown qu
   assert.ok(tokenize('层').includes('层'));
 });
 
-test('four-slot gate keeps second and band hits below tau after a usable best', () => {
+test('four-slot gate: the second hit needs tau like the best, while the band hits below tau stay', () => {
   const fact = (unitId, score, seq) => ({ unitId, score, references: [{ seqStart: seq, seqEnd: seq }] });
+  // The Owner's example (τ 0.55, best 0.56 here, band 0.04): the band's earliest and latest sit below τ and are kept.
   const rows = [fact('best', 0.56, 100), fact('second', 0.54, 50), fact('early', 0.53, 1), fact('late', 0.52, 200), fact('outside', 0.40, 300)];
-  assert.deepEqual(selectTemporalHits(rows).map(row => row.unitId), ['best', 'second', 'early', 'late']);
+  assert.deepEqual(selectTemporalHits(rows).map(row => row.unitId), ['best', 'early', 'late']);
+  // Since 5.1.20 the second slot must clear Recall τ on its own; until 5.1.19 a 0.54 runner-up came with a 0.56 best.
+  const strong = [fact('best', 0.57, 100), fact('second', 0.56, 50), fact('early', 0.53, 1), fact('late', 0.54, 200), fact('outside', 0.52, 300)];
+  assert.deepEqual(selectTemporalHits(strong).map(row => row.unitId), ['best', 'second', 'early', 'late']);
   assert.deepEqual(selectTemporalHits(rows, { tau: 0.57 }), []);
 });
 

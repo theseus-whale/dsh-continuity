@@ -38,12 +38,11 @@ The following is the recommended starting point for a new citation-only installa
     "hybridWeight": 0.65,
     "topicWeight": 0.35,
     "cueRankBy": "hybrid",
-    "cueHybridWeight": 0.8,
+    "cueHybridWeight": 0.78,
     "recallTau": 0.55,
     "calibration": {
       "status": "un-calibrated",
-      "tau": 0.68,
-      "delta": 0.03
+      "tau": 0.66
     }
   }
 }
@@ -53,7 +52,7 @@ The following is the recommended starting point for a new citation-only installa
 
 The absolute local model directory must provide the required `Xenova/bge-small-zh-v1.5` files, including `config.json`, tokenizer files, and `onnx/model_quantized.onnx`. Model weights are never bundled and the memory chain does not download them: each machine needs the four files downloaded once and verified by SHA-256, with `embeddingModel` naming that absolute directory. See [MODEL.md](MODEL.md).
 
-The thresholds `0.55 / 0.68 / 0.03` and the hybrid weights (recall `0.65`, cue `0.8`) are validation starting points (Cue τ was 0.70 in 5.1.13–5.1.15). Recall τ gates the best manual-recall candidate; Cue τ and Cue δ control automatic-cue acceptance; the weights set the cosine share of each path's hybrid score. They are independent and are not universal quality guarantees. Rule Cue (opt-in `ruleCue` at the top level of the same overlay) uses pure cosine with its own gates, `ruleCue.tau = 0.66` (0.56 before 5.1.17) and `ruleCue.delta = 0.02` (0.06 before 5.1.15); both are editable from the panel alongside the five citation values, while `ruleCue.mode` and `ruleCue.liveSessionIds` stay hand-edited. Rule Cue has no repeat window: whether a rule applies to the turn is the only question, so a rule shown on an earlier turn is shown again on the next turn it applies to. `ruleCue.historyWindowMs` (the 30-minute window until 5.1.16) is accepted and ignored.
+The thresholds `0.55 / 0.66` and the hybrid weights (recall `0.65`, cue `0.78`) are validation starting points since 5.1.20 (Cue τ / cue weight were 0.68 / 0.8 from 5.1.16 to 5.1.19, τ 0.70 in 5.1.13–5.1.15). Facts and Topics are ranked in one list (since 5.1.20) and the same rule fills the first two slots of recall and of the cue: the best hit, then the next row of either kind that clears τ outside the best hit's Topic. Recall τ gates both recall hits alike (the band-bounded earliest/latest slots need not clear it); Cue τ gates the best automatic-cue hit and its second hit clears the same τ; Cue δ is no longer a setting since 5.1.20 (a stored `calibration.delta` is left untouched); the weights set the cosine share of each path's hybrid score. They are independent and are not universal quality guarantees. Rule Cue (opt-in `ruleCue` at the top level of the same overlay) uses pure cosine with its own gates, `ruleCue.tau = 0.66` (0.56 before 5.1.17) and `ruleCue.delta = 0.02` (0.06 before 5.1.15); both are editable from the panel alongside the four citation values, while `ruleCue.mode` and `ruleCue.liveSessionIds` stay hand-edited. Rule Cue has no repeat window: whether a rule applies to the turn is the only question, so a rule shown on an earlier turn is shown again on the next turn it applies to. `ruleCue.historyWindowMs` (the 30-minute window until 5.1.16) is accepted and ignored.
 
 `record-only` logs hypothetical cue decisions with no automatic context delivery. It is the required mode for initial rebuild, retrieval, and cue-sample acceptance.
 
@@ -87,14 +86,13 @@ Only after rebuild, raw-evidence readback, and record-only sample acceptance, me
     "liveSessionIds": ["<local-session-id>"],
     "calibration": {
       "status": "ready",
-      "tau": 0.68,
-      "delta": 0.03
+      "tau": 0.66
     }
   }
 }
 ```
 
-Actual delivery also requires citation and cue enablement, score/margin acceptance, duplicate suppression, and other runtime gates. `wouldInject`, `injected`, and `injectionMode` describe different stages; a decision record alone is not proof of provider-request delivery.
+Actual delivery also requires citation and cue enablement, a best hit that clears Cue τ, duplicate suppression, and other runtime gates. `wouldInject`, `injected`, and `injectionMode` describe different stages; a decision record alone is not proof of provider-request delivery.
 
 ## Unified fold observer
 
@@ -141,7 +139,7 @@ For a new citation-only installation, keep both legacy worker switches false. Pr
 
 ## Rebuild and storage boundary
 
-A 5.0.x fullseed summary cannot be used directly as a 5.1.19 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
+A 5.0.x fullseed summary cannot be used directly as a 5.1.20 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
 
 The rebuild writes only beneath the authorized session's `turn-ping/citation-shadow` area and preserves raw events and legacy bases. After complete verification it enables the independent citation state for recall and cue; it does not activate a legacy fullseed base.
 
