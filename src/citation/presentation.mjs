@@ -7,7 +7,7 @@ export const CITATION_CANDIDATE_POOL = 48;
 export const CITATION_MAX_HITS = 4;
 export const CITATION_TOPIC_INLINE_LIMIT = 1500;
 export const CITATION_TEMPORAL_SCORE_BAND = 0.04;
-export const CITATION_TOOLS_GUIDANCE = 'Tools: memory_rebuild, memory_recall, memory_related, read_seq_range, memory_correction, memory_forget, memory_restore；调用工具时传 action="help" 查看该工具说明。';
+export const CITATION_TOOLS_GUIDANCE = 'Tools: memory_rebuild, memory_recall, memory_related, read_seq_range, session_log, memory_correction, memory_forget, memory_restore；调用工具时传 action="help" 查看该工具说明。已知准确关键词、要找它在会话原文里的其他出现位置时，用 session_log（action=grep）。';
 
 export function formatCitationRecallHeader(elapsedMs) {
   const timing = Number.isFinite(elapsedMs) && elapsedMs >= 0
@@ -27,6 +27,12 @@ export function selectTemporalHits(candidates, {
   kind = 'fact',
   limit = CITATION_MAX_HITS,
   scoreBand = CITATION_TEMPORAL_SCORE_BAND,
+  // Cue mode (temporal = false): score order only, no earliest/latest slots, and every hit after
+  // the first must clear slotFloor on its own. With dedupeByTopic a Fact whose Topic identity is
+  // already shown is skipped in favour of the next qualifying Fact. Nothing is backfilled.
+  temporal = true,
+  slotFloor = null,
+  dedupeByTopic = false,
 } = {}) {
   const ranked = (Array.isArray(candidates) ? candidates : [])
     .filter(row => row?.forgotten !== true && Number.isFinite(scoreOf(row)) && scoreOf(row) > 0)
@@ -46,13 +52,19 @@ export function selectTemporalHits(candidates, {
     || scoreOf(right) - scoreOf(left) || String(idOf(left, kind)).localeCompare(String(idOf(right, kind))))[0];
   const latest = [...eligible].sort((left, right) => latestOf(right, kind) - latestOf(left, kind)
     || scoreOf(right) - scoreOf(left) || String(idOf(left, kind)).localeCompare(String(idOf(right, kind))))[0];
+  const order = temporal ? [...top, earliest, latest] : ranked.filter((row, index) => index === 0 || !Number.isFinite(slotFloor) || scoreOf(row) >= slotFloor);
   const hits = [];
   const seen = new Set();
-  for (const row of [...top, earliest, latest]) {
+  const seenTopics = new Set();
+  for (const row of order) {
     if (!row) continue;
     const id = String(idOf(row, kind));
     if (seen.has(id)) continue;
-    seen.add(id); hits.push(row);
+    const topicIdentity = kind === 'fact' ? (row.topic?.topicKey ?? row.topicKey ?? null) : null;
+    if (dedupeByTopic && topicIdentity !== null && seenTopics.has(topicIdentity)) continue;
+    seen.add(id);
+    if (topicIdentity !== null) seenTopics.add(topicIdentity);
+    hits.push(row);
     if (hits.length >= limit) break;
   }
   return hits;
@@ -92,7 +104,7 @@ function formatTopicHit(topic, bundle) {
   if (bundle.inline) {
     lines.push('[Facts]');
     for (const unit of bundle.facts) {
-      const refs = (unit.references ?? []).map(reference => `[seq ${reference.seqStart}-${reference.seqEnd}｜${reference.turnId}]`).join('；');
+      const refs = (unit.references ?? []).map(inlineReference).join('；');
       lines.push(`${unit.text} ${refs}`.trim());
     }
   } else {
@@ -101,13 +113,49 @@ function formatTopicHit(topic, bundle) {
   return lines.join('\n');
 }
 
-function formatFactHit(hit, index) {
-  const lines = [`[Fact Match ${index + 1}]`];
-  const display = hit.displayText ?? hit.text;
-  if (hit.topic?.topicKey) lines.push(`TopicKey: ${hit.topic.topicKey}`);
-  if (hit.topic?.text) lines.push('[Topic]', hit.topic.text);
-  else if (hit.topicHeader && !String(display).includes(hit.topicHeader)) lines.push('[Topic]', hit.topicHeader);
-  lines.push(display);
+// Each Fact carries its own raw references, as the Facts inside a Topic hit do.
+const inlineReference = reference => `[seq ${reference.seqStart}-${reference.seqEnd}｜${reference.turnId}]`;
+
+function formatFactHits(hits) {
+  // The [Topic] block is written once per Topic identity. A later hit of the same Topic keeps its
+  // TopicKey and points back to the first hit instead of repeating the Topic text.
+  const topicAt = new Map();
+  return hits.map((hit, index) => {
+    const lines = [`[Fact Match ${index + 1}]`];
+    const display = hit.displayText ?? hit.text;
+    const key = hit.topic?.topicKey ?? null;
+    const topicText = hit.topic?.text
+      ?? (hit.topicHeader && !String(display).includes(hit.topicHeader) ? hit.topicHeader : null);
+    const identity = key ?? (topicText !== null ? `text:${topicText}` : null);
+    if (key) lines.push(`TopicKey: ${key}`);
+    if (topicText !== null) {
+      const first = identity !== null ? topicAt.get(identity) : undefined;
+      if (first !== undefined) lines.push(`Topic 同 Fact Match ${first}，不重复。`);
+      else {
+        lines.push('[Topic]', topicText);
+        if (identity !== null) topicAt.set(identity, index + 1);
+      }
+    }
+    const references = (hit.references ?? []).map(inlineReference).join('；');
+    lines.push(references ? `${display} ${references}` : display);
+    return lines.join('\n');
+  }).join('\n\n');
+}
+
+export const CITATION_MATCH_LIST_LIMIT = 10;
+
+/** Diagnostics for `memory_recall({ showMatches: true })`: ranked candidates with scores and an excerpt. */
+function formatMatchList(recall, shown, kind) {
+  const rows = (kind === 'topic' ? recall.rankedTopicCandidates ?? recall.topicCandidates ?? [] : recall.rankedCandidates ?? recall.candidates ?? [])
+    .slice(0, CITATION_MATCH_LIST_LIMIT);
+  const shownIds = new Set(shown.map(row => String(idOf(row, kind))));
+  const lines = [`候选排名（最多 ${CITATION_MATCH_LIST_LIMIT} 条；* 为已展示；分数用于调阈值，内容仍须回读原文核对）：`];
+  rows.forEach((row, index) => {
+    const refs = (row.references ?? []).map(reference => `${reference.seqStart}-${reference.seqEnd}${reference.turnId ? `/${reference.turnId}` : '/raw'}`).join(',');
+    const excerpt = String(row.text ?? '').replace(/\s+/g, ' ').slice(0, 80);
+    const scores = `score=${Number(row.score ?? 0).toFixed(4)}｜cosine=${Number(row.cosine ?? 0).toFixed(4)}｜bm25=${Number(row.bm25 ?? 0).toFixed(4)}`;
+    lines.push(`${index + 1}. ${shownIds.has(String(idOf(row, kind))) ? '*' : ' '}${scores}${refs ? `｜${refs}` : ''}${excerpt ? `｜${excerpt}` : ''}`);
+  });
   return lines.join('\n');
 }
 
@@ -116,6 +164,14 @@ export function buildCitationPresentation(recall, {
   tau = CITATION_RECALL_TAU,
   poolSize = CITATION_CANDIDATE_POOL,
   inlineLimit = CITATION_TOPIC_INLINE_LIMIT,
+  maxHits = CITATION_MAX_HITS,
+  temporal = true,
+  slotFloor = null,
+  dedupeByTopic = false,
+  // The ranked-candidate list is diagnostics, not recall: it is printed only when a manual
+  // memory_recall asks for it. Automatic cue never passes this, so 5.1.15 dropped the TOP 5
+  // block that used to ride along with every Fact presentation.
+  showMatches = false,
 } = {}) {
   if (recall?.status !== 'ok') return { matchKind: 'none', status: recall?.status ?? 'no-selection', topics: [], hits: [], text: '[citation-shadow] no-selection' };
   if (recall.matchKind === 'topic') {
@@ -124,26 +180,23 @@ export function buildCitationPresentation(recall, {
       text: topic.text ?? recall.topic?.text ?? '',
       members: topic.members ?? recall.selected ?? [],
     }));
-    const topics = selectTemporalHits(candidates, { kind: 'topic', tau, poolSize });
+    const topics = selectTemporalHits(candidates, { kind: 'topic', tau, poolSize, limit: maxHits, temporal, slotFloor, dedupeByTopic });
     if (!topics.length) return { matchKind: 'none', status: 'no-selection', topics: [], hits: [], text: '[citation-shadow] no-selection' };
     const bundles = topics.map(topic => topicBundle(root, topic, inlineLimit));
+    const text = topics.map((topic, index) => formatTopicHit(topic, bundles[index])).join('\n\n');
     return {
       matchKind: 'topic', status: 'ok', topics, bundles,
       references: referencesFor(topics),
-      text: topics.map((topic, index) => formatTopicHit(topic, bundles[index])).join('\n\n'),
+      text: showMatches === true ? `${text}\n\n${formatMatchList(recall, topics, 'topic')}` : text,
     };
   }
   const candidates = recall.rankedCandidates ?? recall.candidates ?? [];
-  const hits = selectTemporalHits(candidates, { kind: 'fact', tau, poolSize });
+  const hits = selectTemporalHits(candidates, { kind: 'fact', tau, poolSize, limit: maxHits, temporal, slotFloor, dedupeByTopic });
   if (!hits.length) return { matchKind: 'none', status: 'no-selection', topics: [], hits: [], text: '[citation-shadow] no-selection' };
-  const scoreLines = (recall.candidates ?? []).map((candidate, index) => {
-    const refs = (candidate.references ?? []).map(reference => `${reference.seqStart}-${reference.seqEnd}${reference.turnId ? `/${reference.turnId}` : '/raw'}`).join(',');
-    return `${index + 1}. ${refs}｜score=${Number(candidate.score ?? 0).toFixed(4)}｜cosine=${Number(candidate.cosine ?? 0).toFixed(4)}｜bm25=${Number(candidate.bm25 ?? 0).toFixed(4)}`;
-  });
-  const text = hits.map((hit, index) => formatFactHit(hit, index)).join('\n\n');
+  const text = formatFactHits(hits);
   return {
     matchKind: 'fact', status: 'ok', topics: [], hits,
     references: referencesFor(hits.map(hit => ({ members: [hit] }))),
-    text: scoreLines.length ? `${text}\n\nTOP 5 (evidence and scores; verify against raw text):\n${scoreLines.join('\n')}` : text,
+    text: showMatches === true ? `${text}\n\n${formatMatchList(recall, hits, 'fact')}` : text,
   };
 }

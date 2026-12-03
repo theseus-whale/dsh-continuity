@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { recallCitationShadow, formatCitationRecall } from './query.mjs';
-import { decideCitationCue, finalizeCitationCueDecision, appendCitationCueDecision, recentCitationUnitIds } from './cue.mjs';
+import { decideCitationCue, finalizeCitationCueDecision, appendCitationCueDecision, visibleCitationCues } from './cue.mjs';
 import { relatedCitationShadow } from './related.mjs';
 import { citationThresholds } from './settings.mjs';
 import { correctCitationShadow } from './correction.mjs';
@@ -19,7 +19,7 @@ export function createCitationShadowRuntime({ home, config = {}, embedder, readS
     sessionId: String(sessionId),
     embedder,
     rankBy: settings.rankBy ?? 'hybrid',
-    hybridWeight: settings.hybridWeight ?? 0.5,
+    hybridWeight: settings.hybridWeight ?? 0.65,
     topicWeight: settings.topicWeight ?? 0.35,
   });
   const available = sessionId => enabled && typeof embedder === 'function'
@@ -27,7 +27,7 @@ export function createCitationShadowRuntime({ home, config = {}, embedder, readS
 
   return {
     enabled,
-    async recall({ sessionId, query, cutoff, beforeSeq = null, expand = 1 }) {
+    async recall({ sessionId, query, cutoff, beforeSeq = null, expand = 1, showMatches = false }) {
       if (!available(sessionId)) return null;
       const startedAt = performance.now();
       const result = await recallCitationShadow({
@@ -35,7 +35,7 @@ export function createCitationShadowRuntime({ home, config = {}, embedder, readS
         minScore: settings.recallMinScore ?? null,
       });
       const elapsedMs = Math.max(0, performance.now() - startedAt);
-      return { result, elapsedMs, text: formatCitationRecall(result, { tau: citationThresholds(settings).recallTau, elapsedMs }) };
+      return { result, elapsedMs, text: formatCitationRecall(result, { tau: citationThresholds(settings).recallTau, elapsedMs, showMatches: showMatches === true }) };
     },
     async related(args) {
       const root = citationRootFor(home, args.sessionId);
@@ -75,7 +75,7 @@ export function createCitationShadowRuntime({ home, config = {}, embedder, readS
         root, sessionId: String(args.sessionId), forgottenId: args.forgottenId, embedder,
       });
     },
-    async recordCue({ sessionId, query, cutoff, liveInjection = false }) {
+    async recordCue({ sessionId, query, cutoff, liveInjection = false, visibleCueTexts = [] }) {
       if (!available(sessionId) || !String(query ?? '').trim() || !Number.isInteger(cutoff)) return null;
       const root = citationRootFor(home, sessionId);
       const live = liveInjection === true;
@@ -85,14 +85,15 @@ export function createCitationShadowRuntime({ home, config = {}, embedder, readS
         const recall = await recallCitationShadow({
           ...common({ sessionId }), query, cutoff,
           rankBy: settings.cueRankBy ?? settings.rankBy ?? 'hybrid',
-          hybridWeight: settings.cueHybridWeight ?? settings.hybridWeight ?? 0.5,
+          hybridWeight: settings.cueHybridWeight ?? 0.8,
           minScore: settings.recallMinScore ?? null, expand: 1,
         });
         decision = decideCitationCue({
           recall, query,
           enabled: settings.cueEnabled !== false,
           calibration: settings.calibration ?? { status: 'un-calibrated' },
-          recentUnitIds: recentCitationUnitIds(root, Date.now(), settings.historyWindowMs ?? 1_800_000, { injectedOnly: live }),
+          visibleCues: visibleCitationCues(root, visibleCueTexts),
+          cueMaxHits: settings.cueMaxHits === 2 ? 2 : 1,
         });
       } catch (error) {
         decision = {

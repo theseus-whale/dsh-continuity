@@ -1,4 +1,4 @@
-# Install and operate 5.1.4
+# Install and operate 5.1.19
 
 This guide covers the scoped `@theseus-whale/dsh-continuity` package. The goal is one Continuity package, one Host bundle, and one client entry, with code installation and memory-format upgrade accepted separately.
 
@@ -6,8 +6,8 @@ This guide covers the scoped `@theseus-whale/dsh-continuity` package. The goal i
 
 - DSH desktop with the declared Host peer packages.
 - Node.js >=22 and npm >=11 for installation and validation.
-- An absolute local `Xenova/bge-small-zh-v1.5` model directory for embedding-enabled features; model weights are not bundled.
-- A reviewed local `theseus-whale-dsh-continuity-5.1.4.tgz` and its matching `SHA256SUMS.txt`.
+- A local copy of `Xenova/bge-small-zh-v1.5` in an **absolute** directory, for embedding-enabled features. **The package does not include the model and the memory chain does not download it: download four files (about 24.5 MB) once per machine and verify their SHA-256 as described in [docs/MODEL.md](docs/MODEL.md).** Without it there are no vectors and memory does not work, although the plugin loads and cold-start acceptance passes.
+- A reviewed local `theseus-whale-dsh-continuity-5.1.19.tgz` and its matching `SHA256SUMS.txt`.
 
 Before changing an installation:
 
@@ -25,7 +25,7 @@ Remove obsolete unscoped dependency and bundle references, then install without 
 
 ```text
 npm uninstall dsh-continuity --ignore-scripts --no-audit --no-fund
-npm install <path-to-theseus-whale-dsh-continuity-5.1.4.tgz> --ignore-scripts --no-audit --no-fund
+npm install <path-to-theseus-whale-dsh-continuity-5.1.19.tgz> --ignore-scripts --no-audit --no-fund
 ```
 
 Do not use `npm update`, `latest`, `--force`, or `--legacy-peer-deps` to bypass an error. Keep a Cordis patch row whose stable `id` is `dsh-continuity` when its `name` is `@theseus-whale/dsh-continuity`; that id is not a second package reference.
@@ -34,7 +34,7 @@ After installation, inspect the profile dependency, lockfile, `dsh.profile.bundl
 
 - exactly one `@theseus-whale/dsh-continuity` dependency and bundle reference;
 - no unscoped `dsh-continuity` dependency or bundle reference;
-- installed `package.json` name `@theseus-whale/dsh-continuity` and version `5.1.4`;
+- installed `package.json` name `@theseus-whale/dsh-continuity` and version `5.1.19`;
 - no duplicate factory registration or bundle execution;
 - only `@theseus-whale/dsh-continuity/client.js` requested by the client.
 
@@ -44,16 +44,20 @@ Keep any obsolete directory in a backup until the profile and lockfile are clean
 
 Cold-start DSH before enabling memory or running a probe. Verify:
 
-1. One Continuity plugin, version `5.1.4`, with the engine mounted.
-2. One visible schema each for `memory_recall`, `memory_related`, `memory_rebuild`, `memory_correction`, `memory_forget`, `memory_restore`, `read_seq_range`, and `read_raw_chunk` where the Continuity preset is active.
-3. The panel opens and shows the tool catalog plus Recall τ, Cue τ, and Cue δ.
+1. One Continuity plugin, version `5.1.19`, with the engine mounted.
+2. One visible schema each for `memory_recall`, `memory_related`, `memory_rebuild`, `memory_correction`, `memory_forget`, `memory_restore`, `read_seq_range`, `read_raw_chunk`, `session_log`, and `memory_settings` where the Continuity preset is active.
+3. The panel opens and shows the tool catalog plus Recall τ, Cue τ, Cue δ, Recall hybrid w, and Cue hybrid w.
 4. Call each visible Continuity tool with `{ action: "help" }`; it returns the tool module's Chinese usage text without session/provider/embedder access or writes. Confirm the panel catalog is generated from observed schemas and shows the same help and actual parameter names.
 5. No duplicate registration errors, missing Host rebuild prerequisites, 401, or recent gate error.
 6. Unauthorized sessions receive no Continuity memory cue, Rule Cue, history map, or rules/habits carrier.
 
-`session_log` is read-only session-log assistance, not the Topic / Fact memory chain. `memory_search` is not supplied by this package; identify and isolate another plugin if it interferes with recall acceptance.
+**Cold-start acceptance does not notice a missing model.** The embedder is checked at its first use, never at startup. With `embeddingModel` unset the preset's default points inside the installed package, where nothing is shipped; with the directory incomplete the first `memory_recall`, cue, rebuild, `catchup`, correction, restore or fold projection fails. Either way the error is `memory embedder: local Xenova model is incomplete; obtain Xenova/bge-small-zh-v1.5 before enabling memory features (missing: …)`. Before enabling memory, run the model check from [docs/MODEL.md](docs/MODEL.md): it loads the four files through the package's own embedder and prints `BGE check OK: 512 dimensions`.
 
-Installation acceptance alone does not mean memory has been upgraded.
+`session_log` is registered again from 5.1.17; from 5.0.0 to 5.1.16 it was registered only under `legacyAbcK: true`, so the shipped preset did not have it and the panel's tool catalog could not list it. `{ action: "grep", query }` is a literal, case-insensitive keyword search over the current session's conversation (user, assistant, tool-call and tool-result text; system prompts, injected context and the tool's own earlier greps are skipped). From 5.1.18 hits of one model step share a row with seq, role, local time and a snippet; rows are listed oldest first (or `order: "newest"`) with at most 100 places, and a cut list ends with the `afterSeq` / `beforeSeq` that continues it; `roles` narrows the event kinds searched. It searches the session original text, not the Topic / Fact memory chain, and does not replace `memory_recall`. `memory_search` is not supplied by this package; identify and isolate another plugin if it interferes with recall acceptance.
+
+An upgrade does not start a rebuild or call a provider. 5.1.19 changes documents only: no source file, no overlay value moves and nothing is migrated. 5.1.18 changed only what `session_log` `grep` prints — one row per place, local time, and `order` / `afterSeq` / `beforeSeq` / `roles` to narrow or page the list. What 5.1.17 changed without an overlay edit still applies: a memory cue is kept while the same Fact, or the same Topic, is still the best hit (`already-in-context`); the 30-minute `recent-duplicate` window no longer exists; Rule Cue loses its 30-minute repeat window, so a rule that still applies is shown again on the next turn; and `resume` no longer reruns a finished rebuild. One threshold moves with it: the Rule cue τ default from `0.56` to `0.66` (the installer moves an overlay's `ruleCue.tau` only while it still says 0.56 or 0.62; an overlay without the key follows the default). `autoRecall.historyWindowMs` and `ruleCue.historyWindowMs` in an old overlay are accepted and ignored. `memory_settings` shows the agent these switches for its own session; it needs no file access.
+
+Installation acceptance alone does not mean memory has been upgraded, nor that vectors can be computed: the model check is a separate step.
 
 ## 4. Local citation configuration
 
@@ -73,30 +77,28 @@ This is the recommended initial **record-only** configuration:
   "model": "deepseek-flash",
   "embeddingModel": "<absolute-local-model-directory>",
   "sessionIds": ["<current-session-id>"],
-  "fullseedEnqueue": false,
-  "fullseedWorker": false,
   "citationShadow": {
     "enabled": true,
     "cueEnabled": true,
     "cueMode": "record-only",
     "rankBy": "hybrid",
-    "hybridWeight": 0.5,
+    "hybridWeight": 0.65,
     "topicWeight": 0.35,
     "cueRankBy": "hybrid",
-    "cueHybridWeight": 0.5,
+    "cueHybridWeight": 0.8,
     "recallTau": 0.55,
     "calibration": {
       "status": "un-calibrated",
-      "tau": 0.64,
-      "delta": 0.02
+      "tau": 0.68,
+      "delta": 0.03
     }
   }
 }
 ```
 
-Existing explicit values take precedence over new package defaults. When upgrading an existing live installation from 5.1.7 or earlier, migrate only `citationShadow.rankBy = "hybrid"`, `hybridWeight = 0.5`, `topicWeight = 0.35`, `cueRankBy = "hybrid"`, and `cueHybridWeight = 0.5`; preserve every unrelated setting and keep a rollback copy. This query-side migration does not require rebuild. 5.1.9 and 5.1.10 are dead-code cleanups with no configuration change: an installation already on 5.1.8 keeps its overlay untouched.
+Existing explicit values take precedence over new package defaults. When upgrading an existing live installation from 5.1.7 or earlier, migrate only `citationShadow.rankBy = "hybrid"`, `hybridWeight = 0.65`, `topicWeight = 0.35`, `cueRankBy = "hybrid"`, and `cueHybridWeight = 0.8`; preserve every unrelated setting and keep a rollback copy. This query-side migration does not require rebuild. 5.1.9–5.1.11 are dead-code and documentation releases with no configuration change. **5.1.12 moves both weights.** The cue's BM25 half is max-normalized per query, so at `cueHybridWeight = 0.5` unrelated input passed the Cue τ 0.64 / δ 0.02 gates on a frozen-snapshot sweep (4 of 5 unrelated queries) while 0.8 admitted none. Manual recall moves from 0.5 to 0.65: on the same frozen snapshot, w = 0.65 kept all nine real targets displayed (one sentence query rose from rank 2 to 1; one keyword-list query fell from rank 3 to 4) while the BM25 floor dropped from 0.50 to 0.35; from 0.70 on, keyword-list queries start to lose display. An overlay migrated by 5.1.8–5.1.11 carries 0.5 for both and should move to 0.65 / 0.8 — the installer does it, or the panel's two weight sliders apply it live. **5.1.13 re-bases the cue gates and presentation:** Cue τ `0.70`, Cue δ `0.03` (the installer writes them when the overlay already has a `calibration` object, keeping its `status`), and the cue injects only the best hit (`cueMaxHits`, default `1`; `2` admits a second hit that clears Cue τ with a new Topic identity). See the 5.1.13 release notes. **5.1.14 adds the Rule Cue gates to the panel:** `ruleCue.tau` (`0.56`) and `ruleCue.delta` (`0.06` in 5.1.14) at the top level of the overlay, next to `citationShadow`. No installer migration is involved — an overlay without them simply uses the defaults, and the two sliders write them when moved; `ruleCue.mode` and `ruleCue.liveSessionIds` remain hand-edited. **5.1.15 narrows the Rule Cue band:** the `ruleCue.delta` default becomes `0.02` (on the maintainer's 237-turn log a trigger carried 4.35 entries at 0.06 and 1.88 at 0.02). An overlay that already names `ruleCue.delta` keeps its value; nothing is migrated. **5.1.16 moves the Cue τ default to `0.68`** (the installer moves `calibration.tau` to 0.68 only while it still equals a previous default — 0.64 or 0.70; a value chosen in the panel, such as 0.66, is kept, and `calibration.status` is preserved). **5.1.16 also retires the per-turn chunk-summary worker:** `fullseedEnqueue` and `fullseedWorker` are accepted and ignored, the legacy fullseed base is no longer extended, and the `coverage` block has no effect. **5.1.17 moves the Rule cue τ default to `0.66`:** with Rule Cue's 30-minute repeat window removed, the installer moves `ruleCue.tau` to 0.66 only while it still equals 0.56 (the default until 5.1.16) or 0.62 (the value the maintainer had chosen in the panel before this release) — an overlay without `ruleCue.tau` follows the default and is not written, any other value chosen in the panel is kept. The release also registers `session_log` in the preset, withholds a memory cue only while the same Fact or the same Topic is still in the context, and ignores an old overlay's `autoRecall.historyWindowMs` and `ruleCue.historyWindowMs`. **5.1.18 changes only `session_log` `grep` output** (one row per place, local time, and `order` / `afterSeq` / `beforeSeq` / `roles`); no overlay value moves and nothing is migrated. **5.1.19 changes documents only:** no source file, no overlay value moves and nothing is migrated; it writes down that the local model is a separate download that each machine needs before memory can be enabled ([MODEL.md](MODEL.md)).
 
-The local model directory must contain `config.json`, `tokenizer.json`, `tokenizer_config.json`, and `onnx/model_quantized.onnx`. Provider authentication remains in DSH; do not add credentials or endpoints to this overlay.
+The local model directory must contain the four pinned files (`config.json`, `tokenizer.json`, `tokenizer_config.json`, and `onnx/model_quantized.onnx`; download and SHA-256 in [MODEL.md](MODEL.md)), and `memory-resonance.json` must name it in `embeddingModel`: without that key the preset's default points inside the installed package, where nothing is shipped. Provider authentication remains in DSH; do not add credentials or endpoints to this overlay.
 
 For subsequent completed folds to enter citation memory, configure the same session and model in `unified-fold.json`:
 
@@ -136,7 +138,9 @@ This guard covers only plugin-derived messages and does not gate the real user o
 
 | Starting point | New-memory action |
 |---|---|
-| 5.0.x or older, enabling 5.1.4 citation memory | One explicit full rebuild from completed folds and raw natural turns. |
+| 5.0.x or older, enabling 5.1.19 citation memory | One explicit full rebuild from completed folds and raw natural turns. |
+| 5.1.1–5.1.4 memory (generation prompt v28) | One explicit full rebuild to obtain v31 Topic / Fact content; older jobs report `incompatible-job` and must not be resumed. |
+| 5.1.5 or later on compatible `citation-shadow/v2` | Normally no rebuild; follow that release's notes. |
 | Installing code without enabling new memory | No rebuild; stop after cold-start acceptance. |
 | Changing recall / cue thresholds only | No rebuild. |
 | Routine read-side patch on compatible `citation-shadow/v2` | Normally no rebuild; follow that patch's release notes. |
@@ -153,7 +157,10 @@ memory_rebuild({ action: "status" })
 memory_rebuild({ action: "probe" })
 memory_rebuild({ action: "start" })
 memory_rebuild({ action: "status", jobId: "<saved-job-id>" })
+memory_rebuild({ action: "catchup" })
 ```
+
+`catchup` is for a session whose citation state already exists: it lists every `compaction/summary` marker, adds a fold for each one that state lacks and that has a range, raw text and a stored summary, and reports the rest by reason (`already-present`, `no-range`, `no-raw-text`, `empty-summary`). It calls no provider; it only embeds with the local model. It is refused while a rebuild of the same session is running. A finished job is never resumed: `resume` on `complete` or `complete-with-review` returns that status and points at `catchup`.
 
 Normal order:
 
@@ -175,11 +182,12 @@ A citation rebuild does not activate or replace the legacy fullseed base. After 
 - Do not repeat cancel, start, probe, or resume to escape a stuck await. Preserve the job, folds, attempts, and active-state evidence.
 - Restarting affects every in-memory task and requires an external/user decision. After restart, inspect the original job; an active persisted job may reconcile to `interrupted`.
 - Resume only after the cause and schema/alignment/prompt compatibility are understood, with the same jobId, once. Never force an incompatible job or edit its JSON.
+- `resume` on a `complete` or `complete-with-review` job does nothing and returns that status; use `catchup` for a compaction that left no fold. A staged fold whose cache identity went stale (for example after a Fact was forgotten) is generated again on resume instead of failing the job.
 - Generation-stage failures normally do not touch active state. A final write/validation failure requires reading the actual state and hash rather than assuming preservation.
 
 ## 7. Recall, related, correction, forgetting, restore, and cue
 
-`memory_recall({ query, beforeSeq? })` returns Topic / Fact locators. Citation mode rejects legacy cursor pagination. `citationExpand` expands one or three ranked Fact candidates before current Topic / Fact presentation; final display uses best-first temporal selection and at most three hits.
+`memory_recall({ query, beforeSeq?, showMatches? })` returns Topic / Fact locators, each Fact with its own raw references; a Topic shared by several hits is written once. Citation mode rejects legacy cursor pagination. Final display uses best-first temporal selection and at most four hits, with no ranked-candidate list. `showMatches: true` appends that list for threshold tuning (score, cosine, bm25, raw references, text excerpt); `citationExpand` is a legacy input that is still accepted but no longer changes the display.
 
 Use a returned raw-turn anchor:
 

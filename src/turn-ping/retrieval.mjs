@@ -130,9 +130,14 @@ export async function retrieve({ query, cutoff, index, config, quiet = null }) {
   const facetResult = await buildFacets({ query, embedder: index.embedder, config });
   const { perFacet, availableCount } = await index.query({ queries: facetResult.facets.map((facet) => facet.text), cutoff });
   const selectedVectors = quiet ? quiet.referenceVectors.map(vector => [...vector]) : [];
+  // Set once by the first facet that has a candidate above the threshold: when that best memory is
+  // already in the context, the caller keeps its cue instead of showing a lower hit in its place.
+  let withheldTop = false;
   const facets = perFacet.map((facet, indexKey) => {
-    let high = highScore(facet.candidates, config);
+    const passed = highScore(facet.candidates, config);
+    let high = passed;
     if (quiet) {
+      if (!withheldTop && passed.length > 0) withheldTop = quiet.referenceIds.has(passed[0].turnId);
       high = high.filter(candidate => !quiet.referenceIds.has(candidate.turnId));
       high = selectNovelHits(high, selectedVectors, quiet.noveltyThreshold);
       for (const hit of high) selectedVectors.push(hit.vector);
@@ -140,5 +145,5 @@ export async function retrieve({ query, cutoff, index, config, quiet = null }) {
     return { index: indexKey, query: facet.query, high, H: high.length, desired: disclosureCount(high.length) };
   }).filter((facet) => facet.H > 0);
   const allocation = allocateFacets(facets, config);
-  return { availableCount, facets: allocation.facets, omissions: allocation.omissions, facetFallback: facetResult.fallback, tau: config.retrieval.tau, delta: config.retrieval.delta, quiet: Boolean(quiet) };
+  return { availableCount, facets: allocation.facets, omissions: allocation.omissions, facetFallback: facetResult.fallback, tau: config.retrieval.tau, delta: config.retrieval.delta, quiet: Boolean(quiet), withheldTop };
 }

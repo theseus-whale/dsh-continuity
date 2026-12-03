@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
-import { buildCitationFoldPlans, CITATION_PROMPT_VERSION } from './fold.mjs';
+import { buildCitationFoldPlans, listCitationFoldMarkers, CITATION_PROMPT_VERSION } from './fold.mjs';
+import { observeCitationFoldSummary, citationSummaryText } from './observe.mjs';
 import { CITATION_ALIGNMENT_VERSION, citationContextHash } from './alignment-v2.mjs';
 import { SENTENCE_CITATION_SCHEMA_VERSION } from './parse.mjs';
 import { citationTruncationFailure, citationProjectionFailure, citationHostInput, generateCitationSummary } from './generate.mjs';
@@ -16,6 +17,7 @@ const ACTIVE_STATES = new Set(['queued', 'running', 'cancelling']);
 const now = () => new Date().toISOString();
 const sha256 = value => createHash('sha256').update(String(value), 'utf8').digest('hex');
 const REVIEWED_STATUS = 'complete-with-review';
+const FINISHED_STATES = new Set(['complete', REVIEWED_STATUS]);
 const emptyReview = () => ({ required: false, reasons: [], reviewUnits: 0, coverageIncomplete: 0, warningCount: 0, folds: [] });
 
 const atomicJson = atomicWriteJson;
@@ -208,6 +210,34 @@ export function createCitationRebuildService({
     return projection;
   }
 
+  // Backgrounds a fold hands to the next one: only those still present (a forgotten Topic leaves the chain).
+  const carryBackgrounds = previous => (previous?.backgrounds ?? []).filter(background => background.forgotten !== true);
+
+  /** One cache identity for the resume walk and for runPlans. */
+  function foldKey(job, plan, previous) {
+    const storedForgotten = forgottenForFold(shadowRoot(job.sessionId), job.sessionId, plan.foldId);
+    const forgottenSha256 = forgottenDigest(storedForgotten);
+    return {
+      storedForgotten,
+      previousBackgrounds: carryBackgrounds(previous),
+      cacheKey: citationFoldCacheKey({
+        sourceViewSha256: plan.sourceViewSha256, previousContextHash: citationContextHash(carryBackgrounds(previous)), promptVersion, forgottenSha256,
+      }),
+    };
+  }
+
+  /** Count from the projections that will be written, never from a running total. */
+  function applyCounts(job, plans, projections) {
+    job.acceptedUnits = 0;
+    job.invalidReferences = 0;
+    job.review = emptyReview();
+    plans.forEach((plan, index) => {
+      job.acceptedUnits += projections[index].units.length;
+      job.invalidReferences += projections[index].errors.length;
+      accumulateReview(job, plan, projections[index]);
+    });
+  }
+
   function accumulateReview(job, plan, projection) {
     const review = projection.review ?? emptyReview();
     job.review ??= emptyReview();
@@ -220,36 +250,33 @@ export function createCitationRebuildService({
     job.review.folds.push(plan.foldId);
   }
 
+  /** Reuse or generate every plan in order; returns the final projections in plan order. */
   async function runPlans(job, plans, events, chunks, startIndex = 0) {
     let previous = null;
+    const projections = [];
     const root = shadowRoot(job.sessionId);
     const priorState = fs.existsSync(path.join(root, 'state.json'))
       ? readCitationShadow(root, { expectedSessionId: job.sessionId }) : null;
     for (let index = 0; index < plans.length; index += 1) {
       const plan = plans[index];
-      const previousBackgrounds = index === 0 ? [] : (previous?.backgrounds ?? [])
-        .filter(background => background.forgotten !== true);
-      const previousContextHash = citationContextHash(previousBackgrounds);
-      const storedForgotten = forgottenForFold(root, job.sessionId, plan.foldId);
-      const forgottenSha256 = forgottenDigest(storedForgotten);
-      const forgotten = hydrateForgotten(storedForgotten, priorState);
-      const cacheKey = citationFoldCacheKey({ sourceViewSha256: plan.sourceViewSha256, previousContextHash, promptVersion, forgottenSha256 });
-      if (index < startIndex) {
-        const staged = readStaged(job, plan, cacheKey);
-        if (!staged) throw new Error(`memory_rebuild: citation staging missing for ${plan.foldId}`);
+      const { previousBackgrounds, cacheKey, storedForgotten } = foldKey(job, plan, previous);
+      const staged = readStaged(job, plan, cacheKey);
+      if (staged) {
         previous = staged.projection;
+        projections.push(staged.projection);
         continue;
       }
+      // A fold before startIndex whose staging is gone or stale is generated again like any
+      // other. Until 5.1.17 it failed the whole job with "citation staging missing".
       if (job.cancelRequested) throw new Error('citation rebuild cancelled');
+      const forgotten = hydrateForgotten(storedForgotten, priorState);
       const projection = await projectPlan(job, plan, events, chunks, cacheKey, previousBackgrounds, forgotten);
       previous = projection;
-      job.completedFolds = index + 1;
-      job.acceptedUnits += projection.units.length;
-      job.invalidReferences += projection.errors.length;
-      accumulateReview(job, plan, projection);
+      projections.push(projection);
+      if (index >= startIndex) job.completedFolds = index + 1;
       job.updatedAt = now(); persist(job);
     }
-    return { acceptedUnits: job.acceptedUnits, invalidReferences: job.invalidReferences };
+    return projections;
   }
 
   async function execute(job, initial) {
@@ -259,17 +286,14 @@ export function createCitationRebuildService({
     const latest = { ...latestSnapshot, ...buildCitationFoldPlans({ sessionId: job.sessionId, events: latestSnapshot.events }) };
     job.latestCheckpoint = latest.checkpoint;
     job.totalFolds = latest.plans.length;
-    await runPlans(job, latest.plans, latest.events, latest.chunks, job.completedFolds ?? 0);
+    const projections = await runPlans(job, latest.plans, latest.events, latest.chunks, job.completedFolds ?? 0);
     if (job.completedFolds !== latest.plans.length) throw new Error('memory_rebuild: citation fold coverage mismatch');
+    applyCounts(job, latest.plans, projections);
 
-    const folds = latest.plans.map(plan => {
-      const stagedFile = stagedPath(job, plan);
-      const staged = JSON.parse(fs.readFileSync(stagedFile, 'utf8'));
-      return {
-        foldId: plan.foldId, from: plan.from, to: plan.to,
-        availableCutoff: plan.compactionSeq, projection: staged.projection,
-      };
-    });
+    const folds = latest.plans.map((plan, index) => ({
+      foldId: plan.foldId, from: plan.from, to: plan.to,
+      availableCutoff: plan.compactionSeq, projection: projections[index],
+    }));
     replaceCitationFoldProjections(job.shadowRoot, {
       sessionId: job.sessionId, checkpoint: latest.checkpoint, embedding, folds,
     });
@@ -401,6 +425,15 @@ export function createCitationRebuildService({
       if (resume) {
         const saved = jobId ? readJob(path.join(jobRoot(sessionId), String(jobId), 'job.json')) : latestJob(shadowRoot(sessionId), sessionId);
         if (!saved) return { status: 'none', sessionId };
+        if (FINISHED_STATES.has(saved.status)) {
+          // Nothing left to run. Until 5.1.16 a finished job was relaunched, and one fold whose
+          // staging the walk and the run judged differently turned the finished job into a failed one.
+          return {
+            ...publicState(saved), resumed: false,
+            hint: `memory_rebuild: job ${saved.jobId} is already ${saved.status}; there is nothing to resume. `
+              + 'A compaction that left no fold is added with action catchup.',
+          };
+        }
         const incompatible = [
           ['schemaVersion', SENTENCE_CITATION_SCHEMA_VERSION],
           ['alignmentVersion', CITATION_ALIGNMENT_VERSION],
@@ -428,24 +461,16 @@ export function createCitationRebuildService({
         const job = {
           ...saved, workRoot: path.join(jobRoot(sessionId), saved.jobId), cancelRequested: false, error: null, failure: null,
         };
-        let completedFolds = 0;
-        let acceptedUnits = 0;
         let previous = null;
-        job.review = emptyReview();
+        const reusable = [];
         for (const plan of initial.plans) {
-          const previousBackgrounds = completedFolds === 0 ? [] : previous?.backgrounds ?? [];
-          const previousContextHash = citationContextHash(previousBackgrounds);
-          const cacheKey = citationFoldCacheKey({ sourceViewSha256: plan.sourceViewSha256, previousContextHash, promptVersion });
-          const staged = readStaged(job, plan, cacheKey);
+          const staged = readStaged(job, plan, foldKey(job, plan, previous).cacheKey);
           if (!staged) break;
-          completedFolds += 1;
-          acceptedUnits += staged.projection.units.length;
           previous = staged.projection;
-          accumulateReview(job, plan, staged.projection);
+          reusable.push(staged.projection);
         }
-        job.completedFolds = completedFolds;
-        job.acceptedUnits = acceptedUnits;
-        job.invalidReferences = 0;
+        job.completedFolds = reusable.length;
+        applyCounts(job, initial.plans.slice(0, reusable.length), reusable);
         return launch(job, initial);
       }
       const snapshot = snapshotEvents(await sessionQuery.readSession(sessionId));
@@ -463,6 +488,56 @@ export function createCitationRebuildService({
         shadowRoot: shadowRoot(sessionId), workRoot: path.join(jobRoot(sessionId), newJobId), cancelRequested: false,
       };
       return launch(job, initial);
+    },
+    /** Add folds for compaction summaries that citation state lacks, from the stored summary text. */
+    async catchup(sessionId) {
+      sessionId = String(sessionId);
+      if (allowedSessionIds && !allowedSessionIds.has(sessionId)) return { status: 'not-authorized', sessionId };
+      const root = shadowRoot(sessionId);
+      const refused = (error, hint) => ({ status: 'failed', sessionId, mode: 'citation-shadow', providerCalls: 0, writes: 0, error, hint });
+      if ([...activeJobs.values()].some(job => job.sessionId === sessionId && ACTIVE_STATES.has(job.status))) {
+        return refused('rebuild-in-progress', 'memory_rebuild: a rebuild job is running for this session and its result replaces the whole state; run catchup after it finishes.');
+      }
+      if (!fs.existsSync(path.join(root, 'state.json'))) {
+        return refused('no-citation-state', 'memory_rebuild: catchup only adds folds to an existing citation state; start a rebuild first.');
+      }
+      const before = readCitationShadow(root, { expectedSessionId: sessionId, expectedEmbedding: embedding });
+      const present = new Set(before.folds.map(fold => fold.foldId));
+      const snapshot = snapshotEvents(await sessionQuery.readSession(sessionId));
+      const report = {
+        sessionId, mode: 'citation-shadow', providerCalls: 0,
+        markers: 0, foldsBefore: before.folds.length,
+        filled: [], failed: [], skipped: [],
+      };
+      for (const { marker, foldId, range, plan } of listCitationFoldMarkers({ sessionId, events: snapshot.events })) {
+        report.markers += 1;
+        const seq = Number(marker.seq);
+        if (present.has(foldId)) { report.skipped.push({ foldId, seq, reason: 'already-present' }); continue; }
+        if (!range) { report.skipped.push({ foldId, seq, reason: 'no-range' }); continue; }
+        if (!plan) { report.skipped.push({ foldId, seq, reason: 'no-raw-text' }); continue; }
+        if (!citationSummaryText(marker?.data?.summary).trim()) { report.skipped.push({ foldId, seq, reason: 'empty-summary' }); continue; }
+        try {
+          const observed = await observeCitationFoldSummary({
+            root, sessionId, foldId, summaryBlocks: marker.data.summary, events: snapshot.events,
+            // The same checkpoint and cutoff the observer writes during a live compaction.
+            from: range.from, to: range.to, checkpoint: range.to + 1, availableCutoff: range.to,
+            embedder, embedding,
+          });
+          present.add(foldId);
+          report.filled.push({
+            foldId, seq, from: range.from, to: range.to,
+            status: observed.status, units: observed.acceptedUnits, invalidReferences: observed.invalidReferences,
+          });
+        } catch (error) {
+          report.failed.push({ foldId, seq, from: range.from, to: range.to, error: String(error?.message ?? error) });
+        }
+      }
+      const after = readCitationShadow(root, { expectedSessionId: sessionId, expectedEmbedding: embedding });
+      report.foldsAfter = after.folds.length;
+      report.checkpoint = after.checkpoint;
+      report.status = report.failed.length > 0 ? (report.filled.length > 0 ? 'partial' : 'failed')
+        : report.filled.length > 0 ? 'complete' : 'nothing-to-do';
+      return report;
     },
     async status(sessionId, jobId = null) {
       sessionId = String(sessionId);

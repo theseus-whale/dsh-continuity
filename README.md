@@ -1,4 +1,4 @@
-# @theseus-whale/dsh-continuity 5.1.4
+# @theseus-whale/dsh-continuity 5.1.19
 
 Continuity is a DSH Host plugin for explicit, session-scoped continuity memory. Public defaults are **off**. A local overlay must name every authorized session; installing the package does not enable retrieval, injection, archival, or rebuilding.
 
@@ -10,32 +10,33 @@ completed Host compaction fold
 → Facts with validated seq / turn references
 → Topic assignment and Topic update
 → separate local-BGE Fact and Topic vectors
-→ memory_recall semantic retrieval
+→ memory_recall hybrid retrieval (cosine and BM25; cosine share 0.65 by default since 5.1.12)
 → memory_related raw-natural-turn neighbors
 → read_seq_range exact raw evidence
 ```
 
-The persisted format is `citation-shadow/v2`; the production generation prompt is `citation-fold-shadow-v28-topic-steps`. Topics and Facts are locators, not substitutes for the original conversation. `citationShadow`, `citation-shadow`, and related log fields remain stable compatibility names.
+The persisted format is `citation-shadow/v2`; the production generation prompt is `citation-fold-shadow-v31-identity`. Topics and Facts are locators, not substitutes for the original conversation. `citationShadow`, `citation-shadow`, and related log fields remain stable compatibility names.
 
-Normal generation uses `01 Facts → 02 Topic Assignment → 03 Topic Update`. A Facts soft-budget overflow receives one bounded review; a remaining overflow is recorded as `fact-budget-exceeded` review evidence rather than silently hidden.
+Normal generation uses `01 Facts → 02 Topic Assignment → 03 Topic Update`, followed by one fold-local forgotten-mapping Host call only when forgotten records exist. A malformed Facts response is retried once with the previous error and output; a Facts soft-budget overflow receives one bounded review, and an invalid review keeps the original Facts (`fact-budget-review-invalid`); a remaining overflow is recorded as `fact-budget-exceeded` review evidence rather than silently hidden. A Topic assignment over the limit is retried once and then preserved with `topic-budget-exceeded`. A rebuild validates every fold in memory and commits the active state once, atomically.
 
 ## Tools
 
 | Tool | Current purpose |
 |---|---|
-| `memory_recall` | Semantic Topic / Fact retrieval. Citation mode is citation-only and reports errors explicitly. |
+| `memory_recall` | Hybrid Topic / Fact retrieval (cosine and BM25 lexical evidence, cosine share `0.65` by default; a Fact's Topic text counts toward its lexical evidence). Keep the query as the full original sentence. Citation mode is citation-only and reports errors explicitly. |
 | `memory_related` | From a `turnId` or `seq`, rank neighboring **raw natural turns** with independent `before` / `after` bounds. |
 | `read_seq_range` | Read exact raw event text in an inclusive seq range, with an explicit byte limit. |
-| `memory_rebuild` | Probe, start, inspect, cancel, or resume an explicit Host rebuild for the current session. |
+| `memory_rebuild` | Probe, start, inspect, cancel, or resume an explicit Host rebuild for the current session. `resume` leaves a finished job as it is; `catchup` adds the folds that stored compaction summaries lack in citation state, from the summary text and without a provider call. |
 | `memory_correction` | Correct one active `bu-*` Fact after reading its evidence; it does not implicitly forget or restore. |
 | `memory_forget` | Soft-forget one Fact, or one Topic and all member Facts, with explicit cascade provenance. |
 | `memory_restore` | Search one best forgotten candidate, then confirm its `forgottenId` to restore it and recompute vectors. |
 | `read_raw_chunk` | Read legacy fullseed raw chunks; this is not the primary citation readback path. |
-| `session_log` | Read-only session log / gist assistance; it is not the Topic / Fact memory chain. |
+| `session_log` | Read-only keyword search over the current session's own raw events: `action: "grep"` takes a literal, case-insensitive text of at least 2 characters and searches the conversation — what the user sent, the assistant's replies and tool calls, and tool results — while skipping system prompts and injected context (runtime snapshots, rule and memory cues). Hits inside one model step count as one place, and each place is one row with seq, role, local time and a snippet, oldest first; from 5.1.18 `order: "newest"`, `afterSeq` / `beforeSeq` and `roles` narrow or page the list, and a cut list ends with how to continue. `index`, `get` and `stats` read folds, a seq range and the context breakdown. It searches the session original text, not the Topic / Fact memory chain, and does not replace `memory_recall`. |
+| `memory_settings` | Read-only view of the plugin switches (memory resonance, citation shadow, Rule Cue, unified fold), their thresholds, and whether each applies to the calling session, plus that session's own allowlist membership; `enroll` and `release` add or remove only the calling session in the two overlay allowlists. Global switches, thresholds, the injection boundary and the live-session lists are reported and never changed. |
 
 Every registered Continuity tool owns one Chinese help text in its implementation module. Call any of them with `{ action: "help" }` to receive that same text without reading a session, calling Host/provider or the embedder, or writing state. The panel's tool catalog is generated from actual observed Host schemas rather than a handwritten name list or separate usage notes; if no Continuity schema is observed, the catalog is empty instead of showing stale placeholders.
 
-Citation recall and cue end with only a short tool index: `memory_rebuild`, `memory_recall`, `memory_related`, `read_seq_range`, `memory_correction`, `memory_forget`, and `memory_restore`, plus the `action="help"` instruction. The long operating tutorial lives in each tool's help, not in every retrieval result.
+Citation recall and cue end with only a short tool index: `memory_rebuild`, `memory_recall`, `memory_related`, `read_seq_range`, `session_log`, `memory_correction`, `memory_forget`, and `memory_restore`, plus the `action="help"` instruction and one pointer — when the exact keyword is known and its other occurrences in the session original text are wanted, use `session_log` with `action="grep"`. The long operating tutorial lives in each tool's help, not in every retrieval result. `session_log` was absent from the shipped preset from 5.0.0 to 5.1.16 (it was registered only under `legacyAbcK: true`), so the preset had no keyword search of its own; 5.1.17 registers it unconditionally and it appears in the panel's tool catalog. `memory_settings` (5.1.17) is registered with them; it is not a retrieval tool and is not named in the footer.
 
 `memory_search` is not provided by this package. Legacy `window`, `chunkId`, and `chunkIndex` arguments belong to fullseed compatibility behavior, not citation `memory_related` calls.
 
@@ -59,9 +60,9 @@ A surviving parent Topic summary may independently retain the meaning of a forgo
 
 Citation recall admits a bounded pool of 48 candidates and displays at most four hits. The two highest-scoring hits always come first, followed by the earliest and latest identities inside the inclusive `[best − 0.04, best]` score band. Duplicate identities collapse without backfilling weaker hits, so an early or late slot that duplicates the top two never displaces them or pulls in a lower-scoring filler.
 
-Topic hits include their member Facts, either inline or through a `topic-bundle/v2` JSON path. Fact hits include the parent Topic and `TopicKey`. The starting display threshold is Recall τ `0.55`; `beforeSeq` can impose a historical boundary. Legacy `cursor` pagination is rejected in citation mode.
+Topic hits include their member Facts, either inline or through a `topic-bundle/v2` JSON path. Fact hits include the parent Topic, `TopicKey`, and the hit's own raw references; a Topic shared by several hits is written once and later hits point back to it. Recall τ (`0.55` as the starting value) gates only the best candidate; once it passes, the two highest-scoring hits and then the earliest and latest identities in the band are shown. No ranked-candidate list is printed: the TOP 5 block that used to follow every Fact presentation was removed in 5.1.15 — on the maintainer's live log it was 37% of a Fact cue's text and was never used after a cue, and in manual recall it only served as the place where a Fact's raw coordinates happened to appear. `memory_recall({ query, showMatches: true })` appends the ranked list (score, cosine, bm25, raw references, text excerpt) for threshold tuning; the automatic cue never carries it. `beforeSeq` can impose a historical boundary. Legacy `cursor` pagination is rejected in citation mode.
 
-`citationExpand` remains a compatibility input that expands one or three ranked Fact candidates before the current Topic / Fact presentation. It does not promise atomic-sentence output or a fixed coordinate-only result.
+`citationExpand` remains a compatibility input: since the four-slot presentation it does not change what is displayed, and it is accepted so existing callers keep working.
 
 ### Related and exact evidence
 
@@ -71,25 +72,45 @@ Citation `memory_related` accepts `before` and `after` from 0 through 20, defaul
 
 Automatic citation cue evaluates real user input without requiring explicit “remember” wording. The default `record-only` mode records decisions but does not inject context.
 
-Live delivery requires all of the following: citation runtime enabled, cue enabled, `cueMode: live`, the session in `liveSessionIds`, `boundaries.allowLiveInjection: true`, ready calibration, score and margin acceptance, and duplicate/other gates. `wouldInject` is the quality decision; `injected` is the actual hook delivery. Neither alone proves the downstream provider request contained the message.
+Live delivery requires all of the following: citation runtime enabled, cue enabled, `cueMode: live`, the session in `liveSessionIds`, `boundaries.allowLiveInjection: true`, ready calibration, score and margin acceptance, and the context gate described below. `wouldInject` is the quality decision; `injected` is the actual hook delivery. Neither alone proves the downstream provider request contained the message.
 
-The panel exposes three independent values:
+The cue injects only the best hit — one Topic with its member Facts, or one Fact with its parent Topic — not the four-slot recall presentation; the earliest/latest slots belong to manual recall only. A second hit joins only when `cueMaxHits` is `2`, it clears Cue τ on its own, and its Topic identity differs from the best hit. Cue τ `0.68` and Cue δ `0.03` are the starting points chosen for the 0.8 cue weight: on the frozen snapshot unrelated input already failed at τ 0.64, while τ 0.70 — the 5.1.13 default — kept relevant input out as well (about 5 of 10 relevant queries; in live use a clearly relevant turn scored 0.686 and was dropped), so 5.1.16 moved the default to 0.68. Tune τ before touching the weight.
 
-- Recall τ: manual recall display cutoff, starting at `0.55`.
-- Cue τ: automatic cue minimum score, starting at `0.64`.
-- Cue δ: automatic cue minimum top1-minus-top2 margin, starting at `0.02`.
+**A cue stays while it is the same memory; there is no time window.** The previous cue sits on the session surface as a user-role memory-cue message. On every real user turn the decision sees the cues still on the surface and asks whether the best hit is one of them. Identity follows the kind of hit: a Fact hit is the same memory as a visible cue that was a Fact hit for that Fact, and a Topic hit is the same memory as a visible cue that was a Topic hit for that Topic. When it is, the cue is kept where it is and nothing new is injected (`keptInContext`, reason `already-in-context`); when the best hit is a different memory of that kind, or nothing clears Cue τ and δ, the old cue is retired and the new decision applies. A Topic cue lists its member Facts and a Fact cue names its parent Topic, but neither counts as the other kind of hit: after a Topic cue for a Topic, a Fact hit for one of its Facts is still a new cue, and after a Fact cue, a Topic hit for its parent is still a new cue. Each decision row records what the cue presented (`presented`), so a cue on the surface is identified by its logged text; a Topic cue also carries its `TopicKey` line. Until 5.1.16 the pre-step retired the previous cue at every turn while the decision log withheld the same memory for 30 minutes after an injection (`recent-duplicate`), so a memory cued shortly before a fold was neither in the context nor allowed back until the window expired. From 5.1.17 a cue that has left the context — folded away, or replaced by another memory — can be injected again on the very next turn, however recent it was. The session-less legacy resonance path follows the same rule: it withholds only pointers still visible in the context, and when the best memory is already there it keeps that cue (`withheldTop`) rather than showing the runner-up in its place.
 
-These are validation starting points, not universal optima. Saving them does not start a rebuild, call a provider, or write raw history.
+**Rule Cue has no time window either.** Its pings last one turn — the next real user turn retires the previous rule cue — and until 5.1.16 a rule that had been shown was then held back for 30 minutes (`ruleCue.historyWindowMs`). From 5.1.17 whether a rule applies to the turn is the only question: a rule shown on an earlier turn is scored again on the next turn like any other and is shown whenever it is within the band. The old overlay key is accepted and ignored. With no window left, how well a rule matches the turn is the only thing that keeps it from coming back every turn, so the default Rule cue τ rises from `0.56` to `0.66` with it (replay below); the installer moves an overlay's `ruleCue.tau` to 0.66 while it still says 0.56 (the default until 5.1.16) or 0.62 (the value the maintainer ran in the panel before this release); any other value is kept.
+
+The panel exposes seven independent values:
+
+- Recall τ: minimum score for the best manual-recall candidate, starting at `0.55`.
+- Cue τ: automatic cue minimum score, starting at `0.68` (0.70 in 5.1.13–5.1.15).
+- Cue δ: automatic cue minimum top1-minus-top2 margin, starting at `0.03` (slider track 0–0.2).
+- Recall hybrid w: cosine share of the hybrid score for manual recall, starting at `0.65` (1 = cosine only, 0 = BM25 only). Sentence queries rank the same from 0.3 to 0.9; keyword-list queries need the lexical half and start losing display from 0.70.
+- Cue hybrid w: cosine share for automatic cue, starting at `0.8`.
+- Rule cue τ: minimum cosine between the user turn and a `rules.md` / `habits.md` block, starting at `0.66` (0.56 before 5.1.17).
+- Rule cue δ: band width below the best rule. Every rule within δ of the top score is injected together, so this value sets how many entries one turn carries; starting at `0.02` (slider track 0–0.2). 5.1.14 shipped 0.06.
+
+These are validation starting points, not universal optima. Saving writes only the values that changed, applies them to the running process, and does not start a rebuild, call a provider, or write raw history.
+
+Rule Cue has no weight slider, and a hybrid blend would not help: the BM25 half is max-normalized per query, so every message has a rule at 1.0 and the score floor becomes `1 − w`. On a replay of 237 live turns against the full rule corpus of each turn, w = 0.8 raised the trigger rate at τ 0.56 from 66% to 81% of turns and made the lexical winner the top rule in 136 turns. An independent lexical trigger (the share of a rule's distinctive tokens present in the message) does pick the right rule, but only on long messages the cosine gate already admits, so it is not part of the package. What the cosine gate mostly measures is message length: the best-rule cosine correlates with length (Spearman 0.84; median 0.67 for messages of 300+ characters against 0.46 for 10–25), and one rule ("改 rules.md 前先备份") was the top match in 80 of the 237 turns regardless of topic. So τ decides how often Rule Cue fires — 66% of turns at 0.56, 52% at 0.62, 31% at 0.66 — and δ decides how many entries a trigger carries: at δ 0.06 a trigger carried 4.35 entries on average and 66% carried four or more; at δ 0.02, 1.88 and 15%. Those trigger rates were measured with the 30-minute repeat window still in place. 5.1.17 removes the window, so the same log was replayed without it (240 turns at δ 0.02): τ 0.56 fires on 67% of turns with 1.30 rules per turn, 0.60 on 58% (1.10), 0.62 on 52% (0.98), 0.64 on 45% (0.73), 0.66 on 30% (0.43); with the window at 0.56 it fired on 34% (0.63). The window had suppressed 44 turns whose best rule scored between 0.60 and 0.70 (median 0.665); without the window the best rule still clears τ on 39 of them at 0.62 and on 24 at 0.66. **The default is 0.66.** With no window, the score alone decides whether a rule returns on the next turn, so the bar is set by the quality of the match rather than by how many rules survive it: losing some rules is accepted, the same information coming back every turn is not. At 0.66 a turn carries 0.43 rules — about what the windowed cue carried at 0.62 (0.40) — against 0.98 at 0.62 without the window.
+
+**A fold is no longer lost to a checkpoint.** A rebuild leaves the state checkpoint at the session end of its run, so the first compaction inside the then-uncompacted tail carries a lower checkpoint than the state; until 5.1.16 the observer refused it and its summary never reached recall. From 5.1.17 the fold is written and the state checkpoint stays where it was. Every observed, skipped or failed fold is recorded in `citation-shadow/fold-observations.jsonl` (and logged with session, fold and range), and `memory_rebuild` has `catchup` to add a fold for a stored compaction summary that state lacks — from the summary text, with local embedding only. `resume` on a finished job returns its status instead of running again, and a staged fold whose cache identity went stale is generated again instead of failing the job.
+
+The Cue weight is deliberately not 0.5. The BM25 half of the hybrid score is max-normalized per query, so every input has a score floor of `1 − w`; at `cueHybridWeight = 0.5` unrelated input such as “今天天气怎么样” or “继续” scored 0.66–0.75 on a frozen-snapshot sweep and passed the Cue τ 0.64 / δ 0.02 gates (4 of 5 unrelated queries), while at 0.8 none did and 7 of 10 relevant queries still triggered. Manual recall uses `0.65` (`rankBy: hybrid`, `topicWeight: 0.35`, `cueRankBy: hybrid`): On the same frozen snapshot, w = 0.65 kept all nine real targets displayed (one sentence query rose from rank 2 to 1; one keyword-list query fell from rank 3 to 4) while the BM25 floor dropped from 0.50 to 0.35; from 0.70 on, keyword-list queries start to lose display. An overlay written for 5.1.7 or earlier keeps its explicit cosine / 0.9 values until those five fields are migrated, and one migrated by 5.1.8–5.1.11 carries `hybridWeight: 0.5` and `cueHybridWeight: 0.5`, which should move to 0.65 and 0.8; see [INSTALL.md](INSTALL.md).
+
+**No per-turn provider calls.** From 5.1.16 the plugin no longer runs the legacy chunk-summary worker, which wrote one LLM summary and one vector per raw chunk into the fullseed base after every turn, nor the coverage/backfill subsystem that maintained that base. Nothing on the citation path read those summaries (citation recall, cue, `memory_related`, `read_seq_range` and `read_raw_chunk` use `citation-shadow/state.json` and the raw index), so they cost one provider call per turn for nothing. `fullseedEnqueue` and `fullseedWorker` are accepted and ignored. The legacy resonance fallback — used only by a session that has no citation state — still reads summaries written before the upgrade and no longer grows; rolling back to 5.0.x resumes that version's own worker.
+
+Upgrading does not delete what earlier versions left behind, so the install guide ends its enablement section with a cleanup note: mood files (mechanism removed in 5.1.9) can be archived unconditionally; the legacy fullseed base, staging directories and queue (removed in 5.1.16) can be archived only for a session that already has a citation state, and `active.json` with `bases/` must go together. The panel's existing-vector count now comes from the citation state — one vector per Fact and per Topic — and counts the legacy index only for a session that has no citation state, so archiving the legacy base no longer makes the panel report that no vectors were observed.
 
 ## Install and upgrade
 
 ```text
-npm install <path-to-theseus-whale-dsh-continuity-5.1.4.tgz> --ignore-scripts --no-audit --no-fund
+npm install <path-to-theseus-whale-dsh-continuity-5.1.19.tgz> --ignore-scripts --no-audit --no-fund
 ```
 
 Use only the scoped package `@theseus-whale/dsh-continuity`, with one Host bundle and one client entry. See [INSTALL.md](INSTALL.md) for backup, identity checks, cold-start acceptance, configuration, and rollback.
 
-A 5.0.x legacy fullseed summary is not a 5.1.4 Topic / Fact memory. Enabling the new memory after a 5.0.x upgrade requires one explicit full `memory_rebuild` from completed folds and their raw natural turns. Routine code upgrades do not automatically require another rebuild. A rebuild preserves the legacy fullseed base for rollback; after complete validation it writes and enables the independent `citation-shadow/state.json` used by citation recall and cue.
+A 5.0.x legacy fullseed summary is not a 5.1.19 Topic / Fact memory. Enabling the new memory after a 5.0.x upgrade requires one explicit full `memory_rebuild` from completed folds and their raw natural turns. Memory generated by 5.1.1–5.1.4 (prompt v28) also needs one rebuild to obtain v31 Topic / Fact content; 5.1.5 and later share the v31 prompt, and routine code upgrades from there do not require another rebuild. A rebuild preserves the legacy fullseed base for rollback; after complete validation it writes and enables the independent `citation-shadow/state.json` used by citation recall and cue.
 
 ## Automatic session enrollment on preset selection
 
@@ -105,13 +126,24 @@ The first **surface** event must be a `system/message`, not necessarily the firs
 
 This is a per-session ordering guard, not a global feature switch and not a requirement that every message be a system message. It applies only to plugin-derived injections, not the actual user or Host events. It does not change recall, related, rebuild, correction, BGE, or the auto-enrollment behavior above.
 
+## Guides
+
+Four Chinese guides ship inside the package under `guides/`:
+
+- [Install and upgrade](guides/INSTALL-AND-UPGRADE.md): cold install, identity checks, overlay migration (the five hybrid fields), rollback.
+- [Tools and runtime self-check](guides/TOOLS-AND-RUNTIME-SELFCHECK.md): what the loaded 5.1.19 toolchain should look like.
+- [Memory rebuild operations](guides/MEMORY-REBUILD-OPERATIONS.md): probe, start, watch, accept; cancellation and recovery.
+- [Verification report](guides/VERIFICATION-REPORT.md): what was and was not verified for this release.
+
+[RELEASE-NOTES.md](RELEASE-NOTES.md) lists every change since 5.1.0. 5.0.x users should read the 5.1.0, 5.1.5, and 5.1.8 entries before upgrading.
+
 ## Host-only generation and storage boundary
 
 All generation uses DSH Host `ctx.llm` and its configured provider/model. The calling LLM controls a job; it does not write fold summaries, spawn subagents, or supply an API key. This package contains no Node CLI, independent provider transport, credentials, real session IDs, private overlays, test logs, or model weights.
 
 Rebuild reads only the authorized current session and writes staging, attempts, jobs, Topic bundles, and the independent citation state below that session's `turn-ping/citation-shadow` directory. Raw history and legacy bases are not deleted. Generation failures normally leave active state untouched; a failure during final activation still requires direct state inspection.
 
-Local BGE embeddings run locally. Model files must be supplied separately as described in [docs/MODEL.md](docs/MODEL.md). Local overlay examples and record-only/live boundaries are in [docs/PORTABILITY.md](docs/PORTABILITY.md).
+Local BGE embeddings run locally with `Xenova/bge-small-zh-v1.5`. **The package does not include that model and the memory chain does not download it: download four files (about 24.5 MB) once per machine, verify their SHA-256, and point `embeddingModel` at the directory, as described in [docs/MODEL.md](docs/MODEL.md). Without it there are no vectors — the plugin still loads and its tools are listed, but recall, the cue and rebuild fail at their first vector computation.** Local overlay examples and record-only/live boundaries are in [docs/PORTABILITY.md](docs/PORTABILITY.md).
 
 ## Requirements and verification baseline
 
@@ -119,6 +151,7 @@ Local BGE embeddings run locally. Model files must be supplied separately as des
 Node.js >=22
 npm >=11
 DSH Host supplies the declared peer packages
+Local copy of Xenova/bge-small-zh-v1.5 when memory is enabled (not in the package: download it once per machine, docs/MODEL.md)
 ```
 
-The inherited candidate baseline was verified against DSH desktop runtime `0.2.2-rc.3`, Cordis `4.1.0`, and Host peer packages `0.2.2-rc.3`. This is a tested baseline, not a claim of support for every future Host. Formal-package verification is recorded in the accompanying release report; package integrity and structural tests do not prove retrieval answer quality.
+The inherited candidate baseline was verified against DSH desktop runtime `0.2.2-rc.3`, Cordis `4.1.0`, and Host peer packages `0.2.2-rc.3`; 5.1.19 was validated in the real DSH Electron Node environment (DSH 0.2.2-rc.5, Electron 44.7.0) with the citation and serial full suites passing (counts in RELEASE-NOTES.md and guides/VERIFICATION-REPORT.md). This is a tested baseline, not a claim of support for every future Host. Formal-package verification is recorded in the accompanying release report; package integrity and structural tests do not prove retrieval answer quality.

@@ -120,7 +120,17 @@ test('shadow store is atomic, verified, versioned, source-bound, and replaces on
   assert.deepEqual(state.folds[0].units[0].vector, vector);
   assert.equal(readCitationShadow(root, { expectedSessionId: 's1', expectedEmbedding: embedding }).checkpoint, 9);
   assert.throws(() => readCitationShadow(root, { expectedSessionId: 'other' }), /session mismatch/);
-  assert.throws(() => writeFoldProjection(root, { sessionId: 's1', foldId: 'f3', checkpoint: 8, embedding, projection: one }), /backwards/);
+  // 5.1.17: a fold whose checkpoint is below the state checkpoint is accepted — the first compaction
+  // after a rebuild is written into a state whose checkpoint sits at that run's session end. The fold
+  // keeps its own checkpoint; the state checkpoint stays where it was.
+  const three = parseCitationSummary({ sessionId: 's1', foldId: 'f3', events, chunks, summary: '- 三。 [seq 5-6｜turn-000005]' });
+  three.units[0].vector = vector;
+  const late = writeFoldProjection(root, { sessionId: 's1', foldId: 'f3', from: 5, to: 7, checkpoint: 8, embedding, projection: three });
+  assert.equal(late.checkpoint, 9);
+  assert.equal(late.folds.length, 3);
+  assert.equal(late.folds.find(fold => fold.foldId === 'f3').checkpoint, 8);
+  assert.equal(late.folds.find(fold => fold.foldId === 'f3').availableCutoff, 8);
+  assert.throws(() => writeFoldProjection(root, { sessionId: 's1', foldId: 'f4', checkpoint: 8.5, embedding, projection: three }), /invalid checkpoint/);
   const file = path.join(root, 'state.json');
   const tampered = JSON.parse(fs.readFileSync(file, 'utf8'));
   tampered.payload.checkpoint = 99;

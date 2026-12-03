@@ -239,12 +239,16 @@ export function writeFoldProjection(root, {
     } else {
       payload = emptyPayload({ sessionId, embedding, checkpoint });
     }
-    if (!Number.isInteger(checkpoint) || checkpoint < payload.checkpoint) throw new Error('citation shadow: checkpoint cannot move backwards');
+    if (!Number.isInteger(checkpoint)) throw new Error('citation shadow: invalid checkpoint');
     const fold = foldFromProjection({ foldId, from, to, checkpoint, availableCutoff, projection });
     validateCitationPayload({ ...payload, folds: [fold] });
     payload.folds = [...payload.folds.filter(item => item.foldId !== fold.foldId), fold]
       .sort((a, b) => Number(a.from ?? 0) - Number(b.from ?? 0) || a.foldId.localeCompare(b.foldId));
-    payload.checkpoint = checkpoint;
+    // The fold keeps its own checkpoint; the state checkpoint only moves forward. A rebuild leaves
+    // it at the session end of its run, so the first compaction inside the then-uncompacted tail
+    // carries a lower checkpoint than the state. Until 5.1.17 that fold was refused ("checkpoint
+    // cannot move backwards") and its summary never reached recall.
+    payload.checkpoint = Math.max(payload.checkpoint, checkpoint);
     payload.updatedAt = new Date().toISOString();
     validateCitationPayload(payload);
     atomicWrite(stateFile(root), envelope(payload));
@@ -252,6 +256,18 @@ export function writeFoldProjection(root, {
   } finally {
     lock.release();
   }
+}
+
+/**
+ * Evidence that a compaction was, or was not, written as a fold (citation-shadow/fold-observations.jsonl).
+ * Diagnosis only: nothing reads it back, and a failed append never reaches the compaction path.
+ */
+export function appendCitationFoldObservation(root, row) {
+  try {
+    fs.mkdirSync(root, { recursive: true });
+    fs.appendFileSync(path.join(root, 'fold-observations.jsonl'), `${JSON.stringify(row)}\n`, 'utf8');
+    return true;
+  } catch { return false; }
 }
 
 /** Replace a complete rebuild in one validated state write, never fold by fold. */

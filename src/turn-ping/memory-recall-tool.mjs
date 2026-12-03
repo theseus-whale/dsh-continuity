@@ -2,8 +2,8 @@ import { turnPingBeforeAnswer } from './registry.mjs';
 import { citationRecall } from '../citation/registry.mjs';
 import { continuityToolDescription, withToolHelp } from '../tool-help.mjs';
 
-const HELP = `主动寻找 Topic／Fact 定位层；citation state 可用时只走 citation，错误不静默回退 legacy。默认将 cosine 与 BM25 等权融合，Fact 的词项证据包含其所属 Topic。依次展示最高分前 2 条，再补 [best−0.04, best] 分数带内最早与最晚各 1 条，最多 4 条，按身份去重且不足不补低分；Topic 命中带成员 Facts，Fact 命中带父 Topic，均须回读原文。开头会显示本次真实检索耗时。
-参数：action=help 返回本说明；正常检索时 query 必填并应保留当前完整原句，不要拆成孤立关键词；beforeSeq 可限制历史边界，citationExpand=1／3 控制展示前展开的候选数；cursor 仅用于 legacy fullseed。`;
+const HELP = `主动寻找 Topic／Fact 定位层；citation state 可用时只走 citation，错误不静默回退 legacy。默认将 cosine 与 BM25 加权融合（Recall 权重默认 0.65），Fact 的词项证据包含其所属 Topic。依次展示最高分前 2 条，再补 [best−0.04, best] 分数带内最早与最晚各 1 条，最多 4 条，按身份去重且不足不补低分；Topic 命中带成员 Facts，Fact 命中带父 Topic 与自己的原文 seq 引用（同一 Topic 只写一遍），均须回读原文。已经知道准确关键词、想找它在会话原文里的其他出现位置时，用 session_log（action=grep）。开头会显示本次真实检索耗时。
+参数：action=help 返回本说明；正常检索时 query 必填：用一句完整的话写出要找的关系或语义（谁、做了什么、结果怎样），不要拆成孤立关键词——关键词式 query 只有词项权重高时才可靠，整句 query 在各权重下都稳定；beforeSeq 可限制历史边界；showMatches=true 时在结果末尾附候选排名（分数、原文引用、内容摘录，调阈值时用），默认不带；citationExpand 是旧参数，保留兼容，不再改变展示；cursor 仅用于 legacy fullseed。`;
 
 const pick = (owner) => (typeof owner?.get === 'function' ? owner.get('sessionQuery') : owner?.sessionQuery);
 
@@ -22,7 +22,8 @@ export function createMemoryRecallTool({ beforeAnswer = turnPingBeforeAnswer, re
         query: { type: 'string', description: 'The memory, topic, decision, or event you want to recall.' },
         cursor: { type: 'string', description: 'Optional legacy-fullseed next-page cursor returned by the same query and index; rejected in citation mode.' },
         beforeSeq: { type: 'integer', description: 'Optional historical upper bound; only memory ending strictly before this seq is searched.' },
-        citationExpand: { type: 'integer', enum: [1, 3], description: 'Citation mode: expand one (default) or three ranked Fact candidates before current Topic/Fact presentation; final display still uses best-first temporal selection.' },
+        showMatches: { type: 'boolean', description: 'Diagnostics only: when true, append the ranked candidate list (score, cosine, bm25, raw references, text excerpt; at most 10 rows) after the hits. Off by default.' },
+        citationExpand: { type: 'integer', enum: [1, 3], description: 'Legacy input kept for compatibility. The four-slot presentation no longer depends on it; it does not change what is displayed.' },
       },
       required: ['query'],
     }),
@@ -46,7 +47,7 @@ export function createMemoryRecallTool({ beforeAnswer = turnPingBeforeAnswer, re
       const cutoff = Number(nodes.at(-1) ?? events.at(-1)?.seq);
       if (!Number.isInteger(cutoff)) return '[memory_recall] 没有可检索的历史边界。';
       const citationResult = await citation({
-        sessionId: String(sessionId), query, cutoff, beforeSeq, expand: args.citationExpand ?? 1,
+        sessionId: String(sessionId), query, cutoff, beforeSeq, expand: args.citationExpand ?? 1, showMatches: args.showMatches === true,
       }).catch(error => ({ text: `[citation-shadow] error: ${String(error?.message ?? error)}`, error: true }));
       if (citationResult !== null && citationResult !== undefined) {
         if (citationResult.error) return citationResult.text;

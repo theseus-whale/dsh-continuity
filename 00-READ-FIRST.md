@@ -1,204 +1,53 @@
 # 00 — 先读这个
 
-如果你刚拿到这个包，先不要急着安装。
+`@theseus-whale/dsh-continuity` 是 DSH Host 的会话内连续性记忆插件。当前版本 **5.1.19**。
 
-这一页不是操作步骤，而是告诉你：
+## 它做什么
 
-```text
-这套东西到底在管什么
-哪些事它不会替你做
-你最容易误会的地方在哪里
-```
+- Host 每完成一次压缩折，就从该折的原始自然轮生成 **Topic + Fact**（带 seq／turn 引用），用本地 BGE 建向量，供 `memory_recall`、自动记忆提示和 `memory_related` 使用；原文靠 `read_seq_range` 回读。
+- 记忆是 **每个 session 自己的**，不跨会话共享。
+- 公开默认 **关闭**：装包不等于启用，必须在本地 overlay 里显式登记 session。
 
-读完再按 01–05 走。否则很容易出现一种情况：
+## 它不做什么
 
-```text
-插件装上了，面板也开了，
-但 A/B/C/K 全是空的，
-于是以为插件坏了。
-```
+- 不替换原始对话：Topic／Fact 只是定位层，原文永远以 `read_seq_range` 读到的为准。
+- 不自动全量重建：从 5.0.x 升级后要自己做一次 `memory_rebuild`。
+- 不保证召回内容正确：结构验收通过不等于回答正确，召回结果必须核对引用。
+- 软遗忘（`memory_forget`）不是隐私擦除，原始会话不变。
 
-那通常不是坏了，而是它本来就不会自动替你长出一套记忆。
+## 从哪里开始
 
-## 1. 它不是什么
+| 你想… | 看这里 |
+|---|---|
+| 了解架构与工具 | [README.md](README.md)、[INSTALL.md](INSTALL.md)、[docs/API-NOTES.md](docs/API-NOTES.md) |
+| 安装、升级、回滚（中文，按步骤） | [guides/INSTALL-AND-UPGRADE.md](guides/INSTALL-AND-UPGRADE.md) |
+| 确认当前加载的工具和运行状态 | [guides/TOOLS-AND-RUNTIME-SELFCHECK.md](guides/TOOLS-AND-RUNTIME-SELFCHECK.md) |
+| 做一次全量重建 | [guides/MEMORY-REBUILD-OPERATIONS.md](guides/MEMORY-REBUILD-OPERATIONS.md) |
+| 看这版验证了什么、没验证什么 | [guides/VERIFICATION-REPORT.md](guides/VERIFICATION-REPORT.md) |
+| 面板读数 | [PANEL.md](PANEL.md) |
+| 本地 overlay 配置 | [docs/PORTABILITY.md](docs/PORTABILITY.md) |
+| 历次变更 | [RELEASE-NOTES.md](RELEASE-NOTES.md) |
 
-它不是 DSH 自带的记忆系统，也不是一个“安装后自动理解你”的黑盒。
+## 升级前必读
 
-它是给每个 session 准备的一套本地记忆文件：
+- **从 5.0.x 升级**：记忆主体从逐块摘要换成了 Topic + Fact，必须做一次全量 rebuild。
+- **从 5.1.1–5.1.4 升级**：生成 prompt 已从 v28 升到 v31，同样要重建一次。
+- **从 5.1.7 或更早升级**：overlay 里要手动迁移五个 hybrid 字段（`rankBy`、`hybridWeight`、`topicWeight`、`cueRankBy`、`cueHybridWeight`），否则仍是旧的纯 cosine 配置。
+- 5.1.5 及以后、且已迁移配置：不需要 rebuild。
+- **权重默认值**：5.1.12 起 Recall `hybridWeight = 0.65`、Cue `cueHybridWeight = 0.8`（原均为 0.5）。5.1.8–5.1.11 的 overlay 两个值还是 0.5，安装器的迁移或面板的两个权重滑条都能改，滑条保存即时生效。
+- **自动 Cue 只注入最佳 1 条**（5.1.13 起），Cue τ 0.68（5.1.16 起；5.1.13–5.1.15 为 0.70）、Cue δ 0.03：安装器只把仍等于旧默认值的 τ 改为 0.68，面板滑条也可即时生效。
+- **规则提示 τ／δ 也能在面板调**（5.1.14 起）：默认不变（0.56／0.06），保存即时生效；规则提示只用余弦，没有权重。τ 管多久触发一次，δ 管一轮带几条。
+- **Recall 与 Cue 不再附带 TOP 5 排名块**（5.1.15 起）：每条 Fact 命中自带原文 seq 引用，同一 Topic 只写一遍；要看候选排名与分数时用 `memory_recall({ query, showMatches: true })`；**规则提示 δ 的默认值从 0.06 改为 0.02**（τ 默认仍是 0.56）。
+- **Cue τ 默认 0.68，且不再有逐轮摘要的后台任务**（5.1.16 起）：每轮结束后不再调用一次 LLM；`fullseedEnqueue`／`fullseedWorker` 被忽略，旧版 fullseed 库停止增长。
+- **`session_log` 回到预设，记忆提示只看上下文，规则提示取消时间窗，新增 `memory_settings`，修复重建后丢折**（5.1.17 起）：工具汇总页重新有 `session_log`（按字面关键词检索会话原文；5.0.0–5.1.16 只在 `legacyAbcK: true` 时注册）；同一条 Fact（Fact 命中）或同一个 Topic（Topic 命中）的提示还在上下文里就保留、不重注，离开上下文后下一轮即可再注入，30 分钟的 `recent-duplicate` 窗取消；规则提示的 30 分钟重复窗一并取消，τ 默认 0.56 → 0.66（安装器只在 overlay 仍写 0.56 或 0.62 时迁移）；`memory_settings` 让会话查看插件开关、管理自己的白名单成员；重建后第一次压实不再丢折，`resume` 不重跑已完成任务，新增 `catchup` 补折。
+- **`session_log` 的 `grep` 输出更安静**（5.1.18 起）：同一个模型步骤里的命中合并成一处、每处一行；只搜对话，运行环境快照、规则／记忆提示这类注入内容、系统提示和它自己以前的 grep 调用都不搜；短的本地时间，头行不带 session id；新增 `order="newest"`（从新到旧）、`afterSeq`／`beforeSeq`（限定 seq 范围）、`roles`（只搜某几类）；截断时末行写明怎么取剩下的。只改 `grep` 的输出，`index`／`get`／`stats` 不变；不动 overlay 里的任何值，不需要 rebuild。
+- **纯文档：本地小模型要在安装时下载**（5.1.19 起）：记忆用的 `Xenova/bge-small-zh-v1.5` 包里不带，插件也不会自己下载；每台机器在启用记忆前下载一次四个文件（约 24.5 MB）、核对 SHA-256，两份 overlay 的 `embeddingModel` 指向这个目录（安装指南 3.5）。没有它就没有向量——插件能加载、工具都在、冷启动验收也能过，recall、自动提示、重建和折投影却在第一次算向量时才报错。不改代码、不动 overlay 里的任何值、不需要 rebuild；记忆已经在正常用的机器不用重下。另更正 README 主链图里“等权 hybrid”的旧说法（5.1.12 起权重是 0.65／0.8）。维护者本机已于 2026-12-03 从 5.1.18 升级到 5.1.19（离线核对 PASS：安装目录与包内文件逐文件一致、overlay 一字节未变；模型检查输出 `BGE check OK: 512 dimensions`）。
 
-```text
-sessions/<sessionId>/
-  bc-index.jsonl      这一轮轮的指针
-  concepts.md         A 表：话题
-  cmap.md             C 表：用户词
-  keywords.md         K 表：精确名
-  aliases.md          别名
-  rules.md            这个 session 的硬规则
-  habits.md           这个 session 的软偏好
-```
+## 最容易误会的地方
 
-它负责把这些文件组织起来、在上下文里放指针、在压缩时留下可回查的线索。
+1. “装好了”不等于“记忆可用”：还要启用 overlay，并等首次压缩折或完成重建。
+2. `memory_recall` 的 query 要用完整原句，不要拆成孤立关键词。
+3. 展示最多 4 条、不足 4 条是正常结果，不是漏召回。
+4. 旧原文里出现旧工具名（`recall`、`memory_repair`、A/B/C/K）是历史记录，不代表旧机制仍在运行。
 
-它不负责替你想：
-
-```text
-哪些话题值得进 A
-哪些词应该进 K
-哪个用户词应该映射到哪个概念
-```
-
-这些需要这个 session 自己，或者你，明确写进去。
-
-## 2. 为什么每个 session 一套
-
-因为不同 session 本来就可能不是同一个“人”。
-
-```text
-session A 在聊跑团
-session B 在聊代码
-session C 只是临时问一句
-```
-
-如果它们共用一套 A/C/K，B 会很容易把 A 的话题当成自己的记忆。
-
-所以这套设计选择：
-
-```text
-一个 session 一套 A/B/C/K
-新 session 从空表开始
-不继承另一个 session 的词表
-```
-
-代价是：
-
-```text
-新 session 不会一上来就“记得”任何概念
-B 标签一开始也是空的
-```
-
-这是设计后果，不是故障。
-
-## 3. 为什么 A 空，B 也空
-
-B 标签不是凭空生成的。它是用 A 表的概念去给每一轮打分。
-
-```text
-A 表为空
--> 没有候选概念
--> 每一轮都无法打 B 标签
--> B 空
-```
-
-同样：
-
-```text
-A 表为空
--> 审计没有可评分的概念
--> 审计跳过
-```
-
-所以一个 500 轮的 session，如果 A 从来没被写过，看到的就是：
-
-```text
-B 空
-A/C/K 空
-weak turns 很多
-```
-
-这并不矛盾。
-
-**比如这种情况：**
-
-```text
-如果 A 表是空的，而你以为“聊了 500 轮，B 应该自动有了”，
-则会看到 500 轮全是 weak、B 空、审计也一直不来。
-```
-
-这不是索引坏了，是 B 依赖的那张 A 表从未建立。
-
-## 4. 为什么 rules 这么重要
-
-每轮上下文里会有一个 `[规矩]` 指针，指向当前 session 的 `rules.md`。
-
-首轮、规则变更、承载消息被折叠后，还会注入 rules 全文。
-
-所以：
-
-```text
-rules 写了什么，实例就会看到什么
-rules 没写什么，实例通常就不会主动做
-```
-
-**比如这种情况：**
-
-```text
-如果 rules 只写了“K 放精确名，C 放用户词”，
-却没写“A 表要怎么维护”，
-则实例会认真维护 K/C，但完全不碰 A。
-```
-
-这不是实例懒，是规则里没有这条。
-
-## 5. 三条底线
-
-### 不继承
-
-```text
-不要把另一个 session 的 concepts.md 复制过来
-不要共用一份 A/C/K
-```
-
-### 不伪造
-
-```text
-没有原文就说没有
-没有候选就说没找到
-不要把 [gist] 当原文
-不要把 B 标签当事实
-```
-
-### 不越界
-
-```text
-只改自己的 sessions/<id>/
-不碰别的 session
-不改安装目录、package.json、lockfile、tgz
-```
-
-## 6. 阅读顺序
-
-按顺序读，不要跳：
-
-1. [01-INSTALL.md](01-INSTALL.md) — 装进去，第一次启动看到什么
-2. [02-TABLES.md](02-TABLES.md) — A/B/C/K 各管什么，空表意味着什么
-3. [03-AUDIT.md](03-AUDIT.md) — 200 轮后提示什么，为什么有时不来
-4. [04-REBUILD.md](04-REBUILD.md) — 有历史但没表，怎么从旧对话里长出来
-5. [05-FIRST-RUN.md](05-FIRST-RUN.md) — 从空表到第一次审计的路线
-
-如果你只有一个新 session，先读 01、02、05。
-
-如果你要救一个已经聊了很久、但 A/B/C/K 空的 session，直接读 04。
-
-如果你发现“面板打开了但全是空表”，先问自己：
-
-```text
-这个 session 的 A 表，曾经被谁写过吗？
-```
-
-如果没有，空表就是答案。
-
-## 7. 这份文件是入口
-
-`00-READ-FIRST.md` 不是装饰。
-
-它负责把“为什么”讲清楚，其他文件负责“怎么做”。
-
-**比如这种情况：**
-
-```text
-如果只看 01 的命令，不看这里的 A/B 关系，
-则装完之后看到空表，很容易以为插件坏了。
-```
-
-
-如果没有，空表就是答案。
+旧版（4.x／5.0.x 时代）的指南与发布记录已移到 [docs/history/](docs/history/)，不再是安装步骤。

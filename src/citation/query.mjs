@@ -28,7 +28,7 @@ export async function recallCitationShadow({
   cutoff = Infinity,
   beforeSeq = null,
   rankBy = 'hybrid',
-  hybridWeight = 0.5,
+  hybridWeight = 0.65,
   topicWeight = 0.35,
   minScore = null,
   expand = 1,
@@ -222,8 +222,8 @@ export async function recallCitationShadow({
   };
 }
 
-export function formatCitationRecall(result, { tau, elapsedMs } = {}) {
-  const presentation = buildCitationPresentation(result, { tau });
+export function formatCitationRecall(result, { tau, elapsedMs, showMatches = false } = {}) {
+  const presentation = buildCitationPresentation(result, { tau, showMatches });
   return [
     formatCitationRecallHeader(elapsedMs),
     presentation.text,

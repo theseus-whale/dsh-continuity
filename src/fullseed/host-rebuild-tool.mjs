@@ -1,7 +1,7 @@
 import { continuityToolDescription } from '../tool-help.mjs';
 
 const HELP = `让 Host 从当前 session 已完成折及其原始自然轮生成 Topic／Fact；调用方 LLM 不逐折写摘要。仅在记忆格式升级后做一次全量重建，不作为例行维护；完整验证后启用独立 citation state，不替换 legacy fullseed base。
-参数：action=help 返回本说明；probe 只运行生产生成器且不写状态；start 创建一次后台任务，返回后用同一 jobId 调 status；status 查询进度；cancel 请求取消并保留 staging；resume 续跑。生产操作不要传 snapshotPath 或 promptOverride 等实验参数。`;
+参数：action=help 返回本说明；probe 只运行生产生成器且不写状态；start 创建一次后台任务，返回后用同一 jobId 调 status；status 查询进度；cancel 请求取消并保留 staging；resume 续跑未完成的任务（已完成的任务只返回状态，不重跑）；catchup 把当前 session 里已有压实摘要、但 citation state 缺的折补上，只用摘要原文和本地 embedding，不调 provider、不改已有折。生产操作不要传 snapshotPath 或 promptOverride 等实验参数。`;
 
 let activeService = null;
 let unavailableReason = { code: 'host-rebuild-not-ready', message: 'turn-ping Host installation has not completed' };
@@ -27,7 +27,7 @@ export function createMemoryRebuildTool({ resolveService = () => activeService, 
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
-        action: { type: 'string', enum: ['help', 'start', 'status', 'cancel', 'resume', 'probe'], description: 'help returns usage without side effects; probe one summary without writes; start/resume a full job; query progress; or cancel shadow work.' },
+        action: { type: 'string', enum: ['help', 'start', 'status', 'cancel', 'resume', 'catchup', 'probe'], description: 'help returns usage without side effects; probe one summary without writes; start/resume a full job; catchup adds folds for stored compaction summaries that citation state lacks; query progress; or cancel shadow work.' },
         jobId: { type: 'string', description: 'Optional job ID for status/cancel/resume; defaults to the latest job for this session.' },
         foldId: { type: 'string', description: 'Optional fold ID for an isolated probe; omitted probes use the first fold.' },
         snapshotPath: { type: 'string', description: 'Optional verified snapshot JSON for an isolated read-only guideline experiment.' },
@@ -58,6 +58,10 @@ export function createMemoryRebuildTool({ resolveService = () => activeService, 
         snapshotPath: typeof args.snapshotPath === 'string' && args.snapshotPath ? args.snapshotPath : null,
         promptOverride: typeof args.promptOverride === 'string' && args.promptOverride ? args.promptOverride : null,
       });
+      else if (action === 'catchup') {
+        if (typeof service.catchup !== 'function') throw new Error('memory_rebuild: catchup applies to the citation shadow only (citationShadow.enabled)');
+        result = await service.catchup(String(sessionId));
+      }
       else if (action === 'status') result = await service.status(String(sessionId), jobId);
       else if (action === 'cancel') result = await service.cancel(String(sessionId), jobId);
       else throw new Error(`memory_rebuild: unknown action ${action}`);

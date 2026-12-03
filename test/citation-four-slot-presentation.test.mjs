@@ -28,7 +28,7 @@ test('duplicate identities collapse and missing slots never backfill with weaker
   assert.deepEqual(selectTemporalHits([fact('hidden', 0.99, 1, { forgotten: true }), fact('shown', 0.90, 2)]).map(row => row.unitId), ['shown']);
 });
 
-test('Fact and Topic presentation plus cue expose all four slots through the same selector', () => {
+test('Fact and Topic presentation expose all four slots while the cue takes only the best hit', () => {
   const root = path.resolve('.test-temp', 'four-slot-presentation');
   const facts = [fact('best', 0.95, 100), fact('second', 0.94, 50), fact('early', 0.93, 1), fact('late', 0.92, 200)];
   const factRecall = { status: 'ok', matchKind: 'fact', shadowRoot: root, candidates: facts, rankedCandidates: facts };
@@ -36,7 +36,9 @@ test('Fact and Topic presentation plus cue expose all four slots through the sam
   assert.equal(factPresentation.hits.length, 4);
   assert.match(factPresentation.text, /\[Fact Match 4\]/);
   const factCue = decideCitationCue({ recall: factRecall, enabled: false });
-  assert.match(factCue.candidate.text, /\[Fact Match 4\]/);
+  // Since 5.1.13 the cue injects the best hit alone; only manual recall exposes all four slots.
+  assert.match(factCue.candidate.text, /\[Fact Match 1\]/);
+  assert.doesNotMatch(factCue.candidate.text, /\[Fact Match 2\]/);
 
   const topics = [topic('t-best', 0.95, 100, 110), topic('t-second', 0.94, 50, 60), topic('t-early', 0.93, 1, 10), topic('t-late', 0.92, 200, 210)];
   const topicRecall = { status: 'ok', matchKind: 'topic', shadowRoot: root, topicCandidates: topics, rankedTopicCandidates: topics };
@@ -44,5 +46,5 @@ test('Fact and Topic presentation plus cue expose all four slots through the sam
   assert.equal(topicPresentation.topics.length, 4);
   assert.match(topicPresentation.text, /\[Topic Match\][\s\S]*\[Topic Match\][\s\S]*\[Topic Match\][\s\S]*\[Topic Match\]/);
   const topicCue = decideCitationCue({ recall: topicRecall, enabled: false });
-  assert.match(topicCue.candidate.text, /\[Topic Match\][\s\S]*\[Topic Match\][\s\S]*\[Topic Match\][\s\S]*\[Topic Match\]/);
+  assert.equal(topicCue.candidate.text.split('[Topic Match]').length - 1, 1);
 });

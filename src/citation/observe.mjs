@@ -25,6 +25,13 @@ export function rekeyCitationProjection({ projection, sessionId, foldId }) {
   return { ...projection, sessionId: String(sessionId), foldId: String(foldId), units };
 }
 
+/** The text of a stored compaction summary, whatever block shape the Host used. */
+export function citationSummaryText(summaryBlocks) {
+  return (Array.isArray(summaryBlocks) ? summaryBlocks : [])
+    .map(block => typeof block === 'string' ? block : block?.text ?? '')
+    .filter(text => typeof text === 'string' && text.trim()).join('\n');
+}
+
 /** Consume the already-returned compaction summary; never calls an LLM. */
 export async function observeCitationFoldSummary({
   root, sessionId, foldId, summaryBlocks, projection = null, events, from, to, checkpoint, availableCutoff = checkpoint, embedder,
@@ -32,9 +39,7 @@ export async function observeCitationFoldSummary({
 }) {
   let resolved = projection;
   if (!resolved) {
-    const summary = (Array.isArray(summaryBlocks) ? summaryBlocks : [])
-      .map(block => typeof block === 'string' ? block : block?.text ?? '')
-      .filter(text => typeof text === 'string' && text.trim()).join('\n');
+    const summary = citationSummaryText(summaryBlocks);
     if (/\[Topic\s+\d+\]/i.test(summary)) {
       const plan = buildCitationRangePlan({ sessionId, events, foldId, from, to });
       if (!plan) throw new Error('citation fold observer: empty raw view');

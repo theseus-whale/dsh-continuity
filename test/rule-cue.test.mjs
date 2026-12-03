@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import * as ruleCueModule from '../src/rule-cue.mjs';
 import {
-  isRuleCueMessage, markRuleCueHistory, parseRuleBlocks, readRuleCueConfig, recentRuleCueIds, retiredRuleCueMessage,
+  DEFAULT_RULE_CUE, isRuleCueMessage, parseRuleBlocks, readRuleCueConfig, retiredRuleCueMessage,
   ruleCueMessage, scoreRuleBlocks, selectNovelRuleHits, stripRuleCueTransportEnvelope,
 } from '../src/rule-cue.mjs';
 import { installTurnPingPreStep } from '../src/turn-ping/pre-step.mjs';
@@ -49,23 +48,25 @@ test('relevance and novelty select any number of distinct rules without a fixed 
   assert.deepEqual(selectNovelRuleHits(candidates, [{ vector: [1, 0] }]).map(row => row.id), ['c']);
 });
 
-test('0.56 absolute confidence gate suppresses a broad low-confidence candidate band', () => {
+test('0.66 absolute confidence gate suppresses a broad low-confidence candidate band', () => {
   const unit = score => [score, Math.sqrt(1 - score * score)];
-  const blocks = [{ id: 'low-a', vector: unit(0.551) }, { id: 'low-b', vector: unit(0.538) }];
+  const blocks = [{ id: 'low-a', vector: unit(0.651) }, { id: 'low-b', vector: unit(0.648) }];
   const result = scoreRuleBlocks(blocks, [1, 0], readRuleCueConfig({}));
-  assert.ok(Math.abs(result.top - 0.551) < 1e-12);
+  assert.ok(Math.abs(result.top - 0.651) < 1e-12);
   assert.deepEqual(result.candidates, []);
 });
 
-test('rule cue history expires and config supports shadow/live/off with session opt-in', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rule-cue-history-'));
-  const now = Date.now();
-  markRuleCueHistory(root, ['R1.1'], now);
-  assert.equal(recentRuleCueIds(root, now + 1000).has('R1.1'), true);
-  assert.equal(recentRuleCueIds(root, now + 31 * 60_000).has('R1.1'), false);
+test('config supports shadow/live/off with session opt-in and no repeat window', () => {
+  assert.equal(DEFAULT_RULE_CUE.tau, 0.66);
+  assert.equal('historyWindowMs' in DEFAULT_RULE_CUE, false);
   assert.equal(readRuleCueConfig({}).mode, 'shadow');
-  assert.equal(readRuleCueConfig({}).tau, 0.56);
+  assert.equal(readRuleCueConfig({}).tau, 0.66);
   assert.deepEqual(readRuleCueConfig({}).liveSessionIds, []);
+  // ruleCue.historyWindowMs (the 30-minute window until 5.1.16) is accepted and ignored: nothing
+  // is read back, so an overlay that still carries the key does not fail validation or revive it.
+  assert.equal('historyWindowMs' in readRuleCueConfig({ ruleCue: { historyWindowMs: 60_000 } }), false);
+  // An explicit tau is the owner's value and is kept; only the default moved from 0.56 to 0.66.
+  assert.equal(readRuleCueConfig({ ruleCue: { tau: 0.56 } }).tau, 0.56);
   assert.equal(readRuleCueConfig({ ruleCue: { mode: 'off' } }).mode, 'off');
   const live = readRuleCueConfig({ ruleCue: { mode: 'live', liveSessionIds: ['continuity', 'continuity', 42] } });
   assert.equal(live.mode, 'live');
@@ -77,6 +78,18 @@ test('rule cue evaluator never writes the surface directly; lifecycle is handler
   const method = source.slice(source.indexOf('const evaluateRuleCue'), source.indexOf('const runRuleCue'));
   assert.doesNotMatch(method, /session\.append|contextMessage\(/);
   assert.match(method, /full-carrier-present/);
+  // τ/δ/novelty are read per turn (a panel save applies to the next turn); mode and the live
+  // session list stay install-time, so the panel can never switch injection on.
+  assert.match(method, /const gates = readRuleCueConfig\(config\)/);
+  assert.match(method, /scoreRuleBlocks\(cached\.blocks, queryVector, gates\)/);
+  assert.doesNotMatch(method, /scoreRuleBlocks\([^)]*ruleCue\)/);
+  // 5.1.17: no repeat window. A rule shown on an earlier turn is scored again like any other;
+  // there is no history file and no "recently shown" list to filter the band with.
+  assert.doesNotMatch(method, /recentRuleCueIds|markRuleCueHistory|historyWindowMs/);
+  // The history helpers themselves are gone from the module, not merely uncalled.
+  assert.equal('recentRuleCueIds' in ruleCueModule, false);
+  assert.equal('markRuleCueHistory' in ruleCueModule, false);
+  assert.match(method, /tau: gates\.tau, delta: gates\.delta/);
   const engine = fs.readFileSync(new URL('../src/engine.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(engine, /evaluateRuleCue|rule-cue\.mjs/);
   assert.equal(ruleCueMessage([{ id: 'R1.1', section: '沟通', text: '- 先回读。' }]).source.kind, 'rule-cue');
@@ -189,6 +202,24 @@ test('a no-hit turn retires the previous live Rule Cue instead of accumulating i
   assert.deepEqual(active, []);
 });
 
+
+test('a rule shown last turn is shown again when it still applies; the cue has no repeat window', async () => {
+  const selected = [{ id: 'H3.3', section: '修改与验证', text: '- 先备份再修改。' }];
+  const harness = makeLiveRuleCueHarness({ selected });
+  const first = await harness.step();
+  harness.session.append('user/message', first.messages.at(-1), { surfaceOp: 'append' });
+  const activeSeq = harness.session.surface.nodes.at(-1);
+  assert.equal(isRuleCueMessage(harness.session.eventAt(activeSeq).data.message), true);
+
+  // The next real user turn: the same rule is the selection again and is delivered again, replacing
+  // the one-turn-old cue rather than being held back for having been shown before.
+  const second = await harness.stepWith([{ role: 'user', content: [{ type: 'text', text: '再改一处' }], source: { kind: 'user' } }]);
+  assert.equal(harness.seen.length, 2);
+  assert.equal(harness.seen[1].liveInjection, true);
+  assert.equal(second.messages.length, 2);
+  assert.match(second.messages.at(-1).content[0].text, /H3\.3/);
+  assert.equal(harness.session.eventAt(activeSeq).data.message.source.kind, 'rule-cue-retired');
+});
 
 test('a tool follow-up without new user text preserves the active Rule Cue', async () => {
   const selected = [{ id: 'R3.4', section: '修改与验证', text: '- 工具步骤也要保留。' }];

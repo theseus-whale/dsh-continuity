@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import {
   applyCitationThresholdsLive,
-  citationThresholds,
+  configThresholds,
   updateCitationThresholdsFile,
   validateCitationThresholdPatch,
 } from './settings.mjs';
@@ -28,7 +28,8 @@ function send(res, status, payload, head = false) {
 
 /**
  * Restricted threshold editor. It cannot enable injection, change providers,
- * rebuild memory, or write any configuration field outside the three values.
+ * rebuild memory, or write any configuration field outside the seven values
+ * (five citation gates and the two Rule Cue gates).
  */
 export function createCitationSettingsHandler({ file = null, getLiveConfig = () => null }) {
   let writeQueue = Promise.resolve();
@@ -36,12 +37,11 @@ export function createCitationSettingsHandler({ file = null, getLiveConfig = () 
   const snapshot = () => {
     const live = getLiveConfig();
     const saved = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
-    const effective = live?.citationShadow ? citationThresholds(live.citationShadow) : citationThresholds(saved?.citationShadow ?? {});
     return {
       ok: true,
       writable: Boolean(file),
-      values: effective,
-      savedValues: citationThresholds(saved?.citationShadow ?? live?.citationShadow ?? {}),
+      values: live?.citationShadow ? configThresholds(live) : configThresholds(saved ?? {}),
+      savedValues: configThresholds(saved ?? live ?? {}),
       calibrationStatus: live?.citationShadow?.calibration?.status ?? saved?.citationShadow?.calibration?.status ?? 'un-calibrated',
       liveMounted: Boolean(live?.citationShadow),
       ...(file ? {} : { error: 'local-config-unavailable' }),
