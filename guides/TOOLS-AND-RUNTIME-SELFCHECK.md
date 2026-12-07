@@ -1,6 +1,6 @@
-# DSH Continuity 5.1.20 运行与工具自查表
+# DSH Continuity 5.1.21 运行与工具自查表
 
-这份表用于回答：**当前加载的是不是 5.1.20 的 Topic／Fact 记忆主链，工具和自动记忆是否符合预期？**
+这份表用于回答：**当前加载的是不是 5.1.21 的 Topic／Fact 记忆主链，工具和自动记忆是否符合预期？**
 
 判据优先级：真实加载版本与工具 schema > 当前运行返回 > 包内源码或历史原文。旧文件、旧摘要和旧会话内容可以保留，不代表旧机制仍在运行。
 
@@ -26,7 +26,7 @@ Host 完成压缩折
 
 ## 二、当前工具应该是什么
 
-| 工具 | 5.1.20 的正确用途 | 关键参数与边界 |
+| 工具 | 5.1.21 的正确用途 | 关键参数与边界 |
 |---|---|---|
 | `memory_recall` | 主动按 cosine＋BM25 加权 hybrid 寻找 Topic／Fact | `query` 必填且保留完整原句，不拆成孤立关键词；citation 模式不支持 legacy `cursor`；`beforeSeq` 可限制历史边界；最多 4 条；结果是线索，必须回读原文 |
 | `memory_related` | 从已知 `turnId`／`seq` 出发，查找前后相关原始自然轮 | citation 用 `before`／`after`，默认各 5，范围 0–20，不能同时为 0；不是 Topic 邻居列表 |
@@ -41,7 +41,7 @@ Host 完成压缩折
 
 这些工具在 Continuity preset 中各出现一次即可；DSH 自带的 Bash、文件、目标等工具正常存在，不以工具总数判断安装是否干净。每个工具都支持 `action="help"`，返回与源码同处的中文说明；验收以它为准。
 
-### 不再作为当前主链的旧工具
+### 已离开包的旧工具（5.1.21 起）
 
 ```text
 recall
@@ -52,9 +52,9 @@ concept_trial
 continuity（旧 save / load / tag 工具）
 ```
 
-源码目录保留旧模块不等于工具已注册。反过来，若真实 schema 出现这些工具，应检查其他插件、旧 bundle 或实验 preset，不要直接删除记忆数据。
+5.1.20 及以前的源码目录还留着这些模块，但出厂预设从不注册它们；5.1.21 起模块也离开了包（要保留它们只能停留在 5.1.20）。若真实 schema 出现这些工具，应检查其他插件、旧 bundle 或实验 preset，不要直接删除记忆数据。
 
-`memory_search` **不是 Continuity 5.1.20 提供的工具**。如果模型总用它绕过 `memory_recall`，先查明其独立插件来源；备份后停用对应测试插件并冷启动，避免验收被另一条检索链污染。
+`memory_search` **不是 Continuity 5.1.21 提供的工具**。如果模型总用它绕过 `memory_recall`，先查明其独立插件来源；备份后停用对应测试插件并冷启动，避免验收被另一条检索链污染。
 
 ---
 
@@ -198,7 +198,7 @@ error / failure
 
 5.1.7 起：Facts 结构错误会带反馈重试，预算复核无效时保留原始 Facts（`fact-budget-review-invalid`），Topic 超限先重试再以 `topic-budget-exceeded` 放行；全部折在内存中验证后一次原子提交，提交前失败时 active `state.json` 字节不变。
 
-详细操作与恢复见《Memory-Rebuild-5.1.20-安全操作与值守指南》。
+详细操作与恢复见《Memory-Rebuild-5.1.21-安全操作与值守指南》。
 
 ---
 
@@ -213,7 +213,7 @@ error / failure
 - Topic 的 `Activity / Current / Next`；
 - Fact 的 `bu-*`、seq／turn 引用；
 - 长 Topic 的 `topic-bundle/v2` 路径；
-- `[规则提示·相关条目]` 与规则／习惯全文 carrier；
+- `[规则提示·相关条目]` 与规则／习惯全文 carrier；carrier 里的 `[规矩·rules.md 全文]`、`[习惯·habits.md 全文]`、`[技能] 正在用：…`、`[技能正文]`、`[分叉]`、`[规则膨胀?]` 都是每轮注入的正常内容（5.1.21 起引擎里叫 `injectContext`，开关是预设里的 `injection.enabled`，默认开）；
 - cue decision 的 `below-tau`、`already-in-context`（最佳命中就是仍在上下文里的那条提示；此时 `keptInContext: true`，提示原地保留、不重注），以及诊断日志里的 `citation-cue-kept`；不再有 `recent-duplicate`（5.1.17 起没有时间窗）；5.1.20 起新产生的 decision 里不再有 `ambiguous-margin`（旧日志里的那是历史）；
 - 合法无命中、cue 不注入、related 空候选；
 - 没有 `mood*` 文件，或者它们不再增长（mood 运行路径 5.1.9 已移除；遗留文件按安装指南第八节末尾的清理说明归档）；
@@ -224,8 +224,9 @@ error / failure
 - recall 或 cue 里出现 `TOP 5 (evidence and scores…)` 块，或同一 Topic 的 `[Topic]` 块重复出现（5.1.15 起默认都不应有；`memory_recall({ query, showMatches: true })` 末尾的“候选排名”除外）；
 - 新物化压缩结果仍写 `[Background N]`；
 - 当前运行新生成 ABCK、TAG 归位、`concept_*`、`memory_repair` 工作流；
+- 升级到 5.1.21 后，continuity 根目录下仍新写出 `probe.json`／`probe2.json`／`probe3.json`／`projection-state.json`，或会话目录下仍新写出 `history-map-probe.json`（5.1.20 及以前每轮都写，5.1.21 起不再写；仍在写说明加载的是旧包）；
 - 用旧 `window` 指导 citation related；
-- 用旧单行摘要、`formatErrors`、`liveBaseId` 指导 5.1.20 rebuild；
+- 用旧单行摘要、`formatErrors`、`liveBaseId` 指导 5.1.21 rebuild；
 - 用 `memory_search` 代替正式 recall 验收；
 - help 文本仍是旧版（纯 cosine、最多 3 条），或短词查询持续漏掉已知记忆而 overlay 仍是 `rankBy: cosine`；
 - 无关输入频繁触发自动注入，而 `cueHybridWeight` 仍是 0.5；

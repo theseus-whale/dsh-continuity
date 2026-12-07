@@ -23,8 +23,6 @@
       name: '@theseus-whale/dsh-continuity'
       required: false
       config:
-        safeMode: true
-        legacyAbcK: false
         turnPing:
           enabled: false
           mode: shadow
@@ -58,10 +56,6 @@
         projection:
           provider: deepseek-official
           model: deepseek-flash
-        extraction:
-          mode: "off"
-        bcRecall:
-          enabled: false
 
     # Continuity preset: unified fold + memory resonance
     - id: preset-continuity
@@ -105,15 +99,6 @@
           # Retrieval tool: scoped to this preset; standard and band do not get it.
           - id: session-log-tool
             name: '@theseus-whale/dsh-continuity/session-log-tool'
-            config:
-              legacyAbcK: false
-          # Thread scaffolding: save/load/active/list. The save commit runs at
-          # the next pre-step so the tool call/result pair is never split.
-          - id: threads-tool
-            name: '@theseus-whale/dsh-continuity/threads-tool'
-            config:
-              safeMode: true
-              legacyAbcK: false
           # Raw-range readback for prior-turn claims; preset-scoped so the PTC SDK
           # is rebuilt with this tool in the agent's catalog.
           - id: read-seq-range-tool
@@ -217,14 +202,10 @@
                     maxPerBatch: 443843
                     minAction: 24000
                     k: 0.4
-                  mechanicalNote: false
-                  # Stage switches: stage 1 (save/load/active/list + state) is
-                  # always on; stage 2 injects the per-turn [记忆共振] line + rules;
-                  # stage 3 pins the active loadSeq against automatic folds.
-                  threads:
-                    inject: true
-                    pin: true
-                    pointersOnly: false
+                  # Per-step context carrier: the rules.md / habits.md summaries and
+                  # their full text when new or changed, plus matching skill bodies.
+                  injection:
+                    enabled: true
                   provenance:
                     header: false
                     standingConvention: false
@@ -338,15 +319,6 @@
           # Retrieval tool: scoped to this preset; standard and band do not get it.
           - id: session-log-tool
             name: '@theseus-whale/dsh-continuity/session-log-tool'
-            config:
-              legacyAbcK: false
-          # Thread scaffolding: save/load/active/list. The save commit runs at
-          # the next pre-step so the tool call/result pair is never split.
-          - id: threads-tool
-            name: '@theseus-whale/dsh-continuity/threads-tool'
-            config:
-              safeMode: true
-              legacyAbcK: false
           # Raw-range readback for prior-turn claims; preset-scoped so the PTC SDK
           # is rebuilt with this tool in the agent's catalog.
           - id: read-seq-range-tool
@@ -450,14 +422,10 @@
                     maxPerBatch: 443843
                     minAction: 24000
                     k: 0.4
-                  mechanicalNote: false
-                  # Stage switches: stage 1 (save/load/active/list + state) is
-                  # always on; stage 2 injects the per-turn [记忆共振] line + rules;
-                  # stage 3 pins the active loadSeq against automatic folds.
-                  threads:
-                    inject: true
-                    pin: true
-                    pointersOnly: false
+                  # Per-step context carrier: the rules.md / habits.md summaries and
+                  # their full text when new or changed, plus matching skill bodies.
+                  injection:
+                    enabled: true
                   provenance:
                     header: false
                     standingConvention: false

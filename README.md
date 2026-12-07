@@ -1,4 +1,4 @@
-# @theseus-whale/dsh-continuity 5.1.20
+# @theseus-whale/dsh-continuity 5.1.21
 
 Continuity is a DSH Host plugin for explicit, session-scoped continuity memory. Public defaults are **off**. A local overlay must name every authorized session; installing the package does not enable retrieval, injection, archival, or rebuilding.
 
@@ -36,7 +36,7 @@ Normal generation uses `01 Facts → 02 Topic Assignment → 03 Topic Update`, f
 
 Every registered Continuity tool owns one Chinese help text in its implementation module. Call any of them with `{ action: "help" }` to receive that same text without reading a session, calling Host/provider or the embedder, or writing state. The panel's tool catalog is generated from actual observed Host schemas rather than a handwritten name list or separate usage notes; if no Continuity schema is observed, the catalog is empty instead of showing stale placeholders.
 
-Citation recall and cue end with only a short tool index: `memory_rebuild`, `memory_recall`, `memory_related`, `read_seq_range`, `session_log`, `memory_correction`, `memory_forget`, and `memory_restore`, plus the `action="help"` instruction and one pointer — when the exact keyword is known and its other occurrences in the session original text are wanted, use `session_log` with `action="grep"`. The long operating tutorial lives in each tool's help, not in every retrieval result. `session_log` was absent from the shipped preset from 5.0.0 to 5.1.16 (it was registered only under `legacyAbcK: true`), so the preset had no keyword search of its own; 5.1.17 registers it unconditionally and it appears in the panel's tool catalog. `memory_settings` (5.1.17) is registered with them; it is not a retrieval tool and is not named in the footer.
+Citation recall and cue end with only a short tool index: `memory_rebuild`, `memory_recall`, `memory_related`, `read_seq_range`, `session_log`, `memory_correction`, `memory_forget`, and `memory_restore`, plus the `action="help"` instruction and one pointer — when the exact keyword is known and its other occurrences in the session original text are wanted, use `session_log` with `action="grep"`. The long operating tutorial lives in each tool's help, not in every retrieval result. `session_log` was absent from the shipped preset from 5.0.0 to 5.1.16 (it was registered only under `legacyAbcK: true`; the switch itself left the package in 5.1.21), so the preset had no keyword search of its own; 5.1.17 registers it unconditionally and it appears in the panel's tool catalog. `memory_settings` (5.1.17) is registered with them; it is not a retrieval tool and is not named in the footer.
 
 `memory_search` is not provided by this package. Legacy `window`, `chunkId`, and `chunkIndex` arguments belong to fullseed compatibility behavior, not citation `memory_related` calls.
 
@@ -67,6 +67,17 @@ Topic hits include their member Facts, either inline or through a `topic-bundle/
 ### Related and exact evidence
 
 Citation `memory_related` accepts `before` and `after` from 0 through 20, defaulting to 5 each; they cannot both be zero. Raw text, anchor-linked Fact and Topic queries, BM25, local-BGE cosine, RRF, shared-Fact and shared-Topic bonuses assist ranking. Candidates remain raw natural turns. `nav.prev` and `nav.next` are chronological navigation, not a guarantee of narrative continuation.
+
+## Per-step context carrier
+
+With the Continuity preset active the engine appends, before each model step, at most one runtime-context message per turn: a `user/message` whose `source.kind` is `runtime-context`, so the Host and the model can tell it from what the user typed and `session_log` skips it. One carrier is reused while nothing changes. It carries:
+
+- the `##` summaries of the session's `rules.md` and `habits.md` with each file's path, and their full text when the carrier is first appended, when either file has changed since, and again after a fold has taken the carrier out of the context;
+- the bodies of the skills that the last user message selects by keyword (`skills/index.json`, `byKeyword`), when the selected skills change or after a fold;
+- a fork hint once three turns in a row brought only tool results whose text the engine had already seen, and on every further such turn;
+- a size warning when `rules.md` exceeds 200 lines or 20 KB, once per size.
+
+The two files live under `<continuity home>/sessions/<sessionId>/` (`~/.dsh/continuity` unless `DSH_CONTINUITY_HOME` is set) and are seeded from the package templates when a session has none; the plugin reads them and never edits them. The switch is the engine's `injection.enabled` (preset default on; until 5.1.20 it was `threads.inject`) and is not an overlay key. Every step writes one row to `~/.dsh/continuity/inject-log.jsonl` — what was appended, why (`unchanged-visible`, `content-changed`, `carrier-folded`, `missing-carrier`, …) and whether the previous carrier was reused — and at most once every 15 minutes a cold copy of the session file is kept (the latest two).
 
 ## Automatic cue and thresholds
 
@@ -101,17 +112,17 @@ The Cue weight is deliberately not 0.5. The BM25 half of the hybrid score is max
 
 **No per-turn provider calls.** From 5.1.16 the plugin no longer runs the legacy chunk-summary worker, which wrote one LLM summary and one vector per raw chunk into the fullseed base after every turn, nor the coverage/backfill subsystem that maintained that base. Nothing on the citation path read those summaries (citation recall, cue, `memory_related`, `read_seq_range` and `read_raw_chunk` use `citation-shadow/state.json` and the raw index), so they cost one provider call per turn for nothing. `fullseedEnqueue` and `fullseedWorker` are accepted and ignored. The legacy resonance fallback — used only by a session that has no citation state — still reads summaries written before the upgrade and no longer grows; rolling back to 5.0.x resumes that version's own worker.
 
-Upgrading does not delete what earlier versions left behind, so the install guide ends its enablement section with a cleanup note: mood files (mechanism removed in 5.1.9) can be archived unconditionally; the legacy fullseed base, staging directories and queue (removed in 5.1.16) can be archived only for a session that already has a citation state, and `active.json` with `bases/` must go together. The panel's existing-vector count now comes from the citation state — one vector per Fact and per Topic — and counts the legacy index only for a session that has no citation state, so archiving the legacy base no longer makes the panel report that no vectors were observed.
+Upgrading does not delete what earlier versions left behind, so the install guide ends its enablement section with a cleanup note: mood files (mechanism removed in 5.1.9) can be archived unconditionally; the legacy fullseed base, staging directories and queue (removed in 5.1.16) can be archived only for a session that already has a citation state, and `active.json` with `bases/` must go together. The files of the mechanisms removed in 5.1.21 (thread, tag, A/B/C/K, facets, history map) are not read by 5.1.21 and can be archived unconditionally. The panel's existing-vector count now comes from the citation state — one vector per Fact and per Topic — and counts the legacy index only for a session that has no citation state, so archiving the legacy base no longer makes the panel report that no vectors were observed.
 
 ## Install and upgrade
 
 ```text
-npm install <path-to-theseus-whale-dsh-continuity-5.1.20.tgz> --ignore-scripts --no-audit --no-fund
+npm install <path-to-theseus-whale-dsh-continuity-5.1.21.tgz> --ignore-scripts --no-audit --no-fund
 ```
 
 Use only the scoped package `@theseus-whale/dsh-continuity`, with one Host bundle and one client entry. See [INSTALL.md](INSTALL.md) for backup, identity checks, cold-start acceptance, configuration, and rollback.
 
-A 5.0.x legacy fullseed summary is not a 5.1.20 Topic / Fact memory. Enabling the new memory after a 5.0.x upgrade requires one explicit full `memory_rebuild` from completed folds and their raw natural turns. Memory generated by 5.1.1–5.1.4 (prompt v28) also needs one rebuild to obtain v31 Topic / Fact content; 5.1.5 and later share the v31 prompt, and routine code upgrades from there do not require another rebuild. A rebuild preserves the legacy fullseed base for rollback; after complete validation it writes and enables the independent `citation-shadow/state.json` used by citation recall and cue.
+A 5.0.x legacy fullseed summary is not a 5.1.21 Topic / Fact memory. Enabling the new memory after a 5.0.x upgrade requires one explicit full `memory_rebuild` from completed folds and their raw natural turns. Memory generated by 5.1.1–5.1.4 (prompt v28) also needs one rebuild to obtain v31 Topic / Fact content; 5.1.5 and later share the v31 prompt, and routine code upgrades from there do not require another rebuild. A rebuild preserves the legacy fullseed base for rollback; after complete validation it writes and enables the independent `citation-shadow/state.json` used by citation recall and cue.
 
 ## Automatic session enrollment on preset selection
 
@@ -123,16 +134,25 @@ Installing or cold-starting with disabled overlays still preserves public defaul
 
 ## Session-format protected-head guard
 
-The first **surface** event must be a `system/message`, not necessarily the first event in the raw log. Structural events such as `step/start` may precede it. Continuity's `injectThreadContext`, `ensureHistoryMap`, and first-run onboarding now wait instead of appending their own `user/message` before that protected head exists. A later legal step retries the injection; no pending bootstrap is marked complete.
+The first **surface** event must be a `system/message`, not necessarily the first event in the raw log. Structural events such as `step/start` may precede it. Continuity's per-step context carrier waits instead of appending its own `user/message` before that protected head exists. A later legal step retries the injection; no pending bootstrap is marked complete.
 
 This is a per-session ordering guard, not a global feature switch and not a requirement that every message be a system message. It applies only to plugin-derived injections, not the actual user or Host events. It does not change recall, related, rebuild, correction, BGE, or the auto-enrollment behavior above.
+
+## Retired mechanisms
+
+The package keeps one memory chain, the one above. Earlier designs were switched off first and left the package later: mood in 5.1.9, the per-turn chunk-summary worker with its coverage and backfill maintenance in 5.1.16. 5.1.21 removes what was left of the thread and tag era and of the designs behind default-off switches:
+
+- **Threads and tags.** The thread tool (`continuity`, twelve actions) and the tag system never ran under a stock install: the tool required `legacyAbcK: true`, the shipped preset set it to `false`, and no thread could be created since 5.0.0. Their modules, the `threads-tool` preset row, the tag store with every write path, the reminders that presumed a thread to save and the per-turn tag diagnostics are gone. What the era gave every install — the per-step rules carrier — stays under its own name (previous section); the name of its section on the wire, `continuity:threads`, is a persisted format name and is kept so that session logs written by earlier versions still read.
+- **A/B/C/K recall with its tools** (`recall`, `recall_exact`, `memory_repair`, `concept_trial`, `concept_propose`), **B+C recall** (`bcRecall`), **facets**, the **extraction pre-step**, the **mechanical note** of 4.13, the **history map** and the **learning and training experiments**. Their modules, the `/dsh-continuity/bc.json` and `/dsh-continuity/facets.json` routes, the preset keys `legacyAbcK`, `safeMode`, `extraction`, `bcRecall` and `mechanicalNote`, and the three templates they owned are gone with them.
+
+The 38 `exports` subpaths that pointed at these modules are removed as well (see the release notes). Files that earlier versions wrote under the continuity home — on a stock 5.1.20 install `probe.json`, `probe2.json`, `probe3.json`, `projection-state.json` and the per-session `history-map-probe.json`; on an install that goes back further also `tags.json`, `tags.md`, `threads.json`, `turn-tags.jsonl`, the `bc-index*` family, `concepts.md` / `cmap.md` / `keywords.md`, `bootstrap.json`, `training.json`, `audit-state.json` and the like — are no longer read and are not deleted; the install guide's cleanup note says how to archive them.
 
 ## Guides
 
 Four Chinese guides ship inside the package under `guides/`:
 
 - [Install and upgrade](guides/INSTALL-AND-UPGRADE.md): cold install, identity checks, overlay migration (the five hybrid fields), rollback.
-- [Tools and runtime self-check](guides/TOOLS-AND-RUNTIME-SELFCHECK.md): what the loaded 5.1.20 toolchain should look like.
+- [Tools and runtime self-check](guides/TOOLS-AND-RUNTIME-SELFCHECK.md): what the loaded 5.1.21 toolchain should look like.
 - [Memory rebuild operations](guides/MEMORY-REBUILD-OPERATIONS.md): probe, start, watch, accept; cancellation and recovery.
 - [Verification report](guides/VERIFICATION-REPORT.md): what was and was not verified for this release.
 
@@ -155,4 +175,4 @@ DSH Host supplies the declared peer packages
 Local copy of Xenova/bge-small-zh-v1.5 when memory is enabled (not in the package: download it once per machine, docs/MODEL.md)
 ```
 
-The inherited candidate baseline was verified against DSH desktop runtime `0.2.2-rc.3`, Cordis `4.1.0`, and Host peer packages `0.2.2-rc.3`; 5.1.20 was validated in the real DSH Electron Node environment (DSH 0.2.2-rc.5, Electron 44.7.0) with the citation and serial full suites passing (counts in RELEASE-NOTES.md and guides/VERIFICATION-REPORT.md). This is a tested baseline, not a claim of support for every future Host. Formal-package verification is recorded in the accompanying release report; package integrity and structural tests do not prove retrieval answer quality.
+The inherited candidate baseline was verified against DSH desktop runtime `0.2.2-rc.3`, Cordis `4.1.0`, and Host peer packages `0.2.2-rc.3`; 5.1.21 was validated in the real DSH Electron Node environment (DSH 0.2.2-rc.5, Electron 44.7.0) with the citation and serial full suites passing (counts in RELEASE-NOTES.md and guides/VERIFICATION-REPORT.md). This is a tested baseline, not a claim of support for every future Host. Formal-package verification is recorded in the accompanying release report; package integrity and structural tests do not prove retrieval answer quality.

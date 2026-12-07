@@ -75,7 +75,7 @@ test('5.1.19 docs: no model file is packed and every entry document names the mo
     assert.match(text, /download/i);
     assert.ok(text.includes(REPOSITORY), `${name} names the model`);
   }
-  assert.match(read('RELEASE-NOTES.md'), /Release notes — 5\.1\.20[\s\S]*docs\/MODEL\.md[\s\S]*download/);
+  assert.match(read('RELEASE-NOTES.md'), /Release notes — 5\.1\.21[\s\S]*docs\/MODEL\.md[\s\S]*download/);
 });
 
 test('5.1.19 docs: the documented errors are the ones the embedder throws', async () => {

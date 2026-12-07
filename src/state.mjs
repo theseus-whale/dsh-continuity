@@ -111,10 +111,6 @@ export const continuityState = {
   lastError: null,
   /** @type {{ at: number, name: string, scope: string } | null} */
   sessionLogTool: null,
-  /** @type {{ at: number, name: string, scope: string } | null} */
-  threadsTool: null,
-  /** @type {{ at: number, active: string|null, count: number, rules: boolean } | null} */
-  threads: null,
 };
 
 /** Record that the preset-scoped `session_log` tool registered. */
@@ -122,25 +118,10 @@ export function markSessionLogTool({ name, scope }) {
   continuityState.sessionLogTool = { at: Date.now(), name, scope };
 }
 
-/** Record that the preset-scoped `continuity` tool registered. */
-export function markThreadsTool({ name, scope }) {
-  continuityState.threadsTool = { at: Date.now(), name, scope };
-}
-
 /** Remember which session the mounted Continuity engine is serving. */
 export function markEngineSession(sessionId) {
   const id = typeof sessionId === 'string' ? sessionId : '';
   if (id.length > 0) continuityState.engineSession = id;
-}
-
-/** Record the thread injection snapshot for the panel (read-only diagnostic). */
-export function markThreadsSnapshot({ activeId, count, rules }) {
-  continuityState.threads = {
-    at: Date.now(),
-    active: activeId ?? null,
-    count: Number.isFinite(count) ? count : 0,
-    rules: Boolean(rules),
-  };
 }
 
 /** Record that the engine row mounted, with the policy it resolved. */
@@ -154,7 +135,7 @@ export function markEngine({ policy, provenance, compactionBasic, base, instance
     base: base ?? {},
   };
   // The panel metadata above is not callable; keep the real engine separately
-  // so index.apply can route agent/turn-stopping to onTurnStopping.
+  // so the Host row and memory_settings can read its live configuration.
   continuityState.engineInstance = instance ?? null;
 }
 
@@ -196,8 +177,6 @@ export function resetState() {
   continuityState.previews = [];
   continuityState.lastError = null;
   continuityState.sessionLogTool = null;
-  continuityState.threadsTool = null;
-  continuityState.threads = null;
 }
 
 export default continuityState;

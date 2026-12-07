@@ -1,6 +1,7 @@
 /**
- * Persona namespace: vocabulary/rules/habits are persona-level, while index,
- * audit state, and hints stay session-level.
+ * Session persona map. A session's persona decides whether it may touch the
+ * continuity directory at all (see session-guard.mjs); its own data stays
+ * under sessions/<id>.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,15 +23,6 @@ export function personaDir(personaId, home = HOME()) {
 
 export function sessionDir(sessionId, home = HOME()) {
   return path.join(continuityRoot(home), 'sessions', String(sessionId));
-}
-
-export function sessionFile(sessionId, name, home = HOME()) {
-  return path.join(sessionDir(sessionId, home), name);
-}
-
-/** Session vocabulary is the source of truth; no persona/global fallback. */
-export function resolveSessionVocabFile(sessionId, name, home = HOME()) {
-  return sessionFile(sessionId, name, home);
 }
 
 export function loadSessionPersonas(home = HOME()) {
@@ -66,13 +58,4 @@ export function isPersonaEnabled(personaId, home = HOME()) {
   } catch {
     return id === 'continuity';
   }
-}
-
-/** Persona files win; only continuity may fall back to the archived global table. */
-export function resolveVocabFile(personaId, name, home = HOME(), { allowLegacy = personaId === 'continuity' } = {}) {
-  const primary = personaFile(personaId, name, home);
-  if (fs.existsSync(primary)) return primary;
-  if (!allowLegacy) return primary;
-  const legacy = path.join(continuityRoot(home), name);
-  return fs.existsSync(legacy) ? legacy : primary;
 }

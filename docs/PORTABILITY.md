@@ -68,7 +68,7 @@ This is per-session enablement, not cross-session memory sharing. The newly enro
 
 ## First-surface protected-head guard
 
-Early Continuity carrier, history-map, and onboarding injections wait until the first **surface** event is a `system/message`. Structural events such as `step/start` may come first in the raw log. If no protected head exists, the injection is skipped and retried later rather than writing a potentially unrestorable session.
+Continuity's per-step context carrier waits until the first **surface** event is a `system/message`. Structural events such as `step/start` may come first in the raw log. If no protected head exists, the carrier is skipped and retried later rather than writing a potentially unrestorable session.
 
 The guard applies only to plugin-derived `user/message` writes. It does not change the real user, Host output, citation state, recall, related, correction, BGE, or automatic enrollment.
 
@@ -139,7 +139,7 @@ For a new citation-only installation, keep both legacy worker switches false. Pr
 
 ## Rebuild and storage boundary
 
-A 5.0.x fullseed summary cannot be used directly as a 5.1.20 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
+A 5.0.x fullseed summary cannot be used directly as a 5.1.21 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
 
 The rebuild writes only beneath the authorized session's `turn-ping/citation-shadow` area and preserves raw events and legacy bases. After complete verification it enables the independent citation state for recall and cue; it does not activate a legacy fullseed base.
 
