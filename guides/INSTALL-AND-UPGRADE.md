@@ -1,15 +1,15 @@
-# DSH Continuity 5.1.20 安全自安装与升级指南
+# DSH Continuity 5.1.21 安全自安装与升级指南
 
 适用于🐋在本机安装、升级或回滚 Continuity。目标是：**任何时刻最多只有一个 Continuity 包、一个 Host 引用和一个客户端入口被加载；记忆格式升级与代码安装分开验收。**
 
 本次目标版本与安装包：
 
 ```text
-@theseus-whale/dsh-continuity@5.1.20
-theseus-whale-dsh-continuity-5.1.20.tgz
+@theseus-whale/dsh-continuity@5.1.21
+theseus-whale-dsh-continuity-5.1.21.tgz
 ```
 
-## 5.0.x → 5.1.20：这次变了什么
+## 5.0.x → 5.1.21：这次变了什么
 
 群友上一次拿到的是 5.0.10。5.1.x 换了记忆主体：**从逐块单行摘要（legacy fullseed）改为 Topic + Fact + 原始轮引用（`citation-shadow/v2`）**，旧 fullseed 索引不能直接变成新 Topic / Fact。因此：**从 5.0.x 升级并继续使用记忆，必须做一次全量 rebuild**；只装包、不启用新记忆则不需要。生成 prompt 在 5.1.5 定为 v31，之后没有再变；5.1.1–5.1.4 生成的记忆同样是旧 prompt（v28）的结果，升级后也要重建一次。各版本变化如下：
 
@@ -34,6 +34,7 @@ theseus-whale-dsh-continuity-5.1.20.tgz
 | 5.1.18 | **`session_log` 的 `grep` 输出更安静**：同一个模型步骤里的命中合并成一处、每处一行；只搜对话（用户、助手、工具调用、工具结果），运行环境快照、规则／记忆提示这类注入内容、系统提示和它自己以前的 grep 调用都不搜；时间改为短的本地时间，头行不再带完整 session id；新增 `order="newest"`（从新到旧）、`afterSeq`／`beforeSeq`（限定 seq 范围）、`roles`（只搜某几类）；没显示全时末行写明剩下的怎么取 | 没有迁移：不动 overlay 里的任何值，不改存储与生成 prompt，不需要 rebuild；只改 `grep` 的输出，`index`／`get`／`stats` 不变。升级后看得出变化的地方：同一句 `session_log grep` 返回的行数变少、每行时间是 `MM-DD HH:MM`、头行不再带 `session=`、末行不再只说“被截断” |
 | 5.1.19 | **纯文档：本地小模型要在安装时下载**。记忆用的 `Xenova/bge-small-zh-v1.5` 包里不带，插件也不会自己下载：每台机器在启用记忆前下载一次四个文件（约 24.5 MB）并核对哈希，两份 overlay 的 `embeddingModel` 指向这个目录（3.5）。没有它就没有向量——插件能加载、工具都在、冷启动验收也能过，recall、自动提示、重建和折投影却在第一次算向量时才报错 | 没有迁移：不改代码，不动 overlay 里的任何值，不需要 rebuild。记忆已经在正常用的机器本来就备好了模型，不用重下；只装包、不启用记忆的机器可以不下 |
 | 5.1.20 | **Fact 与 Topic 混排；前两条用同一条规则；自动提示不再有 margin 拦截；Cue δ 退出设置；cue 默认值 τ 0.66／权重 0.78；一个 Topic 只出一次**。Fact 与 Topic 在同一个顺位里排名（此前两族分开排，只出最高分更高的一族）。手动 recall 与自动提示的前两条规则相同：1 选是全场最高分且过 τ；2 选是顺位上下一条过 τ、且和 1 选不在同一个 Topic 的候选，种类不限（Topic 命中带全部成员 Fact），同 Topic 的跳过、没有就不出、不补低分。自动提示：第二名贴近 1 选不再挡掉整条提示（`ambiguous-margin` 取消），Cue δ 不再是设置项（面板没有滑条，旧 overlay 里的值原样保留、不读不写），`cueMaxHits` 默认 2。手动 recall：第 2 条也要过 Recall τ（此前只判 1 选），最早／最晚两条仍只看 0.04 分数带。一个 Topic 只出一次：分数带里的最早／最晚条若与已展示的命中同属一个 Topic，就并进那条——Topic 行还有别的成员 Fact 时取代那个 Fact 命中，否则不展示；合并掉的位不补，结果里没有重复的 Topic 或 Fact，也没有占位行 | 安装器沿用 5.1.12、5.1.16 的先例，只动仍等于旧默认值的值：`calibration.tau` 仍是 0.64、0.68 或 0.70 时改到 0.66（`status` 不变，面板上自己选的值保留）；五个 hybrid 字段照写，其中 `cueHybridWeight` 写 0.78；不再写 `calibration.delta`。不改存储格式与生成 prompt，不需要 rebuild。已写 `cueMaxHits: 1` 的 overlay 仍只出 1 条；没写的从本版起出 2 条 |
+| 5.1.21 | **退役机制的代码离开包；每轮的规则／习惯注入保留**。删除的是：线头工具（`continuity`，save／load／tag 等 12 个动作）与标签系统；A/B/C/K 回忆与它的工具（`recall`、`recall_exact`、`memory_repair`、`concept_trial`、`concept_propose`）、B+C 回忆；刻面索引；抽取预处理；4.13 的机械摘要；历史图；学习／训练实验。共 87 个模块和 3 个模板。这些在出厂预设下本来就运行不到——线头工具要 `legacyAbcK: true` 才注册，出厂预设写的是 `false`，所以 5.0.0 起就建不出一个线头——指南里它们只以“旧工具”出现。保留的是每轮注入：`rules.md`／`habits.md` 的摘要与全文（首轮、文件改动后、被折叠后重新给）、关键词选中的技能正文、分叉提醒、规矩体积守卫。它的开关由 `threads.inject` 改名为 `injection.enabled`（预设默认开；`threads.pin`、`threads.pointersOnly` 不再读）。记忆主链——recall、自动提示、规则提示、unified fold、重建——的代码没有变 | 不改存储格式与生成 prompt，不需要 rebuild，不动 overlay 里的任何值，安装器没有新的迁移。**公开接口有变化**：`package.json` 的 `exports` 从 84 个子路径减到 46 个，删掉的 38 个随各自的模块一起走（其中有 5.1.10 恢复过的 `./memory/pre-turn`）；包里、测试和面板都没有用到它们，自己写过脚本去 `import` 这些子路径的要改，要保留只能停留在 5.1.20。十个已注册工具、它们的 schema 与 help、面板用的两个路由不变。旧机制留下的文件不再读也不再写，归档办法见第八节末尾 |
 
 必须退役的旧包名：
 
@@ -43,18 +44,18 @@ dsh-continuity
 
 ## 先看这里：这次为什么需要 rebuild
 
-5.1.20 的记忆主体是 **Topic + Fact + 原始轮引用**，不是 5.0.x 的逐块单行摘要。旧 fullseed 索引不能直接变成新 Topic / Fact，因此：
+5.1.21 的记忆主体是 **Topic + Fact + 原始轮引用**，不是 5.0.x 的逐块单行摘要。旧 fullseed 索引不能直接变成新 Topic / Fact，因此：
 
 | 当前情况 | 代码安装后是否需要全量 rebuild | 说明 |
 |---|---:|---|
-| 4.12.9／5.0.x → 5.1.20，并继续使用新记忆 | **需要** | 从当前 session 的原始历史生成 citation-shadow/v2；旧 fullseed 保留作回滚，不手改旧 JSON |
+| 4.12.9／5.0.x → 5.1.21，并继续使用新记忆 | **需要** | 从当前 session 的原始历史生成 citation-shadow/v2；旧 fullseed 保留作回滚，不手改旧 JSON |
 | 只安装包，不启用新记忆 | 不需要 | 终点是冷启动验收，不自动 probe／start |
 | 只修改 recall／cue 阈值或规则文件 | 不需要 | 这些不是记忆格式变更 |
-| 5.1.1–5.1.4（生成 prompt v28）→ 5.1.20 | **需要** | 生成 prompt 已升到 v31；旧 state 可读但内容是旧 prompt 的结果；旧 job 为 `incompatible-job`，走 probe → 新 start，不 resume |
-| 5.1.5 及以后（已是 v31）→ 5.1.20 | 不需要 | 不改存储格式与生成 prompt；从 5.1.7 或更早升级还需迁移 7.1 的五个 hybrid 字段 |
-| 实验 shadow → 正式 5.1.20 | 不承诺直接续用旧 job | 先核对 schema、promptVersion 和 active state；旧 running／failed job 不得盲目 resume |
+| 5.1.1–5.1.4（生成 prompt v28）→ 5.1.21 | **需要** | 生成 prompt 已升到 v31；旧 state 可读但内容是旧 prompt 的结果；旧 job 为 `incompatible-job`，走 probe → 新 start，不 resume |
+| 5.1.5 及以后（已是 v31）→ 5.1.21 | 不需要 | 不改存储格式与生成 prompt；从 5.1.7 或更早升级还需迁移 7.1 的五个 hybrid 字段 |
+| 实验 shadow → 正式 5.1.21 | 不承诺直接续用旧 job | 先核对 schema、promptVersion 和 active state；旧 running／failed job 不得盲目 resume |
 
-**“5.0.x 升级后需要 rebuild”指新记忆启用流程，不是每轮维护，也不是每次启动都重建。**重建期间由🐋持续值守，完整流程见《Memory-Rebuild-5.1.20-安全操作与值守指南》。
+**“5.0.x 升级后需要 rebuild”指新记忆启用流程，不是每轮维护，也不是每次启动都重建。**重建期间由🐋持续值守，完整流程见《Memory-Rebuild-5.1.21-安全操作与值守指南》。
 
 ---
 
@@ -90,8 +91,8 @@ dsh-continuity
 
 ```powershell
 $ProfileRoot = 'C:\Users\<你的用户名>\.dsh\profiles\desktop'
-$Package = 'C:\path\to\theseus-whale-dsh-continuity-5.1.20.tgz'
-$ExpectedVersion = '5.1.20'
+$Package = 'C:\path\to\theseus-whale-dsh-continuity-5.1.21.tgz'
+$ExpectedVersion = '5.1.21'
 $ModelRoot = Join-Path $env:LOCALAPPDATA 'dsh-models\Xenova\bge-small-zh-v1.5'
 
 if (-not (Test-Path -LiteralPath $ProfileRoot -PathType Container)) {
@@ -136,7 +137,7 @@ node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json
 - `dsh.profile.bundles` 是否重复引用；
 - 是否有 `file:` 指向旧 tgz 或实验源码；
 - 是否有嵌套副本；
-- 是否存在 `@local/*-lab`、preset probe 等测试插件。它们不是 Continuity 5.1.20 的组成部分，不能用其输出替代正式工具验收。
+- 是否存在 `@local/*-lab`、preset probe 等测试插件。它们不是 Continuity 5.1.21 的组成部分，不能用其输出替代正式工具验收。
 
 ### 3.2 检查旧重建任务
 
@@ -311,7 +312,7 @@ if (Test-Path -LiteralPath $LegacyDir) {
 
 完整冷启动，不用热更新代替。依次检查：
 
-1. 插件列表只有一个 Continuity，版本为 `5.1.20`。
+1. 插件列表只有一个 Continuity，版本为 `5.1.21`。
 2. Cordis 树只有一个 Continuity 实例，引擎正常挂载。
 3. 工具目录中以下工具各出现一次：
    - `memory_recall`
@@ -335,7 +336,7 @@ if (Test-Path -LiteralPath $LegacyDir) {
    @theseus-whale/dsh-continuity/client.js
    ```
    不得同时请求旧 `dsh-continuity/client.js`。
-7. 未授权 session 不出现 Continuity memory cue、Rule Cue、history-map 或规则／习惯 carrier。
+7. 未授权 session 不出现 Continuity memory cue、Rule Cue 或规则／习惯 carrier。
 8. `runtime-context`、`skill-catalog`、`time-context` 是 DSH 基础上下文，不误判为 Continuity。
 9. 要启用记忆时，本地 BGE 检查通过（5.1.19 起写明做法）。上面 1–8 项在有模型、没模型的机器上表现完全一样，所以模型要单独查。先确认 3.5 的四个文件哈希都对，再执行下面三行：它是一个独立的 Node 进程，让包自己的 embedder 把四个文件加载一遍，不影响 DSH。
    ```powershell
@@ -434,7 +435,7 @@ Host rebuild service、provider、embedder 或 sessionQuery 任一不可用，�
 
 ## 八、进入重建与最终启用
 
-从 5.0.x 升级并启用新记忆，或从 5.1.1–5.1.4（v28）升级到 5.1.20 时，按《Memory-Rebuild-5.1.20-安全操作与值守指南》执行一次全量重建：
+从 5.0.x 升级并启用新记忆，或从 5.1.1–5.1.4（v28）升级到 5.1.21 时，按《Memory-Rebuild-5.1.21-安全操作与值守指南》执行一次全量重建：
 
 ```text
 status
@@ -448,7 +449,7 @@ status
 → 再决定是否开启 live injection
 ```
 
-不要再用旧指南的 `formatErrors`、`completedChunks`、`totalChunks`、`liveBaseId` 或“单行第三人称摘要”作为 5.1.20 验收条件。
+不要再用旧指南的 `formatErrors`、`completedChunks`、`totalChunks`、`liveBaseId` 或“单行第三人称摘要”作为 5.1.21 验收条件。
 
 ### 开启自动 cue 的额外条件
 
@@ -494,6 +495,7 @@ status
 |---|---|---|---|
 | mood（情绪注入） | 5.1.9 | continuity 根目录（`~/.dsh/continuity/`）下的 `mood*.json`、`mood*.jsonl` 及其 `.bak`，以及当年做实验留下的 `mood-*.mjs`、`moodctl.mjs` | 无条件：运行路径已不存在，包里没有任何代码读它们 |
 | 逐轮逐块摘要 worker 与 coverage／backfill | 5.1.16 | 会话目录 `turn-ping/fullseed/` 下的 `bases/`（旧版摘要与向量库）、`staging/`（worker 暂存，可达数十 MB）、`active.json`、`increment-queue.jsonl`、`provider-calls-root.json`；overlay 里的 `fullseedEnqueue`、`fullseedWorker`、`coverage` | **仅当该会话已有 citation state**（`turn-ping/citation-shadow/state.json` 存在且重建已完成）。此时旧版回退检索永远不会触发，这些文件没有任何读者。没有 citation state 的会话仍靠旧版库做回退，不要清 |
+| 线头与标签、A/B/C/K 与 B+C 回忆、刻面、抽取、历史图等退役机制 | 5.1.21 | 出厂 5.1.20 及以前每次运行都会写的：continuity 根目录下的 `probe.json`、`probe2.json`、`probe3.json`、`projection-state.json`，以及会话目录下的 `history-map-probe.json`。用过更早版本的机器上还可能留着：根目录下的 `tags.json`、`tags.md`、`threads.json`、`turn-tags.jsonl`、`history-map-mode`、`recheck-state.json`、`bootstrap.json`、`training.json`、`audit-state.json`、`bc-index*`、`relabel-log.jsonl`、`a-versions.jsonl`、`t0-decisions.jsonl`、`t0-override.json`、`tag-reject.json`、`facet-*.json`、`expand-hint.*`、`recent-review.json`、`auto-log.jsonl`、`turns.jsonl`，以及 `concepts.md`、`cmap.md`、`keywords.md` | 无条件：包里没有任何代码再读它们，也不再写。`rules.md`、`habits.md`、`skills/`、`inject-log.jsonl` 不在其中，仍在每轮使用。回滚到 5.1.20 及以前时，根目录下的四个诊断文件会被重新写出来；归档走的旧数据不会自动回来 |
 
 不要动的：`turn-ping/raw-index/`（`memory_related`、`read_seq_range`、`read_raw_chunk` 用的原始索引，由另一个组件持续写入）、`turn-ping/citation-shadow/`（当前记忆）、`turn-ping/fullseed/host-rebuild-jobs/`（`memory_rebuild` 的任务记录目录，其中的历史任务是过去重建的证据，是否归档由维护者决定）。
 
@@ -503,6 +505,7 @@ status
 2. 整体归档：`active.json` 与 `bases/` 必须一起移走。只移走一部分，`active.json` 会指向不存在的文件，面板状态接口随之报错。两者都不在时插件按“没有旧版库”处理，这是全新安装的常态，不会出错。
 3. 生成 `SHA256SUMS.txt` 并核对，记录归档位置与大小。
 4. 重启后看面板：“已有向量”应等于该会话 citation state 的 Fact 数与 Topic 数之和（5.1.16 起面板统计的是 citation state，旧版库只在没有 citation state 时才计入）；`turn-ping/fullseed/` 下不再出现新的 `staging/` 目录。
+5. 5.1.21 留下的文件同理：根目录下的四个诊断文件，每台装过 5.1.20 及以前的机器都有；会话目录下的 `history-map-probe.json` 每个用过 Continuity 预设的会话一份。按上表第三行列清单，整体归档并核对哈希。重启后 continuity 根目录下不应再新写出 `probe*.json` 与 `projection-state.json`，会话目录下不应再新写出 `history-map-probe.json`；仍在写，说明加载的还是 5.1.20 及以前。
 
 overlay 里的 `fullseedEnqueue`／`fullseedWorker`／`coverage` 被忽略，留着无害；想让配置干净可以删掉。
 
@@ -524,7 +527,7 @@ overlay 里的 `fullseedEnqueue`／`fullseedWorker`／`coverage` 被忽略，留
 
 ### rebuild 前 recall 仍走旧结果
 
-5.0.x 旧 fullseed 可以在过渡阶段保留。完成新重建前，不把 legacy 命中当成 5.1.20 验收；新 citation state 启用后，recall 应为 citation-only，错误不得静默回退 legacy。
+5.0.x 旧 fullseed 可以在过渡阶段保留。完成新重建前，不把 legacy 命中当成 5.1.21 验收；新 citation state 启用后，recall 应为 citation-only，错误不得静默回退 legacy。
 
 ### 未授权 session 出现记忆
 
@@ -540,7 +543,7 @@ overlay 里的 `fullseedEnqueue`／`fullseedWorker`／`coverage` 被忽略，留
 
 ### 测试工具干扰验收
 
-`memory_search` 来自独立插件，不属于 Continuity 5.1.20。若模型绕过 `memory_recall` 使用它，先记录工具来源；备份后停用对应测试插件并冷启动，不删除其他插件源码或共享数据。
+`memory_search` 来自独立插件，不属于 Continuity 5.1.21。若模型绕过 `memory_recall` 使用它，先记录工具来源；备份后停用对应测试插件并冷启动，不删除其他插件源码或共享数据。
 
 ### 工具都在，recall／自动提示／重建却报模型错误
 
@@ -565,7 +568,7 @@ overlay 里的 `fullseedEnqueue`／`fullseedWorker`／`coverage` 被忽略，留
 ## 十一、🐋报告模板
 
 ```text
-目标版本：5.1.20
+目标版本：5.1.21
 安装包路径：
 SHA-256：
 ProfileRoot：
@@ -590,4 +593,4 @@ cue：record-only／live，阈值与实际 decision
 异常与证据：
 ```
 
-没有对应检查输出时，不写“应该好了”。只完成安装时不宣称新记忆已升级；只有重建与原文闭环完成后，才报告 5.1.20 记忆可用。
+没有对应检查输出时，不写“应该好了”。只完成安装时不宣称新记忆已升级；只有重建与原文闭环完成后，才报告 5.1.21 记忆可用。

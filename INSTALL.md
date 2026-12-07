@@ -1,4 +1,4 @@
-# Install and operate 5.1.20
+# Install and operate 5.1.21
 
 This guide covers the scoped `@theseus-whale/dsh-continuity` package. The goal is one Continuity package, one Host bundle, and one client entry, with code installation and memory-format upgrade accepted separately.
 
@@ -7,7 +7,7 @@ This guide covers the scoped `@theseus-whale/dsh-continuity` package. The goal i
 - DSH desktop with the declared Host peer packages.
 - Node.js >=22 and npm >=11 for installation and validation.
 - A local copy of `Xenova/bge-small-zh-v1.5` in an **absolute** directory, for embedding-enabled features. **The package does not include the model and the memory chain does not download it: download four files (about 24.5 MB) once per machine and verify their SHA-256 as described in [docs/MODEL.md](docs/MODEL.md).** Without it there are no vectors and memory does not work, although the plugin loads and cold-start acceptance passes.
-- A reviewed local `theseus-whale-dsh-continuity-5.1.20.tgz` and its matching `SHA256SUMS.txt`.
+- A reviewed local `theseus-whale-dsh-continuity-5.1.21.tgz` and its matching `SHA256SUMS.txt`.
 
 Before changing an installation:
 
@@ -25,7 +25,7 @@ Remove obsolete unscoped dependency and bundle references, then install without 
 
 ```text
 npm uninstall dsh-continuity --ignore-scripts --no-audit --no-fund
-npm install <path-to-theseus-whale-dsh-continuity-5.1.20.tgz> --ignore-scripts --no-audit --no-fund
+npm install <path-to-theseus-whale-dsh-continuity-5.1.21.tgz> --ignore-scripts --no-audit --no-fund
 ```
 
 Do not use `npm update`, `latest`, `--force`, or `--legacy-peer-deps` to bypass an error. Keep a Cordis patch row whose stable `id` is `dsh-continuity` when its `name` is `@theseus-whale/dsh-continuity`; that id is not a second package reference.
@@ -34,7 +34,7 @@ After installation, inspect the profile dependency, lockfile, `dsh.profile.bundl
 
 - exactly one `@theseus-whale/dsh-continuity` dependency and bundle reference;
 - no unscoped `dsh-continuity` dependency or bundle reference;
-- installed `package.json` name `@theseus-whale/dsh-continuity` and version `5.1.20`;
+- installed `package.json` name `@theseus-whale/dsh-continuity` and version `5.1.21`;
 - no duplicate factory registration or bundle execution;
 - only `@theseus-whale/dsh-continuity/client.js` requested by the client.
 
@@ -44,18 +44,18 @@ Keep any obsolete directory in a backup until the profile and lockfile are clean
 
 Cold-start DSH before enabling memory or running a probe. Verify:
 
-1. One Continuity plugin, version `5.1.20`, with the engine mounted.
+1. One Continuity plugin, version `5.1.21`, with the engine mounted.
 2. One visible schema each for `memory_recall`, `memory_related`, `memory_rebuild`, `memory_correction`, `memory_forget`, `memory_restore`, `read_seq_range`, `read_raw_chunk`, `session_log`, and `memory_settings` where the Continuity preset is active.
 3. The panel opens and shows the tool catalog plus Recall τ, Cue τ, Recall hybrid w, and Cue hybrid w (no Cue δ control since 5.1.20).
 4. Call each visible Continuity tool with `{ action: "help" }`; it returns the tool module's Chinese usage text without session/provider/embedder access or writes. Confirm the panel catalog is generated from observed schemas and shows the same help and actual parameter names.
 5. No duplicate registration errors, missing Host rebuild prerequisites, 401, or recent gate error.
-6. Unauthorized sessions receive no Continuity memory cue, Rule Cue, history map, or rules/habits carrier.
+6. Unauthorized sessions receive no Continuity memory cue, Rule Cue, or rules/habits carrier.
 
 **Cold-start acceptance does not notice a missing model.** The embedder is checked at its first use, never at startup. With `embeddingModel` unset the preset's default points inside the installed package, where nothing is shipped; with the directory incomplete the first `memory_recall`, cue, rebuild, `catchup`, correction, restore or fold projection fails. Either way the error is `memory embedder: local Xenova model is incomplete; obtain Xenova/bge-small-zh-v1.5 before enabling memory features (missing: …)`. Before enabling memory, run the model check from [docs/MODEL.md](docs/MODEL.md): it loads the four files through the package's own embedder and prints `BGE check OK: 512 dimensions`.
 
-`session_log` is registered again from 5.1.17; from 5.0.0 to 5.1.16 it was registered only under `legacyAbcK: true`, so the shipped preset did not have it and the panel's tool catalog could not list it. `{ action: "grep", query }` is a literal, case-insensitive keyword search over the current session's conversation (user, assistant, tool-call and tool-result text; system prompts, injected context and the tool's own earlier greps are skipped). From 5.1.18 hits of one model step share a row with seq, role, local time and a snippet; rows are listed oldest first (or `order: "newest"`) with at most 100 places, and a cut list ends with the `afterSeq` / `beforeSeq` that continues it; `roles` narrows the event kinds searched. It searches the session original text, not the Topic / Fact memory chain, and does not replace `memory_recall`. `memory_search` is not supplied by this package; identify and isolate another plugin if it interferes with recall acceptance.
+`session_log` is registered again from 5.1.17; from 5.0.0 to 5.1.16 it was registered only under `legacyAbcK: true` (the switch itself left the package in 5.1.21), so the shipped preset did not have it and the panel's tool catalog could not list it. `{ action: "grep", query }` is a literal, case-insensitive keyword search over the current session's conversation (user, assistant, tool-call and tool-result text; system prompts, injected context and the tool's own earlier greps are skipped). From 5.1.18 hits of one model step share a row with seq, role, local time and a snippet; rows are listed oldest first (or `order: "newest"`) with at most 100 places, and a cut list ends with the `afterSeq` / `beforeSeq` that continues it; `roles` narrows the event kinds searched. It searches the session original text, not the Topic / Fact memory chain, and does not replace `memory_recall`. `memory_search` is not supplied by this package; identify and isolate another plugin if it interferes with recall acceptance.
 
-An upgrade does not start a rebuild or call a provider. 5.1.20 changes how recall and the automatic cue choose what to show, moves the two cue defaults and retires the Cue δ slider: Facts and Topics are ranked in one list; the second hit must clear τ on its own and sit in another Topic than the best hit, in cue and recall alike; a close runner-up no longer withholds the cue; one Topic is one hit — a band slot that repeats a shown Topic is merged into that hit, so no Topic or Fact is written twice; Cue δ is no longer read and has no slider; `cueMaxHits` defaults to `2`; and the two cue defaults become Cue τ `0.66` and Cue hybrid w `0.78` (0.68 and 0.8 until 5.1.19). An explicit `cueMaxHits: 1` is kept. The installer writes the five hybrid fields as before, with `cueHybridWeight = 0.78` now, and moves `calibration.tau` to 0.66 only while it still equals a previous default — 0.64, 0.68 or 0.70; a value chosen in the panel is kept, `calibration.status` is preserved, and `calibration.delta` is neither written nor changed. No rebuild is needed. 5.1.19 changed documents only: no source file, no overlay value moves and nothing was migrated. 5.1.18 changed only what `session_log` `grep` prints — one row per place, local time, and `order` / `afterSeq` / `beforeSeq` / `roles` to narrow or page the list. What 5.1.17 changed without an overlay edit still applies: a memory cue is kept while the same Fact, or the same Topic, is still the best hit (`already-in-context`); the 30-minute `recent-duplicate` window no longer exists; Rule Cue loses its 30-minute repeat window, so a rule that still applies is shown again on the next turn; and `resume` no longer reruns a finished rebuild. One threshold moves with it: the Rule cue τ default from `0.56` to `0.66` (the installer moves an overlay's `ruleCue.tau` only while it still says 0.56 or 0.62; an overlay without the key follows the default). `autoRecall.historyWindowMs` and `ruleCue.historyWindowMs` in an old overlay are accepted and ignored. `memory_settings` shows the agent these switches for its own session; it needs no file access.
+An upgrade does not start a rebuild or call a provider. **5.1.21 is a cleanup release: retired code leaves the package and nothing in memory changes.** The thread tool and the tag system, A/B/C/K recall with its tools, B+C recall, facets, the extraction pre-step, the mechanical note, the history map and the learning experiments are gone — none of them ran under the shipped preset — and 38 `exports` subpaths go with their modules, so a local script that imported one of them must change. The per-step rules/habits carrier stays as it was; its switch is the engine's `injection.enabled` (until 5.1.20 `threads.inject`), and the files the old mechanisms wrote are left in place (the Chinese install guide lists them). No overlay value moves, nothing is migrated, and no rebuild is needed. 5.1.20 changes how recall and the automatic cue choose what to show, moves the two cue defaults and retires the Cue δ slider: Facts and Topics are ranked in one list; the second hit must clear τ on its own and sit in another Topic than the best hit, in cue and recall alike; a close runner-up no longer withholds the cue; one Topic is one hit — a band slot that repeats a shown Topic is merged into that hit, so no Topic or Fact is written twice; Cue δ is no longer read and has no slider; `cueMaxHits` defaults to `2`; and the two cue defaults become Cue τ `0.66` and Cue hybrid w `0.78` (0.68 and 0.8 until 5.1.19). An explicit `cueMaxHits: 1` is kept. The installer writes the five hybrid fields as before, with `cueHybridWeight = 0.78` now, and moves `calibration.tau` to 0.66 only while it still equals a previous default — 0.64, 0.68 or 0.70; a value chosen in the panel is kept, `calibration.status` is preserved, and `calibration.delta` is neither written nor changed. No rebuild is needed. 5.1.19 changed documents only: no source file, no overlay value moves and nothing was migrated. 5.1.18 changed only what `session_log` `grep` prints — one row per place, local time, and `order` / `afterSeq` / `beforeSeq` / `roles` to narrow or page the list. What 5.1.17 changed without an overlay edit still applies: a memory cue is kept while the same Fact, or the same Topic, is still the best hit (`already-in-context`); the 30-minute `recent-duplicate` window no longer exists; Rule Cue loses its 30-minute repeat window, so a rule that still applies is shown again on the next turn; and `resume` no longer reruns a finished rebuild. One threshold moves with it: the Rule cue τ default from `0.56` to `0.66` (the installer moves an overlay's `ruleCue.tau` only while it still says 0.56 or 0.62; an overlay without the key follows the default). `autoRecall.historyWindowMs` and `ruleCue.historyWindowMs` in an old overlay are accepted and ignored. `memory_settings` shows the agent these switches for its own session; it needs no file access.
 
 Installation acceptance alone does not mean memory has been upgraded, nor that vectors can be computed: the model check is a separate step.
 
@@ -129,7 +129,7 @@ This does not share memory between sessions: recall still reads only the current
 
 ### First-surface protected-head guard
 
-The first **surface** event must be a `system/message`; structural records such as `step/start` can precede it. Continuity's early carrier, history-map, and onboarding injections check this before appending any derived `user/message`. If the protected head is absent, those injections wait and retry later instead of writing a session that the restore validator could reject.
+The first **surface** event must be a `system/message`; structural records such as `step/start` can precede it. Continuity's per-step context carrier checks this before appending its derived `user/message`. If the protected head is absent, the carrier waits and retries on a later step instead of writing a session that the restore validator could reject.
 
 This guard covers only plugin-derived messages and does not gate the real user or Host. It does not disable rules, habits, recall, related, correction, BGE, or automatic enrollment. It does not prove every possible session is valid; existing corrupt sessions still need a separate, evidence-based repair path.
 
@@ -137,7 +137,7 @@ This guard covers only plugin-derived messages and does not gate the real user o
 
 | Starting point | New-memory action |
 |---|---|
-| 5.0.x or older, enabling 5.1.20 citation memory | One explicit full rebuild from completed folds and raw natural turns. |
+| 5.0.x or older, enabling 5.1.21 citation memory | One explicit full rebuild from completed folds and raw natural turns. |
 | 5.1.1–5.1.4 memory (generation prompt v28) | One explicit full rebuild to obtain v31 Topic / Fact content; older jobs report `incompatible-job` and must not be resumed. |
 | 5.1.5 or later on compatible `citation-shadow/v2` | Normally no rebuild; follow that release's notes. |
 | Installing code without enabling new memory | No rebuild; stop after cold-start acceptance. |

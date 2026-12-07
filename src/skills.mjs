@@ -1,17 +1,17 @@
 ﻿/**
- * Skill preload: maps the active thread to skill files and builds the block
- * appended to the per-turn continuity message.
+ * Skill preload: maps keywords of the last user message to skill files and
+ * builds the block appended to the per-step context carrier.
  *
  * Defaults: ~/.dsh/continuity/skills (override with DSH_SKILLS_DIR).
- *   index.json   { skills: [{ name, file, aliases, threads }], byKeyword }
+ *   index.json   { skills: [{ name, file, aliases }], byKeyword }
  *   <name>.md    body with YAML frontmatter
  *
- * Matching is deterministic: a thread matches by thread id or tag alias.
+ * Matching is deterministic: a keyword in the text selects its skill file.
  * No model, no heuristics.
  */
 import { readFile, stat as statFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { continuityHome } from './threads-store.mjs';
+import { continuityHome } from './rules-store.mjs';
 
 export function skillsDir() {
   const override = process.env.DSH_SKILLS_DIR;
@@ -34,12 +34,6 @@ export async function readSkillsIndex() {
   } catch {
     return { skills: [], byKeyword: {} };
   }
-}
-
-/** Skills whose `threads` contain any of the given ids/aliases. */
-export function skillsForThreads(index, ids) {
-  const set = new Set(ids.filter((x) => typeof x === 'string' && x.length > 0));
-  return index.skills.filter((s) => Array.isArray(s.threads) && s.threads.some((t) => set.has(t)));
 }
 
 /** Skills matched by keywords that appear in the given text (byKeyword: word -> file). */
@@ -102,10 +96,6 @@ export async function buildSkillsBlock(entries, options = {}) {
     budget -= body.length;
   }
   if (parts.length === 0) return '';
-  const header = '[技能正文] 本次按线头与关键词自动载入，切换线头或关键词变化后自动换下。';
+  const header = '[技能正文] 本次按关键词自动载入，关键词变化后自动换下。';
   return header + '\n\n' + parts.join('\n\n---\n\n');
-}
-
-export function clearSkillsCache() {
-  cache = { index: null, bodies: new Map() };
 }

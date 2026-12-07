@@ -23,11 +23,8 @@
  * reported by the panel instead of preventing the Host row from loading.
  */
 import { join } from 'node:path';
-import { appendFileSync, existsSync, readFileSync, unlinkSync as fsUnlink, writeFileSync } from 'node:fs';
-import { readSkillsIndex, skillsForThreads, skillsForKeywords, buildSkillsBlock } from './skills.mjs';
-import { note, topCandidates, scanResults } from './learning.mjs';
-import { detectGroups, nameFromEvidence } from './groups.mjs';
-import { trainingMode, autoLearn } from './training.mjs';
+import { appendFileSync } from 'node:fs';
+import { readSkillsIndex, skillsForKeywords, buildSkillsBlock } from './skills.mjs';
 import { needsSkillInjection } from './inject-policy.mjs';
 import {
   planRulesLifecycle,
@@ -35,64 +32,19 @@ import {
   rulesCarrierSignature,
 } from './rules-lifecycle.mjs';
 import { maybeBackupSession } from './backup.mjs';
-import { selectTopic } from './topic.mjs';
-import {
-  bumpTagCount,
-  resetTagCount,
-  parseRecheckAnswer,
-  recheckAutoText,
-  recheckRetryText,
-} from './recheck.mjs';
-import { attributeTurnSeqs, deriveTurnTag } from './turn-tag.mjs';
-import { findTagDeclaration } from './tag-detect.mjs';
-import { findNearLabel, hasWordEvidence, splitNewToken, tagTokenFromDeclaration } from './tag-confirm.mjs';
-import { consumeTagReject, recordTagReject } from './tag-reject.mjs';
-import { latestUserTurnFromSession, messageSourceKind } from './user-turn.mjs';
-import { loadAnswered, filterAnswered } from './learning.mjs';
+import { latestUserTurnFromSession } from './user-turn.mjs';
 
 import { pathToFileURL } from 'node:url';
-import { createHash, randomUUID } from 'node:crypto';
 import { eventText } from './session-log.mjs';
-import { buildHistoryMap } from './memory/history-map.mjs';
-import { renderMechanicalNote } from './memory/mechanical-note.mjs';
-import { readSummaryIndex, summaryIndexPath } from './memory/summary-index.mjs';
 import { assetMarker, writeAsset } from './assets.mjs';
 import { planFold, resolvePolicy, calibrateProtect } from './policy.mjs';
 import { annotateSummary, gistHeader, SYSTEM_CONVENTION } from './provenance.mjs';
 import { selectOldestRange } from './range.mjs';
-import { planFacetFold, loadFacetFoldFile, defaultFacetFoldFile } from './facets/fold-plan.mjs';
-import {
-  activePinSeqsFromState,
-  contextMessage,
-  dominanceStartSeq,
-  isoOf,
-  latestTurnStartSeq,
-  minutesBetween,
-  normalizeThread,
-  RESIDUE_MAX_CHARS,
-  selectSaveRange,
-  summarizeRules,
-  threadContextText,
-  threadGistText,
-  gateMessage,
-} from './threads.mjs';
-import { setThreadsBackend } from './threads-backend.mjs';
-import { continuityHome, getSession, readRules, readHabits, updateSession } from './threads-store.mjs';
-import { readTags, updateTags, writeTagsMd } from './tags-store.mjs';
-import { runMaintenance } from './tag-maintenance.mjs';
-import {
-  migrateAliasTags,
-  renderTagsMd,
-  resolveTag,
-  tagCoverageForRange,
-  tagsView,
-  TAG_ZERO,
-  matchableTags,
-  canonicalTagId,
-} from './tags.mjs';
-import { recordFold } from './folds-store.mjs';
+import { contextMessage, latestTurnStartSeq, rulesCarrierText, summarizeRules } from './context-carrier.mjs';
+import { readRules, readHabits } from './rules-store.mjs';
+import { continuityHome, recordFold } from './folds-store.mjs';
 import { turnPingOnFold } from './turn-ping/registry.mjs';
-import { alignUnifiedFoldEnd, createUnifiedFoldBatch, recoverUnifiedPending, unifiedContentHash } from './fold/unified-fold.mjs';
+import { alignUnifiedFoldEnd, createUnifiedFoldBatch, recoverUnifiedPending } from './fold/unified-fold.mjs';
 import { resolveUnifiedFoldConfig, overlayProviderId } from './fold/unified-config.mjs';
 import { hasProtectedSystemHead } from './session-format-guard.mjs';
 import { createUnifiedIndexAdapter } from './fold/index-adapter.mjs';
@@ -124,8 +76,6 @@ import {
 import {
   continuityState,
   markEngine,
-  markEngineSession,
-  markThreadsSnapshot,
   recordContext,
   recordError,
   recordPass,
@@ -252,7 +202,7 @@ function retireRulesCarrier(session, seq) {
   });
 }
 
-/** Probe for the two silent exits inside injectThreadContext. */
+/** Diagnostic line for the silent exits of the per-step context injection (why a step appended nothing). */
 function logInjectDiag(reason, detail = {}) {
   try {
     appendFileSync(join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity', 'inject-log.jsonl'),
@@ -272,42 +222,14 @@ export class ContinuityEngine extends BaseEngine {
   constructor(ctx, config = {}) {
     super(ctx, config.compactionBasic ?? {});
     this.continuity = resolvePolicy(config.policy ?? {});
-    this.mechanicalNote = config.mechanicalNote === true;
-    this.mechanicalNoteTokens = Number.isFinite(Number(config.mechanicalNoteTokens))
-      ? Math.max(400, Math.trunc(Number(config.mechanicalNoteTokens)))
-      : 32_000;
     this.protectCalibrationEnabled = config.protectCalibration !== false;
-    this.facetNative = config.facetNative === true;
-    this.facetFold = config.facetFold ?? null;
-    if (this.facetFold === null) {
-      const file = defaultFacetFoldFile();
-      try {
-        if (existsSync(file)) this.facetFold = loadFacetFoldFile(file);
-      } catch {
-        this.facetFold = null;
-      }
-    }
     const provenance = config.provenance ?? {};
     this.provenance = {
       header: provenance.header !== false,
       standingConvention: provenance.standingConvention !== false,
     };
-    const threadConfig = config.threads ?? {};
-    this.threads = {
-      inject: threadConfig.inject !== false,
-      pin: threadConfig.pin !== false,
-      pointersOnly: threadConfig.pointersOnly === true,
-    };
-    /** 回合闸：每轮最多催几次补标（防无限循环）。 */
-    this.turnSteerCount = new Map();
-    /** 回合闸：每轮答错几次（用来在消息里写「你已经回答错误 N 次」）。 */
-    this.turnTagErrors = new Map();
-    /** 第一次打标教学：每个会话只出现一次。 */
-    this.tagLearnShown = new Set();
-    /** 回查闸：turn → { threadId, alias, invalid }，只在一轮内有效。 */
-    this.recheckPending = new Map();
-    /** 回合闸的安全阀状态：{ startedAt, lastHash, repeats }，防同一轮无限循环。 */
-    /** 回合闸去重：turn → 上次处理时间（engine 与 index 两边都会注册，防重复执行）。 */
+    const injection = config.injection ?? {};
+    this.injection = { enabled: injection.enabled !== false };
     /** Header for the next summarize() call, keyed by agent (concurrent sessions are independent). */
     this.headers = new WeakMap();
     /** Last measurement per agent, reused by oldestRange(). */
@@ -318,8 +240,6 @@ export class ContinuityEngine extends BaseEngine {
     /** Resolved model metadata, cached per provider/model. */
     this.modelInfo = new Map();
     this.warned = new Set();
-    /** One-shot thread gist text for the next summarize(), keyed by agent. */
-    this.threadGist = new WeakMap();
     /** Unified fold: same transaction stages turns, then commits index/context. */
     this.unifiedFold = resolveUnifiedFoldConfig(config.unifiedFold, { home: config.unifiedFold?.home ?? continuityHome() });
     this.unifiedBatches = new WeakMap();
@@ -355,21 +275,14 @@ export class ContinuityEngine extends BaseEngine {
           maxTokens: settings.maxTokens ?? 4096,
         });
     }
-    /** Last turn whose active/rules line was injected, keyed by agent. */
-    this.threadInjectTurn = new WeakMap();
+    /** Last turn whose context carrier was injected, keyed by agent. */
+    this.contextInjectTurn = new WeakMap();
     /** Last skill set injected into a turn, keyed by agent. */
     this.skillInjectKey = new WeakMap();
     /** seq of the message that carried the skill body, so we can tell if it survived compaction. */
     this.skillMsgSeq = new WeakMap();
     /** seq of the message that carried the full rules text. */
     this.rulesMsgSeq = new WeakMap();
-    /** seq + content hash of the active history-map carrier. */
-    this.historyMapSeq = new WeakMap();
-    this.historyMapKey = new WeakMap();
-    /** Per-agent cache of compaction/summary events, advanced by seq. */
-    this.historySummaryCache = new WeakMap();
-    /** Per-session hash of the last bootstrap append, to survive repeated pre-steps. */
-    this.historyBootstrap = new Map();
     /** Hash of the rules text last injected, so edits force a fresh full copy. */
     this.rulesSignature = new WeakMap();
     /** habits.md shares the same carrier as rules; separate hashes for change detection. */
@@ -377,33 +290,14 @@ export class ContinuityEngine extends BaseEngine {
     this.habitsSignature = new WeakMap();
     /** Last header signature + seq, so unchanged turns reuse the message already in surface. */
     this.headerState = new WeakMap();
-    /** Same segment's [存?] prompt is emitted once. */
-    this.saveAsked = new WeakMap();
     /** Rules-size warning is emitted once per size signature. */
     this.rulesSizeShown = new WeakMap();
-    /** 学习候选：工具回执里的重复错误签名 → {count, firstSeq, lastSeq}。 */
-    this.learning = new Map();
-    this.learningCursor = 0;
-    this.learningShown = new Set();
-    this.learningInit = false;
     /** 分叉闸：工具回执指纹 / 连续无新信息轮数 / 上次提醒值。 */
     this.infoHashes = new Set();
     this.infoCursor = 0;
     this.infoInit = false;
     this.stallTurns = 0;
     this.stallShownAt = 0;
-    /** 回查状态持久化在 recheck-state.json，不再放在实例 Map 里。 */
-    /** 存提醒：{ [threadId]: { toSeq, turns } } */
-    this.segIdle = new Map();
-    /** 回正测试：{ [threadId]: { turns, asked } } */
-    this.rebuildTurns = new Map();
-    /** 归拢提议：已问过的键，避免重复提问。 */
-    this.groupShown = new Set();
-    /** Bridge the preset-root thread tool to this isolated compaction service. */
-    setThreadsBackend({
-      prepareSave: (agent, args) => this.prepareSave(agent, args),
-      saveThread: (agent, args, signal) => this.saveThread(agent, args, signal),
-    });
 
     if (this.provenance.standingConvention) this.mountConvention();
 
@@ -425,11 +319,6 @@ export class ContinuityEngine extends BaseEngine {
         pairing: compactionImport.source,
         standingConvention: this.provenance.standingConvention ? 'pending' : 'disabled',
       },
-    });
-
-    // 0.8.57: deterministic tag hygiene. Startup is best-effort; save is strict.
-    void runMaintenance({ mode: 'startup' }).catch((error) => {
-      try { this.logger?.warn?.(`[dsh-continuity] tag maintenance failed: ${error?.message ?? error}`); } catch { /* ignore */ }
     });
   }
 
@@ -625,11 +514,8 @@ export class ContinuityEngine extends BaseEngine {
 
     let picked;
     try {
-      const mapSeqs = this.historyMapMode() === 'auto'
-        ? new Set(this.findHistoryMapCarriers(session))
-        : new Set();
-      let firstIdx = systemHead ? 1 : 0;
-      while (firstIdx < nodes.length && mapSeqs.has(nodes[firstIdx])) firstIdx += 1;
+      const firstIdx = systemHead ? 1 : 0;
+      if (firstIdx >= nodes.length) return null;
       if (firstIdx >= nodes.length) return null;
       const workNodes = nodes.slice(firstIdx);
       const workPriced = priced.slice(firstIdx);
@@ -953,540 +839,12 @@ export class ContinuityEngine extends BaseEngine {
   }
 
   /**
-   * Validate and price a save without appending anything. The tool returns a
-   * pending receipt; the next pre-step commits the gist, after the tool result
-   * is in the surface, so the current call/result pair is never split.
-   */
-  async prepareSave(agent, args = {}) {
-    const session = agent?.session;
-    if (session === undefined || session === null) throw new Error('continuity.save: no session');
-    // 0.8.57: a save must not fold a dirty tag library.
-    const maintenance = await runMaintenance({ mode: 'save' });
-    if (!maintenance.healthy) {
-      throw new Error(`continuity.save: 标签库自动修复未通过（${maintenance.problems.join(', ')}）`);
-    }
-    const label = String(args.label ?? '').trim();
-    const why = String(args.why ?? '').trim();
-    const next = String(args.next ?? '').trim();
-    if (label.length === 0 || why.length === 0 || next.length === 0) {
-      throw new Error('continuity.save: label, why, and next are required');
-    }
-    const requestedThreadId = typeof args.threadId === 'string' ? args.threadId.trim() : '';
-    const requestedAlias = typeof args.alias === 'string' && args.alias.trim().length > 0
-      ? args.alias.trim()
-      : undefined;
-    const relabel = args.relabel === true;
-    let sessionState = { threads: [], activeId: null };
-    try {
-      sessionState = await getSession(session.id);
-    } catch {
-      sessionState = { threads: [], activeId: null };
-    }
-    let existing = null;
-    if (requestedThreadId.length > 0) {
-      existing = sessionState.threads.find((entry) => entry.id === requestedThreadId) ?? null;
-      if (existing === null) {
-        throw new Error(`continuity.save: unknown threadId ${requestedThreadId}`);
-      }
-    }
-    let tagsState = null;
-    try {
-      const read = await readTags();
-      if (read.corrupt || read.missing) {
-        this.warnOnce('tags-read', `dsh-continuity: tags.json ${read.corrupt ? 'corrupt' : 'missing'}; using T0`);
-      }
-      tagsState = read.state;
-    } catch (error) {
-      this.warnOnce('tags-read', `dsh-continuity: tags read failed: ${error?.message ?? error}`);
-    }
-    const explicitRange = args.fromSeq !== undefined && args.fromSeq !== null
-      && args.toSeq !== undefined && args.toSeq !== null;
-    const pairing = {
-      before: (value, seq) => toolPairingBalancedBefore(value, seq),
-      after: (value, seq) => toolPairingBalancedAfter(value, seq),
-    };
-    let selected = selectSaveRange({
-      session,
-      fromSeq: args.fromSeq,
-      toSeq: args.toSeq,
-      pairing,
-    });
-    if (!explicitRange && tagsState !== null) {
-      const blockStart = dominanceStartSeq(tagsState, selected.endSeq, { islandMax: 5 });
-      if (blockStart !== null && Number(blockStart) > Number(selected.startSeq)) {
-        selected = selectSaveRange({
-          session,
-          fromSeq: args.fromSeq,
-          toSeq: args.toSeq,
-          pairing,
-          minStartSeq: blockStart,
-        });
-        this.warnOnce('save-t-clamp', `dsh-continuity: save clamped to T dominance block seq ${blockStart}`);
-      }
-    }
-
-    const currentTagId = tagsState === null ? TAG_ZERO : resolveTag(tagsState, selected.endSeq);
-    const currentTagEntry = tagsState?.tags?.[currentTagId];
-    const currentIsT0 = currentTagId === TAG_ZERO;
-    if (requestedThreadId.length === 0 && !currentIsT0) {
-      // 依次匹配：标签 id → 线头 id → 线头 alias → 线头 label → 当前活跃线。
-      const keys = [currentTagId, requestedThreadId, String(args.label ?? '')]
-        .map((x) => String(x ?? '').trim())
-        .filter((x) => x.length > 0);
-      let bound = sessionState.threads.find((entry) => keys.includes(String(entry.id))
-        || keys.includes(String(entry.alias ?? ''))
-        || keys.includes(String(entry.label ?? '')));
-      if (bound === undefined && sessionState.activeId !== null && sessionState.activeId !== undefined) {
-        bound = sessionState.threads.find((entry) => String(entry.id) === String(sessionState.activeId));
-      }
-      if (bound !== undefined) existing = bound;
-    }
-    // span 未打标（T0）时，显式 label 仍应能绑到已有线头（按 label / alias 匹配）。
-    if (existing === null || existing === undefined) existing = null;
-    if (existing === null && requestedThreadId.length === 0 && String(args.label ?? '').trim().length > 0) {
-      const wanted = String(args.label).trim();
-      const bound = sessionState.threads.find((entry) => String(entry.id) === wanted
-        || String(entry.alias ?? '') === wanted
-        || String(entry.label ?? '') === wanted);
-      if (bound !== undefined) existing = bound;
-    }
-    let newAlias = requestedAlias;
-    if (newAlias === undefined && !currentIsT0) {
-      if (typeof currentTagEntry?.alias === 'string' && currentTagEntry.alias.length > 0) {
-        newAlias = currentTagEntry.alias;
-      } else if (currentTagId.length <= 16) {
-        newAlias = currentTagId;
-      } else if (typeof currentTagEntry?.label === 'string' && currentTagEntry.label.length > 0) {
-        newAlias = currentTagEntry.label.slice(0, 16);
-      } else {
-        newAlias = currentTagId.slice(0, 16);
-      }
-    }
-    const newActive = !currentIsT0;
-
-    let measurement;
-    try {
-      measurement = this.ctx.tokenMeter.measure(session);
-    } catch {
-      measurement = { nodes: [] };
-    }
-    const priced = new Map();
-    for (const node of measurement.nodes ?? []) priced.set(Number(node.seq), Number(node.heuristicTokens ?? node.tokens ?? 0));
-    let tokens = 0;
-    for (const seq of selected.shadowedSeqs) tokens += priced.get(Number(seq)) ?? 0;
-
-    const startEvent = session.eventAt(selected.startSeq);
-    const endEvent = session.eventAt(selected.endSeq);
-    const spanStart = isoOf(startEvent?.time) ?? new Date().toISOString();
-    const spanEnd = isoOf(endEvent?.time) ?? spanStart;
-    const minutes = minutesBetween(Date.parse(spanStart), Date.parse(spanEnd));
-    const now = new Date().toISOString();
-    const archiveRef = `log:${session.id}#seq=${selected.startSeq}-${selected.endSeq}`;
-    const residue = typeof args.residue === 'string' && args.residue.trim().length > 0
-      ? args.residue.trim().slice(0, RESIDUE_MAX_CHARS)
-      : undefined;
-    if (typeof args.residue === 'string' && args.residue.trim().length > RESIDUE_MAX_CHARS) {
-      this.warnOnce('thread-residue', 'dsh-continuity: thread residue truncated');
-    }
-
-    let threadsForTags = sessionState.threads;
-    if (!Array.isArray(threadsForTags)) threadsForTags = [];
-    const tCoverage = tagsState === null
-      ? TAG_ZERO
-      : tagCoverageForRange(tagsState, selected.startSeq, selected.endSeq, { threads: threadsForTags }).label;
-    const segment = {
-      fromSeq: selected.startSeq,
-      toSeq: selected.endSeq,
-      seqs: [...selected.shadowedSeqs],
-      count: selected.count,
-      spanStart,
-      spanEnd,
-      minutes,
-      tokens,
-      why,
-      next,
-      ...(residue === undefined ? {} : { residue }),
-      at: now,
-      archiveRef,
-      tCoverage,
-    };
-    const mode = existing === null ? 'new' : 'append';
-    const thread = existing === null
-      ? normalizeThread({
-        id: `t-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`,
-        label,
-        ...(newAlias === undefined ? {} : { alias: newAlias }),
-        segments: [segment],
-        sessionId: String(session.id),
-        active: newActive,
-        createdAt: now,
-        updatedAt: now,
-      })
-      : normalizeThread({
-        ...existing,
-        ...(relabel ? { label } : {}),
-        ...(requestedAlias === undefined ? {} : { alias: requestedAlias }),
-        segments: [...existing.segments, segment],
-        active: true,
-        updatedAt: now,
-      });
-    return {
-      mode,
-      thread,
-      segment: thread.segments[thread.segments.length - 1],
-      segmentIndex: thread.segments.length,
-      threadId: thread.id,
-      args: { label, why, next, residue, threadId: requestedThreadId || undefined, alias: requestedAlias, relabel },
-      adjusted: selected.adjusted,
-    };
-  }
-
-  /**
-   * 严格解析 TAG 里的标签（2026-10-30 用户定的闸）：
-   *
-   *   T6 且 T6 存在              → accept（kind: alias/id）
-   *   中文词且表里没有            → new（建号、命名、关联、放行）
-   *   中文词但表里已有同一个名字   → reject:label —— 说明没看表，写别名去
-   *   T6 但 T6 不存在             → reject:alias —— 说明没看表
-   *
-   * **引号 = 这个词本身，不是编号**（用户 2026-10-30 补的逃生口）：
-   *   TAG: "T6"  → 只按“标签名”查表；没有同名标签就建一个名为 T6 的标签；
-   *                 若表里已有名为 T6 的标签（比如它是 T201）→ 退回，让他写 T201。
-   *   这样“这一轮讨论的就是 T6 这个编号”不会被当成填错。
-   *
-   * 为什么“写名字撞上已有标签”也要退：撞上只能靠猜，猜中不等于看过表；
-   * 闸必须自己查表，不能依赖实例自报。
-   */
-  resolveTagToken(token, { allowCreate = true } = {}) {
-    const home = join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity');
-    const file = join(home, 'tags.json');
-    let doc = { tags: {} };
-    try { doc = JSON.parse(readFileSync(file, 'utf8')); } catch { doc = { tags: {} }; }
-    let key = String(token ?? '').trim();
-    let quoted = false;
-    const wrap = /^["“「'‘](.*)["”」'’]$/.exec(key);
-    if (wrap !== null) { quoted = true; key = wrap[1].trim(); }
-    const known = Object.values(doc.tags ?? {}).map((entry) => String(entry?.alias ?? '')).filter((alias) => alias.length > 0);
-    if (key.length === 0) return { kind: 'invalid', id: null, known, quoted };
-    const labelHit = Object.entries(doc.tags ?? {}).find(([, entry]) => entry?.lifecycle !== 'archived' && String(entry?.label ?? '').trim() === key);
-    if (quoted) {
-      // 引号 = 这段文字本身，不是指针。所以**不查别名**：
-      // 哪怕 "T14" 正好是别名 T14，引号里也只能解释成“名为 T14 的标签”。
-      // 唯一的退回：表里已经有**同名标签**（比如 T6 这个名字已经属于 T201）——那才写它的别名。
-      if (labelHit !== undefined) {
-        const canonical = canonicalTagId(doc, String(labelHit[0]));
-        return { kind: 'label', id: null, alias: String(labelHit[1]?.alias ?? ''), labelId: canonical ?? String(labelHit[0]), known, quoted };
-      }
-      if (key.length > 30) return { kind: 'invalid', id: null, known, quoted };
-      if (!allowCreate) return { kind: 'new-pending', id: null, token: key, known, quoted };
-      return this.createTag(key, doc, file, known, quoted);
-    }
-    for (const [id, entry] of Object.entries(doc.tags ?? {})) {
-      if (id === key) {
-        const canonical = canonicalTagId(doc, id);
-        if (canonical === null) return { kind: 'invalid', id: null, known, quoted };
-        return { kind: 'id', id: canonical, known, quoted };
-      }
-      if (String(entry?.alias ?? '').toLowerCase() === key.toLowerCase()) {
-        const canonical = canonicalTagId(doc, id);
-        if (canonical === null) return { kind: 'invalid', id: null, known, quoted };
-        return { kind: 'alias', id: canonical, alias: String(entry?.alias ?? ''), known, quoted };
-      }
-    }
-    if (labelHit !== undefined) return { kind: 'label', id: null, alias: String(labelHit[1]?.alias ?? ''), labelId: String(labelHit[0]), known, quoted };
-    if (/^T\d+$/i.test(key)) return { kind: 'alias-missing', id: null, known, quoted };
-    if (key.length < 2 || key.length > 30) return { kind: 'invalid', id: null, known, quoted };
-    if (!allowCreate) return { kind: 'new-pending', id: null, token: key, known, quoted };
-    return this.createTag(key, doc, file, known, quoted);
-  }
-
-  /** One id mapping for every declaration path; label hits use labelId, not id. */
-  tagIdOf(resolved) {
-    if (resolved === null || typeof resolved !== 'object') return null;
-    if (resolved.kind === 'label') return resolved.labelId ?? null;
-    if (resolved.kind === 'alias' || resolved.kind === 'id' || resolved.kind === 'new') {
-      return resolved.id ?? null;
-    }
-    return null;
-  }
-
-  /** 新词与已有 label 编辑距离 ≤1 → 返回那个标签；不建新号。 */
-  findNearTagLabel(word) {
-    const home = join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity');
-    let doc = { tags: {} };
-    try { doc = JSON.parse(readFileSync(join(home, 'tags.json'), 'utf8')); } catch { doc = { tags: {} }; }
-    const labels = Object.entries(doc.tags ?? {}).map(([id, entry]) => ({
-      id,
-      alias: String(entry?.alias ?? ''),
-      label: String(entry?.label ?? ''),
-    })).filter((item) => item.label.length > 0 && item.alias.length > 0);
-    return findNearLabel(labels, word);
-  }
-
-  /** 建一个新标签（label = key），返回 {kind:'new'}。 */
-  createTag(key, doc, file, known, quoted = false) {
-    const used = Object.values(doc.tags ?? {}).map((entry) => Number(String(entry?.alias ?? '').replace(/^T/, '')) || 0);
-    const next = Math.max(0, ...used) + 1;
-    const id = 't-v2-t' + next;
-    doc.tags = doc.tags ?? {};
-    doc.tags[id] = { label: key, alias: 'T' + next, keywords: [key], lifecycle: 'provisional', useCount: 0 };
-    doc.updatedAt = new Date().toISOString();
-    writeFileSync(file, JSON.stringify(doc, null, 2), 'utf8');
-    return { kind: 'new', id, alias: 'T' + next, known, quoted };
-  }
-
-  /**
-   * 回合闸（2026-10-30）：一轮要关闭时，如果这一轮还没有归属，就把本轮续上，要求先写 TAG。
-   * 宿主契约：'agent/turn-stopping' 在轮次关闭前运行，监听者 steer 可让它保持打开。
-   * 为什么不是锁 save：挡存只会让实例最后存不下、消失；该挡的是“没标就收尾”这个动作。
-   */
-  async saveThread(agent, args = {}, signal, prepared = null) {
-    const session = agent?.session;
-    if (session === undefined || session === null) throw new Error('continuity.save: no session');
-    const plan = prepared ?? await this.prepareSave(agent, args);
-    const draft = plan?.thread === undefined || plan?.thread === null ? null : normalizeThread(plan.thread);
-    if (draft === null) throw new Error('continuity.save: no thread range was prepared');
-    const mode = plan.mode === 'append' ? 'append' : 'new';
-    const segment = plan.segment ?? draft.segments[draft.segments.length - 1];
-    if (mode === 'append') {
-      const currentState = await getSession(session.id);
-      if (!currentState.threads.some((entry) => entry.id === draft.id)) {
-        throw new Error(`continuity.save: unknown threadId ${draft.id}`);
-      }
-    }
-    try { this.sweepLoadedCopies(agent); } catch { /* 清扫失败不阻断存段 */ }
-    const assetRows = await this.materializeRangeAssets(agent, segment.fromSeq, segment.toSeq);
-    const threadText = [threadGistText(draft), ...assetRows.map((row) => assetMarker(row))]
-      .filter((line) => line.length > 0)
-      .join('\n');
-    this.threadGist.set(agent, threadText);
-    let result;
-    try {
-      result = await this.compactRegion(segment.fromSeq, segment.toSeq, agent, signal);
-    } finally {
-      this.threadGist.delete(agent);
-    }
-    const segments = draft.segments.map((entry, index) => (index === draft.segments.length - 1
-      ? {
-        ...entry,
-        seqs: [...result.shadowedSeqs],
-        count: result.shadowedSeqs.length,
-        tokens: result.shadowedTokenCount,
-        gistSeq: result.summarySeq,
-        compactionId: result.compactionId,
-      }
-      : entry));
-    const thread = normalizeThread({
-      ...draft,
-      segments,
-      gistSeq: result.summarySeq,
-      compactionId: result.compactionId,
-      active: mode === 'append',
-      updatedAt: new Date().toISOString(),
-    });
-
-    // No post-replacement compaction/prune here: the summary event already
-    // carries shadowedTokenCount, and a prune after the replacement names a
-    // span that is no longer current surface. That exact event corrupted the
-    // live session (v4: "shadowedSeqs do not name an exact current surface
-    // span"). A4 prunes remain before their replacements.
-
-    await updateSession(session.id, (current) => {
-      if (mode === 'append') {
-        current.threads = current.threads.map((entry) => (entry.id === thread.id
-          ? thread
-          : { ...entry, active: false }));
-        current.activeId = thread.id;
-      } else {
-        for (const entry of current.threads) entry.active = false;
-        current.threads.push(thread);
-        current.activeId = thread.active === false ? null : thread.id;
-      }
-      current.pending = null;
-      return current;
-    });
-    await this.recordFolded(agent, result);
-    try {
-      const tagsRead = await readTags();
-      await this.writeTagsMarkdown(tagsRead.state, agent);
-    } catch (error) {
-      this.warnOnce('tags-md', `dsh-continuity: tags.md write failed: ${error?.message ?? error}`);
-    }
-    return {
-      ok: true,
-      mode,
-      id: thread.id,
-      segment: thread.segments.length,
-      segments: thread.segments.length,
-      span: `${thread.spanStart} → ${thread.spanEnd}`,
-      tokens: result.shadowedTokenCount,
-      gistSeq: result.summarySeq,
-      seqStart: segment.fromSeq,
-      seqEnd: segment.toSeq,
-      count: result.shadowedSeqs.length,
-      active: thread.active !== false,
-    };
-  }
-
-  /** Consume a save/load queued by the tool, before the next model step. */
-  /** load 出来的副本 seq，记录在 sidecar，折叠前清掉，避免摘要里出现两份同样内容。 */
-  noteLoadedCopy(agent, seq) {
-    if (!Number.isInteger(seq)) return;
-    try {
-      const key = agent?.session?.id ?? 'unknown';
-      const file = join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity', 'loaded-copies.json');
-      let doc = {};
-      try { doc = JSON.parse(readFileSync(file, 'utf8')); } catch { doc = {}; }
-      const list = Array.isArray(doc[key]) ? doc[key] : [];
-      list.push(seq);
-      doc[key] = [...new Set(list)].slice(-200);
-      writeFileSync(file, JSON.stringify(doc, null, 2), 'utf8');
-    } catch (error) {
-      try {
-        appendFileSync(join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity', 'errors.log'), new Date().toISOString() + ' noteLoadedCopy: ' + (error?.message ?? error) + '\n', 'utf8');
-      } catch { /* 日志也失败就算了 */ }
-    }
-  }
-
-  /**
-   * 把仍留在 surface 里的 load 副本替换成一行标记（约 10 token），
-   * 这样后续 save/高线折叠不会把副本内容再汇总一遍。
-   */
-  sweepLoadedCopies(agent) {
-    const session = agent?.session;
-    if (session === undefined || session === null) return 0;
-    const key = session.id ?? 'unknown';
-    const file = join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity', 'loaded-copies.json');
-    let doc = {};
-    try { doc = JSON.parse(readFileSync(file, 'utf8')); } catch { return 0; }
-    const list = Array.isArray(doc[key]) ? doc[key] : [];
-    if (list.length === 0) return 0;
-    const surface = new Set(session.surface?.nodes ?? []);
-    let swept = 0;
-    const remaining = [];
-    for (const seq of list) {
-      if (!surface.has(seq)) continue;
-      try {
-        session.append('user/message', contextMessage('[放·副本已清理：原文仍在存档，需要时用 load 重新取]'), {
-          surfaceOp: { op: 'replace', startSeq: seq, endSeq: seq },
-          sourceEventSeqs: [seq],
-        });
-        swept += 1;
-      } catch (error) {
-        remaining.push(seq);
-        try {
-          appendFileSync(join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity', 'errors.log'), new Date().toISOString() + ' sweepCopy[' + seq + ']: ' + (error?.message ?? error) + '\n', 'utf8');
-        } catch { /* ignore */ }
-      }
-    }
-    try {
-      doc[key] = remaining;
-      writeFileSync(file, JSON.stringify(doc, null, 2), 'utf8');
-    } catch { /* ignore */ }
-    return swept;
-  }
-
-  async processPendingThread(agent, signal) {
-    const session = agent?.session;
-    if (session === undefined) return;
-    let state;
-    try {
-      state = await getSession(session.id);
-    } catch (error) {
-      recordError(error?.message ?? String(error), 'thread-pending-read');
-      return;
-    }
-    const pending = state.pending;
-    if (pending === null || pending === undefined) return;
-    if (pending.kind === 'save') {
-      // 机械分段：一次 save 可能按标签切出多段（pending.items），逐段提交，任何一段失败都不影响其它段。
-      const items = Array.isArray(pending.items)
-        ? pending.items
-        : [{ mode: pending.mode, args: pending.args, prepared: pending.prepared, thread: pending.thread }];
-      let failed = 0;
-      try {
-        for (const item of items) {
-          const preparedSave = item.prepared ?? {
-            mode: item.mode === 'append' ? 'append' : 'new',
-            thread: item.thread,
-          };
-          try {
-            await this.saveThread(agent, item.args ?? pending.args ?? {}, signal, preparedSave);
-          } catch (error) {
-            failed += 1;
-            recordError(error?.message ?? String(error), 'thread-save-commit');
-          }
-        }
-      } finally {
-        try {
-          await updateSession(session.id, (current) => {
-            current.pending = null;
-            return current;
-          });
-        } catch { /* best effort */ }
-      }
-      if (failed > 0) recordError(`thread-save-commit: ${failed}/${items.length} 段提交失败`, 'thread-save-commit-summary');
-      return;
-    }
-    if (pending.kind === 'load') {
-      try {
-        const event = session.append('user/message', contextMessage(String(pending.text ?? '')), { surfaceOp: 'append' });
-        this.noteLoadedCopy(agent, event.seq);
-        const threadLoad = pending.mode === undefined || pending.mode === 'thread';
-        await updateSession(session.id, (current) => {
-          if (threadLoad) {
-            current.threads = current.threads.map((entry) => ({
-              ...entry,
-              active: entry.id === pending.id,
-              ...(entry.id === pending.id
-                ? {
-                  loadSeq: event.seq,
-                  loadAt: Date.now(),
-                  injected: Number(pending.injected ?? 0),
-                  loadTokens: Number(pending.tokens ?? 0),
-                }
-                : {}),
-            }));
-            current.activeId = pending.id;
-          }
-          current.pending = null;
-          return current;
-        });
-      } catch (error) {
-        recordError(error?.message ?? String(error), 'thread-load-commit');
-        try {
-          await updateSession(session.id, (current) => {
-            current.pending = null;
-            return current;
-          });
-        } catch { /* best effort */ }
-      }
-    }
-  }
-
-  /**
-   * Per-turn active/rules line. Appended as a developer message after the
-   * existing surface, never into the system/tool prefix; skipped after the
-   * first pre-step of a turn. Rules are read from the user-owned file each turn.
-   */
-  /**
    * 读出 surface 上最新一条“真正来自用户”的消息文本。
    * 跳过我们自己的 runtime-context 注入（source.kind === 'runtime-context'）与已知前缀行。
    * 读不到就返回空串——调用方只少一行提示，不改变任何行为。
    */
   latestUserTurn(session) {
     return latestUserTurnFromSession(session);
-  }
-
-  /** 扫本轮新增的工具回执，记录重复错误签名（只记，不判断）。 */
-  scanLearning(session) {
-    this.learningCursor = scanResults(this.learning, {
-      nodes: session?.surface?.nodes,
-      eventAt: (seq) => session.eventAt(seq),
-      cursor: this.learningCursor,
-      init: this.learningInit,
-    });
-    this.learningInit = true;
   }
 
   /** 分叉闸：统计“本轮工具回执有没有新内容”。全见过的原文 = 没有新信息。 */
@@ -1526,431 +884,53 @@ export class ContinuityEngine extends BaseEngine {
     }
     return this.stallTurns;
   }
-
-  historySummaryEvents(agent, session) {
-    const currentSeq = Number.isInteger(Number(session?.seq)) ? Number(session.seq) : null;
-    const cached = this.historySummaryCache.get(agent);
-    if (cached && currentSeq !== null && cached.at === currentSeq) return cached.events;
-    if (cached && currentSeq !== null && cached.at !== null && currentSeq > cached.at) {
-      const events = [...cached.events];
-      for (let seq = cached.at + 1; seq <= currentSeq; seq += 1) {
-        const event = session.eventAt?.(seq);
-        if (event?.type === 'compaction/summary') events.push(event);
-      }
-      this.historySummaryCache.set(agent, { at: currentSeq, events });
-      return events;
-    }
-    const events = (typeof session.snapshotEvents === 'function' ? session.snapshotEvents() : [])
-      .filter((event) => event?.type === 'compaction/summary');
-    this.historySummaryCache.set(agent, { at: currentSeq, events });
-    return events;
-  }
-
-  historyMapMode() {
-    const valid = (value) => ['auto', 'observe', 'off'].includes(value);
-    const env = String(process.env.DSH_CONTINUITY_HISTORY_MAP ?? '').trim().toLowerCase();
-    if (valid(env)) return env;
-    try {
-      const file = join(continuityHome(), 'history-map-mode');
-      if (existsSync(file)) {
-        const value = readFileSync(file, 'utf8').trim().toLowerCase();
-        if (valid(value)) return value;
-      }
-    } catch { /* fall through to off */ }
-    return 'off';
-  }
-
-  findHistoryMapCarriers(session) {
-    const nodes = session?.surface?.nodes;
-    if (!Array.isArray(nodes)) return [];
-    const out = [];
-    for (const seq of nodes) {
-      const event = session.eventAt?.(seq);
-      if (eventText(event).trimStart().startsWith('[continuity:history-map]')) out.push(seq);
-    }
-    return out;
-  }
-
-  recordBootstrapRange(session, range, carrierSeq) {
-    try {
-      const dir = join(continuityHome(), 'sessions', String(session.id), 'summaries');
-      const file = join(dir, 'bootstrap-ranges.json');
-      let current = { version: 1, ranges: [] };
-      if (existsSync(file)) {
-        try {
-          const parsed = JSON.parse(readFileSync(file, 'utf8'));
-          if (Array.isArray(parsed?.ranges)) current = { version: 1, ranges: parsed.ranges };
-        } catch { /* replace malformed sidecar */ }
-      }
-      const fromSeq = Math.min(Number(range.start), Number(range.end));
-      const toSeq = Math.max(Number(range.start), Number(range.end));
-      const next = current.ranges.filter((item) => !(
-        Number(item?.fromSeq) === fromSeq
-        && Number(item?.toSeq) === toSeq
-        && Number(item?.carrierSeq) === Number(carrierSeq)
-      ));
-      next.push({
-        fromSeq,
-        toSeq,
-        tokens: Number(range.tokens ?? 0),
-        carrierSeq: Number(carrierSeq) || null,
-        at: new Date().toISOString(),
-      });
-      writeFileSync(file, JSON.stringify({ version: 1, ranges: next }, null, 2), 'utf8');
-    } catch { /* sidecar is advisory; never block injection */ }
-  }
-
   /**
-   * First-injection path for a pre-step, independent of compression pressure.
-   * No carrier + an archive index is the only case that writes.
+   * Per-step context carrier. Appended as a runtime-context user message after
+   * the existing surface, never into the system/tool prefix; at most once per
+   * turn. It carries the rules.md and habits.md summaries, their full text on
+   * the first turn / after an edit / after the carrier was folded, and the
+   * bodies of the skills the last user message selects. Rules are read from the
+   * user-owned files every turn.
    */
-  async ensureHistoryMap(agent) {
-    const session = agent?.session;
-    if (session === undefined || session === null) return;
-    const probe = {
-      at: new Date().toISOString(),
-      sessionId: String(session.id ?? ''),
-      mode: this.historyMapMode(),
-      nodeCount: null,
-      frontSeq: null,
-      frontIsCarrier: null,
-      frontNodeType: null,
-      frontSourceKind: null,
-      nativeSummaryChars: null,
-      nativeIsFront: null,
-      mapPath: null,
-      mapPathExists: null,
-      indexRecords: null,
-      builtChars: null,
-      range: null,
-      reason: null,
-      error: null,
-    };
-    const finish = (reason, extra = {}) => {
-      probe.reason = reason;
-      Object.assign(probe, extra);
-      try {
-        writeFileSync(
-          join(continuityHome(), 'sessions', String(session.id), 'history-map-probe.json'),
-          JSON.stringify(probe, null, 2),
-          'utf8',
-        );
-      } catch { /* probe is diagnostic only */ }
-    };
-    if (this.threads?.inject === false) {
-      finish('returned-inject-disabled');
-      return;
-    }
-    const nodes = session.surface?.nodes ?? [];
-    probe.nodeCount = nodes.length;
-    if (nodes.length === 0) {
-      finish('returned-no-nodes');
-      return;
-    }
-    const head = session.eventAt?.(nodes[0]);
-    if (!hasProtectedSystemHead(session)) {
-      finish('returned-protected-head-not-ready');
-      return;
-    }
-    const firstHistoryIdx = head?.type === 'system/message' ? 1 : 0;
-    const carriers = this.findHistoryMapCarriers(session);
-    const front = nodes[firstHistoryIdx] ?? null;
-    const frontEvent = front === null ? null : session.eventAt?.(front);
-    const frontSource = frontEvent?.data?.source ?? frontEvent?.data?.message?.source ?? null;
-    probe.frontSeq = front;
-    probe.frontIsCarrier = front !== null && carriers.includes(front);
-    probe.frontNodeType = frontEvent?.type ?? null;
-    probe.frontSourceKind = typeof frontSource?.kind === 'string' ? frontSource.kind : null;
-    probe.nativeIsFront = probe.frontSourceKind === 'compact-checkpoint';
-    probe.nativeSummaryChars = probe.nativeIsFront ? eventText(frontEvent).trim().length : null;
-    if (probe.mode === 'off') {
-      finish('off');
-      return;
-    }
-    if (probe.mode === 'observe') {
-      finish(probe.nativeIsFront ? 'observe-native-front' : 'observe-no-action');
-      return;
-    }
-    if (probe.nativeIsFront) {
-      finish('returned-native-front');
-      return;
-    }
-    const stub = (seq) => {
-      try {
-        session.append('user/message', contextMessage('[continuity:map-stub] (superseded)'), {
-          surfaceOp: { op: 'replace', startSeq: seq, endSeq: seq },
-          sourceEventSeqs: [seq],
-        });
-      } catch { /* best effort */ }
-    };
-    try {
-      const mapPath = summaryIndexPath(join(continuityHome(), 'sessions', String(session.id)));
-      probe.mapPath = mapPath;
-      probe.mapPathExists = existsSync(mapPath);
-      if (!probe.mapPathExists) {
-        finish('returned-no-index');
-        return;
-      }
-      const summaryIndex = readSummaryIndex(mapPath);
-      probe.indexRecords = Array.isArray(summaryIndex.records) ? summaryIndex.records.length : null;
-      const mapEvents = this.historySummaryEvents(agent, session);
-      const built = buildHistoryMap({ index: summaryIndex, events: mapEvents, maxTokens: 4000 });
-      probe.builtChars = built.chars;
-      if (front !== null && carriers.includes(front)) {
-        if (this.historyMapKey.get(agent) !== built.hash) {
-          const event = session.append('user/message', contextMessage(built.text), {
-            surfaceOp: { op: 'replace', startSeq: front, endSeq: front },
-            sourceEventSeqs: [front],
-          });
-          const seq = event?.seq ?? [...(session.surface?.nodes ?? [])].at(-1);
-          if (seq !== undefined) {
-            this.historyMapSeq.set(agent, seq);
-            this.historyMapKey.set(agent, built.hash);
-            this.historyBootstrap.set(String(session.id), { hash: built.hash, seq });
-          }
-          finish('updated-front-carrier', { carrierSeq: seq ?? null });
-        } else {
-          finish('returned-front-carrier');
-        }
-        for (const extra of carriers) if (extra !== front) stub(extra);
-        return;
-      }
-      const sessionKey = String(session.id);
-      const prev = this.historyBootstrap.get(sessionKey);
-      if (prev && prev.hash === built.hash && carriers.includes(prev.seq)) {
-        finish('returned-dedup');
-        return;
-      }
-      let range = this.oldestRange(agent, 50_000, new Set());
-      let rangeFallback = false;
-      if (range === null && front !== null) {
-        range = { start: front, end: front, seqs: [front], count: 1, tokens: 0 };
-        rangeFallback = true;
-      }
-      probe.range = range === null ? null : { start: range.start, end: range.end, tokens: range.tokens, fallback: rangeFallback };
-      if (range === null) {
-        finish('returned-no-range');
-        return;
-      }
-      const startSeq = Number(range.start);
-      const endSeq = Number(range.end);
-      const sourceEventSeqs = Array.isArray(range.seqs) && range.seqs.length > 0
-        ? range.seqs
-        : nodes.filter((seq) => Number(seq) >= Math.min(startSeq, endSeq) && Number(seq) <= Math.max(startSeq, endSeq));
-      probe.startSeq = startSeq;
-      probe.endSeq = endSeq;
-      probe.seqCount = sourceEventSeqs.length;
-      probe.seqFirst = sourceEventSeqs[0] ?? null;
-      probe.seqLast = sourceEventSeqs.at(-1) ?? null;
-      const event = session.append('user/message', contextMessage(built.text), {
-        surfaceOp: { op: 'replace', startSeq, endSeq },
-        sourceEventSeqs,
-      });
-      const seq = event?.seq ?? [...(session.surface?.nodes ?? [])].at(-1);
-      if (seq !== undefined) {
-        this.historyMapSeq.set(agent, seq);
-        this.historyMapKey.set(agent, built.hash);
-        this.historyBootstrap.set(sessionKey, { hash: built.hash, seq });
-      }
-      for (const carrier of carriers) stub(carrier);
-      this.recordBootstrapRange(session, range, seq);
-      finish('ok', { carrierSeq: seq ?? null });
-    } catch (error) {
-      this.warnOnce('history-map', `dsh-continuity: history-map bootstrap failed: ${error?.message ?? error}`);
-      finish('error', { error: String(error?.message ?? error) });
-    }
-  }
-
-  async injectThreadContext(agent) {
+  async injectContext(agent) {
     const session = agent?.session;
     if (session === undefined) return;
     if (!hasProtectedSystemHead(session)) {
       logInjectDiag('protected-head-not-ready', { sessionId: session.id });
       return;
     }
-    // 一次性探针 2：注入时机还能看到什么（inbox / frozenMessages / surface 尾部）。
-    if (!this.probe2Written) {
-      this.probe2Written = true;
-      try {
-        const { writeFileSync } = await import('node:fs');
-        const { join } = await import('node:path');
-        const { continuityHome } = await import('./threads-store.mjs');
-        const dir = continuityHome();
-        const file = join(dir, 'probe2.json');
-        const file3 = join(dir, 'probe3.json');
-        if (!existsSync(file3)) {
-          // 只取键名与原始值，绝不整体序列化（可能有循环引用）。
-          const dump = (v) => {
-            if (v === null || v === undefined) return { type: String(v) };
-            if (Array.isArray(v)) return { type: 'array', length: v.length };
-            if (typeof v !== 'object') return { type: typeof v, value: String(v).slice(0, 120) };
-            const out = { type: 'object', keys: [] };
-            try {
-              for (const key of Object.keys(v)) {
-                const val = v[key];
-                out.keys.push({
-                  key,
-                  type: typeof val,
-                  prim: val === null || val === undefined || ['string', 'number', 'boolean'].includes(typeof val) ? String(val).slice(0, 80) : '',
-                });
-              }
-            } catch (error) {
-              out.error = String(error?.message ?? error);
-            }
-            return out;
-          };
-          try {
-            writeFileSync(file3, JSON.stringify({ at: new Date().toISOString(), inbox: dump(agent?.inbox), frozen: dump(agent?.frozenMessages) }, null, 2), 'utf8');
-          } catch { /* 探针失败不影响注入 */ }
-        }
-        if (!existsSync(file)) {
-          const session = agent?.session;
-          const nodes = session?.surface?.nodes ?? [];
-          const tail = [];
-          for (let i = Math.max(0, nodes.length - 8); i < nodes.length; i++) {
-            let ev; try { ev = session.eventAt(nodes[i]); } catch { continue; }
-            const msg = ev?.data?.message;
-            const text = Array.isArray(msg?.content) ? msg.content.map((x) => x?.text ?? '').join(' ') : '';
-            tail.push({ seq: nodes[i], type: ev?.type ?? '', kind: msg?.source?.kind ?? '', head: text.replace(/\s+/g, ' ').slice(0, 80) });
-          }
-          const inbox = agent?.inbox;
-          const frozen = agent?.frozenMessages;
-          const shape = {
-            at: new Date().toISOString(),
-            inbox: {
-              type: Array.isArray(inbox) ? 'array' : typeof inbox,
-              length: Array.isArray(inbox) ? inbox.length : null,
-              sample: Array.isArray(inbox) && inbox.length ? JSON.stringify(inbox[inbox.length - 1]).slice(0, 300) : null,
-            },
-            frozenMessages: {
-              type: Array.isArray(frozen) ? 'array' : typeof frozen,
-              length: Array.isArray(frozen) ? frozen.length : null,
-              sample: Array.isArray(frozen) && frozen.length ? JSON.stringify(frozen[frozen.length - 1]).slice(0, 300) : null,
-            },
-            lastUserishInFrozen: (() => {
-              if (!Array.isArray(frozen)) return null;
-              for (let i = frozen.length - 1; i >= 0; i--) {
-                const m = frozen[i];
-                if (m?.role !== 'user') continue;
-                const text = Array.isArray(m?.content) ? m.content.map((x) => x?.text ?? '').join(' ') : '';
-                if (text.trim()) return { index: i, keys: Object.keys(m), head: text.replace(/\s+/g, ' ').slice(0, 100) };
-              }
-              return null;
-            })(),
-            surfaceTail: tail,
-          };
-          writeFileSync(file, JSON.stringify(shape, null, 2), 'utf8');
-        }
-      } catch { /* 探针失败不影响注入 */ }
-    }
-    // 一次性探针：把 agent/session 上能看到的字段写盘，用于判断"插件能否读到本轮用户原文"。
-    if (!this.probeWritten) {
-      this.probeWritten = true;
-      try {
-        const { writeFileSync, mkdirSync } = await import('node:fs');
-        const { join } = await import('node:path');
-        const { continuityHome } = await import('./threads-store.mjs');
-        const dir = continuityHome();
-        if (existsSync(join(dir, 'probe.json'))) return;
-        const session = agent?.session;
-        const shape = {
-          at: new Date().toISOString(),
-          agentKeys: agent ? Object.keys(agent) : null,
-          sessionKeys: session ? Object.keys(session) : null,
-          surfaceKeys: session?.surface ? Object.keys(session.surface) : null,
-          sampleNode: (() => {
-            const nodes = session?.surface?.nodes;
-            if (!Array.isArray(nodes) || nodes.length === 0) return null;
-            const last = nodes[nodes.length - 1];
-            return { keys: Object.keys(last ?? {}), textSample: String(last?.text ?? last?.message?.content?.[0]?.text ?? '').slice(0, 120) };
-          })(),
-        };
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, 'probe.json'), JSON.stringify(shape, null, 2), 'utf8');
-      } catch { /* 探针失败不影响注入 */ }
-    }
     const turn = Number.isInteger(agent?.lastTurn) ? agent.lastTurn : latestTurnStartSeq(session);
     const key = turn === null ? 'no-turn' : String(turn);
-    if (this.threadInjectTurn.get(agent) === key) {
+    if (this.contextInjectTurn.get(agent) === key) {
       logInjectDiag('turn-dedupe', { sessionId: session.id, turn, key });
-      return;
-    }
-    let state;
-    try {
-      state = await getSession(session.id);
-    } catch (error) {
-      this.warnOnce('thread-state-read', `dsh-continuity: thread state read failed: ${error?.message ?? error}`);
-      logInjectDiag('state-read-failed', { sessionId: session.id, turn, key, error: String(error?.message ?? error) });
       return;
     }
     let rules = { text: '', missing: true };
     let rulesReadFailed = false;
     try {
-      rules = await readRules(agent.session.id);
+      rules = await readRules(session.id);
     } catch (error) {
       rulesReadFailed = true;
-      this.warnOnce('thread-rules-read', `dsh-continuity: rules read failed: ${error?.message ?? error}`);
-      logInjectDiag('carrier-read-failed', { sessionId: session.id, which: 'rules', error: String(error?.message ?? error) });
+      this.warnOnce('rules-read', `dsh-continuity: rules read failed: ${error?.message ?? error}`);
+      logInjectDiag('carrier-read-failed', { sessionId: session.id, turn, key, which: 'rules', error: String(error?.message ?? error) });
     }
     let habits = { text: '', missing: true };
     let habitsReadFailed = false;
     try {
-      habits = await readHabits(agent.session.id);
+      habits = await readHabits(session.id);
     } catch (error) {
       habitsReadFailed = true;
-      this.warnOnce('thread-habits-read', `dsh-continuity: habits read failed: ${error?.message ?? error}`);
-      logInjectDiag('carrier-read-failed', { sessionId: session.id, which: 'habits', error: String(error?.message ?? error) });
+      this.warnOnce('habits-read', `dsh-continuity: habits read failed: ${error?.message ?? error}`);
+      logInjectDiag('carrier-read-failed', { sessionId: session.id, turn, key, which: 'habits', error: String(error?.message ?? error) });
     }
     if (rulesReadFailed || habitsReadFailed) {
       // A failed read is not an empty file. Keep the existing carrier untouched
-      // and let the next normal turn retry once the file is readable again.
-      this.threadInjectTurn.set(agent, key);
+      // and let the next step retry once the file is readable again.
+      this.contextInjectTurn.set(agent, key);
       return;
     }
-    let tagsState = null;
-    try {
-      const read = await readTags();
-      if (read.corrupt || read.missing) {
-        this.warnOnce('tags-read', `dsh-continuity: tags.json ${read.corrupt ? 'corrupt' : 'missing'}; using T未定`);
-      }
-      tagsState = read.state;
-    } catch (error) {
-      this.warnOnce('tags-read', `dsh-continuity: tags read failed: ${error?.message ?? error}`);
-    }
-    const tagRowsRaw = tagsState === null
-      ? []
-      : tagsView(tagsState, { threads: state.threads, activeId: state.activeId }).tags;
-    // 身份以 threads.json 为准；tags 只提供归属与计数（0.4.13 合并读路径）。
-    const threadIdentity = new Map();
-    for (const th of state.threads ?? []) {
-      if (th?.id) threadIdentity.set(String(th.id), th);
-      if (th?.alias) threadIdentity.set(String(th.alias), th);
-    }
-    const tagRows = tagRowsRaw.map((row) => {
-      const th = threadIdentity.get(String(row.id))
-        ?? threadIdentity.get(String(row.alias ?? ''))
-        ?? threadIdentity.get(String(row.threadId ?? ''));
-      if (th === undefined) return row;
-      // 关键词以 tags.json 为主源；threads.json 只在 tags 没有关键词时回退（避免两个源打架）。
-      const tagKeywords = Array.isArray(row.keywords) && row.keywords.length > 0 ? row.keywords : [];
-      const threadKeywords = Array.isArray(th.keywords) ? th.keywords : [];
-      const base = tagKeywords.length > 0 ? tagKeywords : threadKeywords;
-      // 标签名本身也该算匹配词（match-tags 一直这么做，引擎之前没做——两边不一致）。
-      const labelText = String(th.label ?? row.label ?? '').trim();
-      const keywords = labelText.length >= 2 && !base.includes(labelText) ? [...base, labelText] : base;
-      return { ...row, label: labelText.length > 0 ? labelText : row.label, keywords };
-    });
-    const line = '';
     const rulesSummary = rules.text.length > 0 ? summarizeRules(rules.text) : '';
     const habitsSummary = habits.text.length > 0 ? summarizeRules(habits.text) : '';
-    if (this.threads.pointersOnly) {
-      const pointerText = threadContextText('', rulesSummary, habitsSummary, { rules: rules.path, habits: habits.path });
-      if (pointerText.length > 0) {
-        session.append('user/message', contextMessage(pointerText), { surfaceOp: 'append' });
-      }
-      this.threadInjectTurn.set(agent, key);
-      return;
-    }
     // 规则/习惯全文：首轮、内容变更、或承载消息被折叠后都必须重新注入；一份 carrier，不每轮追加。
     const signature = rulesCarrierSignature(rules.text, habits.text);
     const combinedText = [rules.text, habits.text].filter((part) => part.length > 0).join('\n');
@@ -1977,7 +957,7 @@ export class ContinuityEngine extends BaseEngine {
     }
     let rulesFull = '';
     let habitsFull = '';
-    let rulesInjected = plan.action !== 'none';
+    const rulesInjected = plan.action !== 'none';
     if (rulesInjected && rules.text.length > 0) {
       rulesFull = '\n[规矩·rules.md 全文]\n'
         + '这是你自己的规矩。AGENTS 只要求你读最新版；这份 rules 你可以改、可以删、可以拒绝。AGENTS 本身不改。\n'
@@ -1988,278 +968,40 @@ export class ContinuityEngine extends BaseEngine {
         + '这是你自己的软偏好。它让位 rules；这份可以改，AGENTS 不改。\n'
         + habits.text;
     }
-    let text = threadContextText(line, rulesSummary, habitsSummary, { rules: rules.path, habits: habits.path }) + rulesFull + habitsFull;
-    // 技能预载：按当前线头（id 或 tag 别名）确定性地选出技能文件；正文在切换时注入，折叠后自动补回。
+    let text = rulesCarrierText(rulesSummary, habitsSummary, { rules: rules.path, habits: habits.path }) + rulesFull + habitsFull;
+    // 技能预载：按“上一条用户消息”的关键词确定性地选出技能文件；正文在切换时注入，折叠后自动补回。
     let skillsInjected = false;
     let skillNames = '';
     try {
       const skillIndex = await readSkillsIndex();
-      const ids = [state.activeId];
-      for (const row of tagRows) {
-        if (row.threadId === state.activeId || row.id === state.activeId) {
-          if (row.id) ids.push(row.id);
-          if (row.alias) ids.push(row.alias);
-        }
-      }
-      // 先按“上一条用户消息”的关键词挑技能，再并上按线头匹配的技能；关键词命中的排前面。
       const lastTurn = this.latestUserTurn(session);
-      const byKeyword = skillsForKeywords(skillIndex, lastTurn?.text ?? '');
-      const byThread = skillsForThreads(skillIndex, ids);
-      const merged = [];
-      const seenNames = new Set();
-      for (const entry of [...byKeyword, ...byThread]) {
-        if (seenNames.has(entry.name)) continue;
-        seenNames.add(entry.name);
-        merged.push(entry);
-      }
-      const entries = merged;
+      const entries = skillsForKeywords(skillIndex, lastTurn?.text ?? '');
       if (entries.length > 0) {
         const names = entries.map((entry) => entry.name).join(', ');
         skillNames = names;
         text += `\n[技能] 正在用：${names}`;
-        const key = String(state.activeId) + '|' + names;
         // 技能正文必须始终可见：如果承载它的消息已被折叠出 surface，就重新注入。
         const carried = this.skillMsgSeq.get(agent);
-        const keyChanged = this.skillInjectKey.get(agent) !== key;
+        const keyChanged = this.skillInjectKey.get(agent) !== names;
         if (needsSkillInjection({ keyChanged, carrierSeq: carried, surfaceSeqs })) {
           const block = await buildSkillsBlock(entries);
           if (block) { text += '\n\n' + block; skillsInjected = true; }
-          this.skillInjectKey.set(agent, key);
+          this.skillInjectKey.set(agent, names);
         }
       }
     } catch (error) {
       this.warnOnce('skills-inject', `dsh-continuity: skill inject failed: ${error?.message ?? error}`);
     }
-    let guiWeiNews = false;
-    let multiHit = false;
-    // 学习：只扫本轮的“新增工具回执”，发现重复错误就推给实例，由实例决定是否写进规则。
-    this.scanLearning(session);
-    if (this.learningAnswered === undefined) {
-      // 已答记录落盘：重启后不再问同一件事。
-      const answeredFile = join(process.env.USERPROFILE ?? process.env.HOME ?? '.', '.dsh', 'continuity', 'learning', 'answered.jsonl');
-      this.learningAnswered = loadAnswered(answeredFile);
-    }
-    const learnCandidates = filterAnswered(
-      topCandidates(this.learning, 2, 3).filter((c) => !this.learningShown.has(c.sig + '#' + c.count)),
-      this.learningAnswered,
-    );
-    const learningNews = learnCandidates.length > 0;
-    // 归拢：只有“查询歧义”（multi 命中）才触发，就地探测一次；只提议，不建组。
-    let groupNews = false;
-    if (multiHit) {
-      try {
-        const dir = join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity');
-        const tagsRaw = JSON.parse(readFileSync(join(dir, 'tags.json'), 'utf8'));
-        const routeLines = readFileSync(join(dir, 'route-log.jsonl'), 'utf8').split('\n');
-        // 已建组：同一对成员不再提议。
-        const existingPairs = new Set();
-        try {
-          const groupsRaw = JSON.parse(readFileSync(join(dir, 'groups.json'), 'utf8'));
-          for (const group of Object.values(groupsRaw.groups ?? {})) {
-            const members = Array.isArray(group?.members) ? group.members.slice().sort() : [];
-            for (let i = 0; i < members.length; i++) {
-              for (let j = i + 1; j < members.length; j++) existingPairs.add(members[i] + '+' + members[j]);
-            }
-          }
-        } catch { /* 没有 groups.json 就当作没有已建组 */ }
-        // 已问过：从磁盘读 JSONL，避免每次重启重复问。
-        const answeredKeys = new Set();
-        try {
-          for (const line of readFileSync(join(dir, 'groups-answered.json'), 'utf8').split('\n')) {
-            if (line.trim().length === 0) continue;
-            try { const entry = JSON.parse(line); if (entry?.key) answeredKeys.add(entry.key); } catch { /* 跳过坏行 */ }
-          }
-        } catch { /* 首次运行没有这个文件 */ }
-        let groupsDoc = null;
-        try { groupsDoc = JSON.parse(readFileSync(join(dir, 'groups.json'), 'utf8')).groups ?? null; } catch { groupsDoc = null; }
-        const evidenceCounts = new Map();
-        const evidenceHeads = new Map();
-        try {
-          for (const line of readFileSync(join(dir, 'group-evidence.jsonl'), 'utf8').split('\n')) {
-            if (line.trim().length === 0) continue;
-            try {
-              const row = JSON.parse(line);
-              const pair = String(row?.pair ?? '');
-              if (pair.length === 0) continue;
-              evidenceCounts.set(pair, (evidenceCounts.get(pair) ?? 0) + 1);
-              const heads = evidenceHeads.get(pair) ?? [];
-              if (row?.head) heads.push(String(row.head));
-              evidenceHeads.set(pair, heads);
-            } catch { /* 坏行跳过 */ }
-          }
-        } catch { /* 还没有证据文件 */ }
-        const proposals = detectGroups(tagsRaw, routeLines, { groups: groupsDoc }).filter((cand) => {
-          const pair = cand.members.slice().sort().join('+');
-          if (existingPairs.has(pair)) return false;
-          // key 带凭据分数：分数变了（新证据）允许再问一次。
-          const key = cand.kind + '|' + pair + '|' + cand.score;
-          if (this.groupShown.has(key) || answeredKeys.has(key)) return false;
-          this.groupShown.add(key);
-          return true;
-        });
-        // 多标签已自动写，归拢只在高凭据（≥3 次）时才打扰。
-        for (const [pair, count] of evidenceCounts) {
-          if (count < 2) continue;
-          const members = pair.split('+');
-          const key = members.slice().sort().join('+');
-          const hit = proposals.find((cand) => cand.members.slice().sort().join('+') === key);
-          if (hit) {
-            hit.score = Math.max(hit.score, count);
-            hit.evidence = (hit.evidence ?? '') + ' evidence×' + count;
-          } else {
-            proposals.push({ kind: 'query-ambiguity', members, score: count, name: '', evidence: (evidenceHeads.get(pair) ?? []).join(' / ').slice(0, 60) });
-          }
-        }
-        proposals.sort((a, b) => b.score - a.score);
-        // 父名缺失时，用证据句子里的高频共同词提炼（不在两个标签的关键词里）。
-        if (proposals.length > 0 && !proposals[0].name) {
-          try {
-            const pairKey = proposals[0].members.slice().sort().join('+');
-            const kws = proposals[0].members.map((id) => tagRows.find((row) => String(row.alias ?? row.id) === String(id) || String(row.id) === String(id))?.keywords ?? []).flat();
-            const derived = nameFromEvidence(evidenceHeads.get(pairKey) ?? [], kws, kws);
-            if (derived) proposals[0].name = derived;
-          } catch { /* 提炼失败就留空 */ }
-        }
-        if (proposals.length > 0 && proposals[0].score >= 2) {
-          const one = proposals[0];
-          // 强凭据（≥5）且有父名 → 直接建组，不问。
-          if (one.score >= 3 && one.name) {
-            try {
-              let doc = { version: 1, groups: {} };
-              try { doc = JSON.parse(readFileSync(join(dir, 'groups.json'), 'utf8')); } catch { doc = { version: 1, groups: {} }; }
-              doc.groups = doc.groups !== null && typeof doc.groups === 'object' ? doc.groups : {};
-              doc.groups[one.name] = {
-                members: one.members,
-                confidence: Math.min(0.95, 0.5 + one.score * 0.1),
-                evidence: one.evidence ?? '',
-                created: new Date().toISOString(),
-                source: 'auto',
-              };
-              writeFileSync(join(dir, 'groups.json'), JSON.stringify(doc, null, 2), 'utf8');
-              // 自动建组是记账，不是播报；组已在 groups.json 里。
-            } catch { /* 建组失败就静默留待人工 */ }
-          }
-          // 需要人决定父组时也不在头部自动追问；需要时由人主动查 groups。
-          try {
-            const key = one.kind + '|' + one.members.slice().sort().join('+') + '|' + one.score;
-            appendFileSync(join(dir, 'groups-answered.json'), JSON.stringify({ key, at: new Date().toISOString(), members: one.members, score: one.score }) + '\n', 'utf8');
-          } catch { /* 记不住不影响注入 */ }
-        }
-      } catch (error) {
-        this.warnOnce('group-detect', `dsh-continuity: group detect failed: ${error?.message ?? error}`);
-      }
-    }
-    // 拆的触发：线头段数达到阈值时提醒一次（每 24 轮检查；同一阈值只提一次）。
-    try {
-      this.splitTick = (this.splitTick ?? 0) + 1;
-      if (this.splitTick % 24 === 0) {
-        const cur = (state.threads ?? []).find((th) => String(th.id) === String(state.activeId));
-        const segs = Array.isArray(cur?.segments) ? cur.segments.length : 0;
-        if (segs >= 8) {
-          if (!(this.splitShown instanceof Set)) this.splitShown = new Set();
-          const key = String(cur.id) + ':' + segs;
-          if (!this.splitShown.has(key)) {
-            this.splitShown.add(key);
-            text += '\n[拆分] 本线索已 ' + segs + ' 段，考虑分段/拆集（跑 segment-scan 给边界）。';
-            groupNews = true;
-          }
-        }
-      }
-    } catch { /* 拆分提醒失败不影响注入 */ }
-    // 存提醒：段末之后确有未收内容，且距段末 ≥20 轮，才提醒一次。
-    try {
-      const curThread = (state.threads ?? []).find((th) => String(th.id) === String(state.activeId));
-      const lastSeg = Array.isArray(curThread?.segments) ? curThread.segments.at(-1) : null;
-      if (curThread !== undefined && lastSeg !== undefined && Number.isInteger(turn)) {
-        const toSeq = Number(lastSeg.toSeq ?? 0);
-        const nodes = Array.isArray(session?.surface?.nodes) ? session.surface.nodes : [];
-        let contentAfter = 0;
-        for (const seq of nodes) {
-          if (Number(seq) <= toSeq) continue;
-          let event;
-          try { event = session.eventAt(seq); } catch { continue; }
-          if (event?.type !== 'user/message' && event?.type !== 'assistant/message') continue;
-          const msg = event?.data?.message;
-          const sourceKind = msg?.source?.kind;
-          if (sourceKind !== undefined && sourceKind !== 'user' && sourceKind !== 'assistant') continue;
-          const textValue = Array.isArray(msg?.content)
-            ? msg.content.map((part) => part?.text ?? '').join(' ').trim()
-            : '';
-          if (textValue.length > 0) contentAfter += 1;
-        }
-        let endTurn = null;
-        for (let seq = toSeq; seq >= Math.max(0, toSeq - 200); seq -= 1) {
-          let event;
-          try { event = session.eventAt(seq); } catch { continue; }
-          const n = Number(event?.data?.turn);
-          if (Number.isInteger(n)) { endTurn = n; break; }
-        }
-        const gap = endTurn === null ? 0 : turn - endTurn;
-        const askedKey = String(curThread.id) + ':' + toSeq;
-        if (contentAfter >= 8 && gap >= 20 && this.saveAsked.get(agent) !== askedKey) {
-          this.saveAsked.set(agent, askedKey);
-          text += '\n[存?] ' + String(curThread.alias ?? curThread.id) + ' 未收 ' + contentAfter + ' 条 / 距段末 ' + gap + ' 轮：要 save 吗？';
-          guiWeiNews = true;
-        }
-      }
-    } catch { /* 提醒失败不影响注入 */ }
+    let news = false;
     // 分叉闸：连续 3 轮工具回执全是旧内容 → 提示换路（每 3 轮提示一次，不刷屏）。
     try {
       const stall = this.scanInfo(session);
       if (stall >= 3 && stall !== this.stallShownAt) {
         this.stallShownAt = stall;
         text += '\n[分叉] 连续 ' + stall + ' 轮工具回执没有新内容：把错误原文拿去搜，或换一条路。';
-        guiWeiNews = true;
+        news = true;
       }
     } catch { /* 回查失败不影响注入 */ }
-    // 回正：每 50 轮（或 rebuild-force.json 强制）要求从 rules.md 的最小条款重推当前决定。
-    try {
-      const curThread = (state.threads ?? []).find((th) => String(th.id) === String(state.activeId));
-      if (curThread !== undefined) {
-        const key = String(curThread.id);
-        const prev = this.rebuildTurns.get(key) ?? { turns: 0, asked: 0 };
-        prev.turns += 1;
-        this.rebuildTurns.set(key, prev);
-        let forced = false;
-        const forceFile = join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity', 'rebuild-force.json');
-        try {
-          const force = JSON.parse(readFileSync(forceFile, 'utf8'));
-          if (String(force?.threadId ?? '') === key) {
-            forced = true;
-            try { fsUnlink(forceFile); } catch { /* 下次还会触发 */ }
-          }
-        } catch { /* 没有强制文件 */ }
-        if (forced || prev.turns % 50 === 0) {
-          prev.asked += 1;
-          text += '\n[回正] 请从 rules.md 的最小条款重推：本线在做什么、为什么必要。'
-            + '\n  格式：claim / premises（条款名）/ steps / verdict（一致|漂移候选）'
-            + '\n  推不出就写「漂移候选」，并指出哪条前提已不在。';
-          guiWeiNews = true;
-          try {
-            appendFileSync(join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity', 'rebuild.jsonl'), JSON.stringify({
-              at: new Date().toISOString(), threadId: curThread.id, turns: prev.turns, asked: prev.asked, forced,
-            }) + '\n', 'utf8');
-          } catch { /* 记不下不影响注入 */ }
-        }
-      }
-    } catch { /* 回正失败不影响注入 */ }
-
-    // 接手三问：save/load 之后的一次性提示（刚醒来的人视角）。
-    try {
-      const handoffFile = join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity', 'handoff-pending.json');
-      const pending = JSON.parse(readFileSync(handoffFile, 'utf8'));
-      if (pending !== null && typeof pending === 'object') {
-        const sameProcess = Number(pending.pid) === process.pid;
-        const fresh = Date.now() - Number(pending.at ?? 0) <= 10 * 60 * 1000;
-        if (sameProcess && fresh && String(pending.kind ?? '') === 'load') {
-          const target = String(pending.threadId ?? '目标线');
-          text += '\n[接手] 刚 load 到 ' + target + '：①这里发生过什么 ②为什么 ③哪里可能错';
-          guiWeiNews = true;
-        }
-        // 旧进程 / 超过 10 分钟的 pending 一律作废；save 也不再产生接手三问。
-        try { fsUnlink(handoffFile); } catch { /* 删不掉下次还会提示 */ }
-      }
-    } catch { /* 没有标记就不提示 */ }
     // session 冷备份：距上次 ≥15 分钟才真正复制（本机操作，保留最近 2 份）。
     try {
       maybeBackupSession({
@@ -2267,79 +1009,6 @@ export class ContinuityEngine extends BaseEngine {
         sid: session?.id ?? process.env.DSH_SESSION_ID,
       });
     } catch { /* 备份失败不影响注入 */ }
-
-    // 轮标签投影：把消息级标签（引擎自动写的）抄成轮级记录，by:"auto"。
-    // 这不是判断，是搬运；判不出来（零命中/打平/弱多数）才留给实例。
-    try {
-      const stateFile = join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity', 'projection-state.json');
-      try {
-        writeFileSync(stateFile, JSON.stringify({ at: new Date().toISOString(), stage: 'enter', tagsState: tagsState === null ? 'null' : typeof tagsState }, null, 2), 'utf8');
-      } catch { /* 探针写不进也要继续 */ }
-      const tagFile = join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity', 'turn-tags.jsonl');
-      const taggedTurns = new Set();
-      try {
-        for (const line of readFileSync(tagFile, 'utf8').split('\n')) {
-          if (!line) continue;
-          try { taggedTurns.add(Number(JSON.parse(line).turn)); } catch { /* 坏行跳过 */ }
-        }
-      } catch { /* 文件不存在 → 空集 */ }
-      if (tagsState !== null) {
-        const nodes = Array.isArray(session?.surface?.nodes) ? [...session.surface.nodes] : [];
-        // user/message 没有 data.turn（结构性事实），只按 data.turn 分组会把用户消息全部丢掉，
-        // 于是整轮只剩 assistant 消息 → 全是 T0 → 投影永远 no-tag。
-        // 所以先按 surface 顺序收集，再给没有轮号的用户消息归到“后面第一条带轮号的 assistant 消息”所属的轮。
-        const ordered = [];
-        for (const node of nodes) {
-          let event;
-          try { event = session.eventAt(node); } catch { continue; }
-          if (event?.type !== 'user/message' && event?.type !== 'assistant/message') continue;
-          const seq = Number(event.seq);
-          if (!Number.isInteger(seq)) continue;
-          const turn = Number(event?.data?.turn);
-          ordered.push({ seq, type: event.type, turn: Number.isInteger(turn) ? turn : null });
-        }
-        // user/message 没有 data.turn（结构性事实）：只按 data.turn 分组会把用户消息全部丢掉。
-        // 归属规则抽成纯函数 attributeTurnSeqs（有单测）。
-        const { turnSeqs, maxTurn: maxTurnSeen } = attributeTurnSeqs(ordered);
-        // 注入发生在 pre-step：此时 surface 里**还没有**当轮消息（结构性事实，见 rules「归位判的是上一条」），
-        // 所以 surface 里出现的每一轮都已经结束。不要再按“小于 maxTurn 才算结束”——
-        // 那会把“刚结束的那一轮”永远当成当前轮，投影就永远差一步。
-        const closed = new Set(turnSeqs.keys());
-        // 2026-10-29 决定：禁止自动打标——标签空间是开集，自动只能归类、不能造类，
-        // 自动打标等于让系统决定“我以后还能想起什么”。这里只做**诊断**：算出“本可以抄成什么”，
-        // 不写 turn-tags。抄写仍由实例在轮末手打（turnmap set）。
-        const projectionStats = { closed: closed.size, wouldProject: 0, skipped: {}, samples: [] };
-        for (const turn of closed) {
-          if (taggedTurns.has(turn)) continue;
-          const seqs = turnSeqs.get(turn) ?? [];
-          if (seqs.length === 0) continue;
-          const messages = seqs.map((seq) => ({ seq, tag: resolveTag(tagsState, seq) }));
-          const derived = deriveTurnTag({ messages });
-          if (derived.tag === null) {
-            const key = String(derived.reason ?? 'unknown');
-            projectionStats.skipped[key] = (projectionStats.skipped[key] ?? 0) + 1;
-            continue;
-          }
-          projectionStats.wouldProject += 1;
-          if (projectionStats.samples.length < 3) projectionStats.samples.push({ turn, tag: derived.tag, share: derived.share });
-        }
-        try {
-          writeFileSync(stateFile,
-            JSON.stringify({ at: new Date().toISOString(), stage: 'done', maxTurn: maxTurnSeen, ...projectionStats }, null, 2), 'utf8');
-        } catch { /* 状态写不进不影响投影 */ }
-      }
-    } catch (error) {
-      try {
-        writeFileSync(join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity', 'projection-state.json'),
-          JSON.stringify({ at: new Date().toISOString(), stage: 'catch', error: error?.name + ': ' + error?.message }, null, 2), 'utf8');
-      } catch { /* 连错误都写不进 */ }
-    }
-
-    // 打标提醒 / 欠账锁（2026-10-30 重写）
-    // 旧实现有两个洞：
-    //   ① user/message 没有 data.turn —— 旧写法要求 Number.isInteger(turn)，于是「你刚说」永远是空引号；
-    //   ② 缺口只从「最后一个已标轮」往后算 —— 补了最新一轮，更早的漏标就不再算欠账，锁也就不写。
-    // 现在：用 attributeTurnSeqs 给每条消息归轮；缺口 = 已结束轮里所有没标签的轮，一轮都不放过。
     // 规则体积守卫：让 rules.md 别长成手册（只在超阈值时说话）。
     try {
       const rulesText = String(rules?.text ?? '');
@@ -2350,16 +1019,16 @@ export class ContinuityEngine extends BaseEngine {
         if (this.rulesSizeShown.get(agent) !== sizeKey) {
           this.rulesSizeShown.set(agent, sizeKey);
           text += '\n[规则膨胀?] ' + lineCount + ' 行 / ' + kb + ' KB —— 同症状两条就合并，别让它变成手册';
-          guiWeiNews = true;
+          news = true;
         }
       }
     } catch { /* 守卫失败不影响注入 */ }
 
-    const headerSig = [state.activeId, line, skillNames, rulesSummary, habitsSummary].join('|');
+    const headerSig = [skillNames, rulesSummary, habitsSummary].join('|');
     const prevHeader = this.headerState.get(agent);
     const headerAlive = prevHeader !== undefined && surfaceSeqs.has(prevHeader.seq);
     const reuseHeader = prevHeader !== undefined && prevHeader.sig === headerSig && headerAlive
-      && !rulesInjected && !skillsInjected && !guiWeiNews && !learningNews && !groupNews;
+      && !rulesInjected && !skillsInjected && !news;
     // 注入审计：每轮记一行，说明这一轮到底注了什么、为什么（重注必须留痕）。
     try {
       appendFileSync(join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity', 'inject-log.jsonl'), JSON.stringify({
@@ -2376,43 +1045,21 @@ export class ContinuityEngine extends BaseEngine {
         rulesCarriers: foundCarriers,
         skillsInjected,
         skillNames,
-        news: { guiWeiNews, learningNews, groupNews },
+        news,
         reuseHeader,
         textChars: text.length,
       }) + '\n', 'utf8');
     } catch { /* 记不下不影响注入 */ }
     if (reuseHeader) {
-      // 状态没变、上一条头还在、本轮归位无新闻：复用已有那条，不再追加（避免每轮 ~300 tokens 的堆积）。
-      this.threadInjectTurn.set(agent, key);
+      // 状态没变、上一条头还在、本轮无新闻：复用已有那条，不再追加（避免每轮 ~300 tokens 的堆积）。
+      this.contextInjectTurn.set(agent, key);
       return;
     }
-    if (learningNews) {
-      for (const c of learnCandidates) this.learningShown.add(c.sig + '#' + c.count);
-      if (trainingMode() === 1) {
-        // 训练模式：直接写，不问。
-        const done = [];
-        const dups = [];
-        const blocked = [];
-        for (const c of learnCandidates.slice(0, 3)) {
-          const res = autoLearn({ sig: c.sig, count: c.count });
-          if (res.ok) done.push(`${c.sig.slice(0, 48)} x${c.count}`);
-          else if (res.action === 'duplicate') dups.push(c.sig.slice(0, 48));
-          else blocked.push(res.message);
-        }
-        const parts = [];
-        if (done.length > 0) parts.push(`[学习·自动] 已记入 change-loop：${done.join('；')}`);
-        if (dups.length > 0) parts.push(`[学习·跳过] 已有条目：${dups.join('；')}`);
-        if (blocked.length > 0) parts.push(`[学习·需合并] ${blocked.join('；')}`);
-        if (parts.length > 0) text += '\n' + parts.join('\n');
-      }
-      // TrainingMode=0：技能只读，不问不总结。
-    }
-    markThreadsSnapshot({ activeId: state.activeId, count: state.threads.length, rules: rules.text.length > 0 });
     if (text.length === 0 && plan.action === 'none') {
-      this.threadInjectTurn.set(agent, key);
+      this.contextInjectTurn.set(agent, key);
       return;
     }
-    const needsCarrierWrite = plan.action !== 'none' || skillsInjected || guiWeiNews || learningNews || groupNews;
+    const needsCarrierWrite = plan.action !== 'none' || skillsInjected || news;
     if (needsCarrierWrite) try {
       // One logical rules/habits carrier. A persisted metadata signature decides
       // none / append / replace; replace is atomic at the surface boundary.
@@ -2433,7 +1080,7 @@ export class ContinuityEngine extends BaseEngine {
         }
         this.headerState.set(agent, { sig: headerSig, seq: appendedSeq });
       }
-      this.threadInjectTurn.set(agent, key);
+      this.contextInjectTurn.set(agent, key);
     } catch (error) {
       logInjectDiag('carrier-write-failed', {
         sessionId: session.id,
@@ -2443,43 +1090,11 @@ export class ContinuityEngine extends BaseEngine {
         seq: plan.seq,
         error: error?.message ?? String(error),
       });
-      this.warnOnce('thread-inject', `dsh-continuity: carrier ${plan.action} failed: ${error?.message ?? error}`);
+      this.warnOnce('context-inject', `dsh-continuity: carrier ${plan.action} failed: ${error?.message ?? error}`);
       throw error;
     }
-    else this.threadInjectTurn.set(agent, key);
+    else this.contextInjectTurn.set(agent, key);
   }
-
-  /** Add the active thread's loaded quote to the hard suffix pins. */
-  async threadPinSeqs(agent) {
-    if (!this.threads.pin) return new Set();
-    try {
-      const state = await getSession(agent.session.id);
-      return activePinSeqsFromState(state, agent.session.surface?.nodes ?? []);
-    } catch {
-      return new Set();
-    }
-  }
-
-  /** T coverage label for a folded range; T0 when tags are unavailable. */
-  async tagsForRange(agent, fromSeq, toSeq) {
-    try {
-      const read = await readTags();
-      if (read.corrupt || read.missing) {
-        this.warnOnce('tags-read', `dsh-continuity: tags.json ${read.corrupt ? 'corrupt' : 'missing'}; using T0`);
-      }
-      let threads = [];
-      try {
-        threads = (await getSession(agent.session.id)).threads;
-      } catch {
-        threads = [];
-      }
-      return tagCoverageForRange(read.state, fromSeq, toSeq, { threads }).label;
-    } catch (error) {
-      this.warnOnce('tags-read', `dsh-continuity: tags read failed: ${error?.message ?? error}`);
-      return TAG_ZERO;
-    }
-  }
-
   /** Record one engine fold for find/load visible-vs-folded. */
   async recordFolded(agent, result) {
     const span = shadowedSpan(result);
@@ -2514,52 +1129,16 @@ export class ContinuityEngine extends BaseEngine {
       this.warnOnce('turn-ping-fold', `dsh-continuity: turn-ping fold hook failed: ${error?.message ?? error}`);
     }
   }
-
-  /** Regenerate tags.md from tags.json and the thread aliases. */
-  async writeTagsMarkdown(tagsState, agent) {
-    try {
-      const state = await getSession(agent.session.id);
-      let maxSeq = 0;
-      if (typeof agent.session?.snapshotEvents === 'function') {
-        for (const event of agent.session.snapshotEvents()) {
-          const seq = Number(event?.seq);
-          if (Number.isInteger(seq) && seq > maxSeq) maxSeq = seq;
-        }
-      }
-      const markdown = renderTagsMd(tagsState, {
-        threads: state.threads,
-        activeId: state.activeId,
-        maxSeq,
-      });
-      await writeTagsMd(markdown);
-    } catch (error) {
-      this.warnOnce('tags-md', `dsh-continuity: tags.md write failed: ${error?.message ?? error}`);
-    }
-  }
-
   /**
-   * Sidecar tag of the latest completed turn. Runs at a pre-step, so the turn
-   * has ended; T is the active thread id, or T0. Writes one run per turn range
-   * and never appends to the session. A missing/corrupt tags.json is recovered
-   * to T0 with one warning; no exception escapes.
+   * Per-step hook: append the context carrier, replace non-text results with
+   * handles, then let the band controller choose a small oldest range.
    */
   async compactIfNeeded(agent, trigger, signal) {
-    // 高线/软上限折叠前清副本：副本不进摘要，避免同一内容被汇总两次。
-    try { this.sweepLoadedCopies(agent); } catch { /* 清扫失败不阻断折叠 */ }
-    try {
-      await this.processPendingThread(agent, signal);
-    } catch (error) {
-      recordError(error?.message ?? String(error), 'thread-pending');
-    }
-    try {
-    } catch (error) {
-      recordError(error?.message ?? String(error), 'tags-auto');
-    }
-    if (this.threads.inject) {
+    if (this.injection.enabled) {
       try {
-        await this.injectThreadContext(agent);
+        await this.injectContext(agent);
       } catch (error) {
-        recordError(error?.message ?? String(error), 'thread-inject');
+        recordError(error?.message ?? error, 'context-inject');
       }
     }
     // D: non-text payloads never enter the model context; replace them with a
@@ -2629,16 +1208,6 @@ export class ContinuityEngine extends BaseEngine {
       }
     }
 
-    // The active thread's loaded quote is a hard suffix too: automatic
-    // compaction may fold old thread context, but not the segment just loaded.
-    try {
-      const threadPins = await this.threadPinSeqs(agent);
-      for (const seq of threadPins) activePins.add(seq);
-    } catch (error) {
-      recordError(error?.message ?? String(error), 'thread-pin');
-    }
-
-    // The preview is stage one of the same compression. If it did not reach the
     // target, the remaining pass must continue to low/emergencyTo even when the
     // estimate is now below high; otherwise the context hovers at the trigger.
     const passBudget = targeted
@@ -2650,49 +1219,7 @@ export class ContinuityEngine extends BaseEngine {
       })
       : plan.budget;
     if (passBudget <= 0) return null;
-    let range = null;
-    if (targeted && this.facetFold !== null && Array.isArray(this.facetFold.entries)) {
-      try {
-        const tokensBySeq = new Map((measured?.measurement?.nodes ?? []).map((node) => [node.seq, node.tokens]));
-        const facetPlan = planFacetFold(this.facetFold.entries, {
-          query: this.facetFold.query ?? {},
-          idf: this.facetFold.idf ?? null,
-          recentTurns: this.facetFold.recentTurns ?? 20,
-          budgetTokens: passBudget,
-          tokensBySeq,
-        });
-        const candidate = facetPlan.ranges.find((item) => {
-          for (const seq of activePins) {
-            if (seq >= item.seqStart && seq <= item.seqEnd) return false;
-          }
-          try {
-            if (!toolPairingBalancedBefore(agent.session, item.seqStart)) return false;
-            if (!toolPairingBalancedAfter(agent.session, item.seqEnd)) return false;
-          } catch {
-            return false;
-          }
-          return true;
-        });
-        if (candidate !== undefined) {
-          let count = 0;
-          for (let seq = candidate.seqStart; seq <= candidate.seqEnd; seq += 1) {
-            const event = agent.session.eventAt?.(seq);
-            if (event !== undefined && agent.session.deriveEventMessage?.(event) !== null) count += 1;
-          }
-          if (count > 0) {
-            range = {
-              start: candidate.seqStart,
-              end: candidate.seqEnd,
-              count,
-              tokens: candidate.tokens,
-            };
-          }
-        }
-      } catch (error) {
-        recordError(error?.message ?? String(error), 'facet-fold');
-      }
-    }
-    if (range === null) range = this.oldestRange(agent, passBudget, activePins);
+    const range = this.oldestRange(agent, passBudget, activePins);
     if (range === null) {
       // No small balanced slice fits. With an active open-turn pin, skipping is
       // safer than letting the inherited cut fold the active tools.
@@ -2702,7 +1229,6 @@ export class ContinuityEngine extends BaseEngine {
       return fallback;
     }
 
-    const t = await this.tagsForRange(agent, range.start, range.end);
     const assetRows = await this.materializeRangeAssets(agent, range.start, range.end);
     const header = this.provenance.header
       ? [
@@ -2711,7 +1237,6 @@ export class ContinuityEngine extends BaseEngine {
           startSeq: range.start,
           endSeq: range.end,
           count: range.count,
-          t,
         }),
         ...assetRows.map((row) => assetMarker(row)),
       ].join('\n')
@@ -2808,8 +1333,6 @@ export class ContinuityEngine extends BaseEngine {
    * makes the cut visible and retrievable.
    */
   async compactNow(agent, signal, sourceCommandId) {
-    // 手动压缩前清副本。
-    try { this.sweepLoadedCopies(agent); } catch { /* ignore */ }
     let before = null;
     try {
       before = await this.measure(agent, signal);
@@ -2822,7 +1345,6 @@ export class ContinuityEngine extends BaseEngine {
     const span = shadowedSpan(result);
 
     const assetRows = await this.materializeRangeAssets(agent, span.start, span.end);
-    const t = await this.tagsForRange(agent, span.start, span.end);
     const header = this.provenance.header
       ? [
         gistHeader({
@@ -2830,7 +1352,6 @@ export class ContinuityEngine extends BaseEngine {
           startSeq: span.start,
           endSeq: span.end,
           count: result.shadowedSeqs.length,
-          t,
         }),
         ...assetRows.map((row) => assetMarker(row)),
       ].join('\n')
@@ -2927,7 +1448,7 @@ export class ContinuityEngine extends BaseEngine {
     const citation = this.citationFoldShadow;
     const citationAllowed = citationFoldSessionAllowed(citation, uf, sessionId)
       && this.citationFoldProvider && this.citationFoldEmbedder;
-    if (citationAllowed && !this.threadGist.has(agent) && !this.mechanicalNote) {
+    if (citationAllowed) {
       const events = typeof agent.session?.snapshotEvents === 'function' ? agent.session.snapshotEvents() : [];
       if (uf && (uf.sessionIds === null || uf.sessionIds.has(sessionId))) {
         const turns = buildUnifiedTurns(sessionId, events);
@@ -2949,7 +1470,7 @@ export class ContinuityEngine extends BaseEngine {
         this.citationFoldProjections.delete(agent);
       }
     }
-    if (!uf || (uf.sessionIds !== null && !uf.sessionIds.has(sessionId)) || this.threadGist.has(agent) || this.mechanicalNote) {
+    if (!uf || (uf.sessionIds !== null && !uf.sessionIds.has(sessionId))) {
       const result = await super.compactRegion(start, end, agent, signal);
       const events = typeof agent.session?.snapshotEvents === 'function' ? agent.session.snapshotEvents() : [];
       await this.observeCitationFold(result, agent, events, start, end);
@@ -3033,29 +1554,6 @@ export class ContinuityEngine extends BaseEngine {
           this.ctx.logger?.warn?.(`[dsh-continuity] citation fold ${foldId} failed; using inherited summary: ${error?.message ?? error}`);
         }
       }
-    }
-    const threadText = this.threadGist.get(agent);
-    if (typeof threadText === 'string' && threadText.length > 0) {
-      const config = agent?.session?.requestHeader?.()?.config;
-      return {
-        summary: [{ type: 'text', text: threadText }],
-        provider: config?.provider ?? '',
-        model: config?.model ?? '',
-      };
-    }
-    const header = this.headers.get(agent);
-    if (this.mechanicalNote) {
-      const note = renderMechanicalNote({
-        messages: Array.isArray(input?.messages) ? input.messages : [],
-        maxTokens: this.mechanicalNoteTokens,
-        header: header ?? null,
-      });
-      const config = agent?.session?.requestHeader?.()?.config;
-      return {
-        summary: [{ type: 'text', text: note.text }],
-        provider: config?.provider ?? '',
-        model: config?.model ?? '',
-      };
     }
     const view = previewSummaryInput(input, {
       header: header ?? null,

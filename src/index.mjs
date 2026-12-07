@@ -11,17 +11,14 @@
  * of the config-only experiment for the configured model route.
  */
 import { createRequire } from 'node:module';
-import { appendFileSync, writeFileSync, readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { loadActiveIndex } from './fullseed/cache.mjs';
 import { continuityHome } from './folds-store.mjs';
 import { DEFAULT_POLICY } from './policy.mjs';
 import { SYSTEM_CONVENTION, gistHeader } from './provenance.mjs';
 import { continuityState, rebuildDroppedRanges } from './state.mjs';
-import { buildFacetState } from './facets/panel-state.mjs';
-import { migrateThreadsFile } from './threads-store.mjs';
-import { installExtractionPreStep, recordExtractionInstallError } from './memory/extraction-pre-step.mjs';
-import { contextMessage } from './threads.mjs';
+import { contextMessage } from './context-carrier.mjs';
 import { installTurnPing, recordTurnPingInstallIssue } from './turn-ping/install.mjs';
 import { resolveTurnPingConfig } from './turn-ping/local-config.mjs';
 import { turnPingBeforeAnswer, getTurnPingHost } from './turn-ping/registry.mjs';
@@ -35,16 +32,9 @@ import { createFullseedLlmProvider } from './fullseed/llm-adapter.mjs';
 import { createCitationShadowRuntime } from './citation/runtime.mjs';
 import { createCitationSettingsHandler } from './citation/settings-route.mjs';
 import { setCitationShadowRuntime } from './citation/registry.mjs';
-import { installBCPreStep } from './memory/bc-pre-step.mjs';
-import { buildBCPanelState } from './memory/bc-panel-state.mjs';
-import { isPersonaEnabled, resolvePersona, sessionFile } from './memory/persona.mjs';
 import { installSessionGuard } from './session-guard.mjs';
 import { selectContinuityWithEnrollment } from './session-enrollment.mjs';
 import { setMemorySettingsSource } from './memory-settings-tool.mjs';
-import { createRecallExactTool } from './recall-exact-tool.mjs';
-import { createMemoryRepairTool } from './memory/memory-repair-tool.mjs';
-import { createConceptTrialTool } from './memory/concept-trial-tool.mjs';
-import { createConceptProposeTool } from './memory/concept-propose-tool.mjs';
 import { observedToolHelp } from './tool-help.mjs';
 
 export const name = 'dsh-continuity';
@@ -103,12 +93,8 @@ const FACTS = [
     value: 'session_log index / get / grep / stats → readSession + live tokenMeter · read-only · preset-scoped',
   },
   {
-    label: 'thread tool',
-    value: 'continuity save / load / active / list → validated surface range + append-only [thread] gist · preset-scoped',
-  },
-  {
-    label: 'thread injection',
-    value: 'per-turn user/message after the surface tail (active line + user rules.md) · never in the system/tool prefix',
+    label: 'context carrier',
+    value: 'per-turn user/message after the surface tail (rules.md + habits.md summaries, their full text when new or changed, matching skill bodies) · never in the system/tool prefix',
   },
 ];
 
@@ -119,75 +105,6 @@ export function apply(ctx, config = {}) {
   }
   try { installSessionGuard(ctx); } catch (error) {
     try { log.warn?.(`dsh-continuity: session guard not installed: ${error?.message ?? error}`); } catch { /* ignore */ }
-  }
-  // One-shot: old backfill rows stored the write moment in `at`; normalize the
-  // file too, not only the in-memory view, so direct threads.json readers agree.
-  try {
-    void migrateThreadsFile({ log }).catch((error) => {
-      try { log.warn?.(`[dsh-continuity] threads normalization failed: ${error?.message ?? error}`); } catch { /* ignore */ }
-    });
-  } catch (error) {
-    try { log.warn?.(`[dsh-continuity] threads normalization failed: ${error?.message ?? error}`); } catch { /* ignore */ }
-  }
-  // ABCK is legacy. Its tools are not part of the 5.0.0 runtime; code remains
-  // for historical rollback only.
-  const legacyAbcK = config.legacyAbcK === true;
-  if (legacyAbcK) {
-    ctx.inject(['tools', 'sessionQuery'], (scoped) => {
-      const tool = createRecallExactTool({ sessionQuery: scoped.sessionQuery });
-      scoped.effect(() => scoped.tools.register(tool));
-    });
-    ctx.inject(['tools'], (scoped) => {
-      const tool = createMemoryRepairTool();
-      scoped.effect(() => scoped.tools.register(tool));
-      const trial = createConceptTrialTool();
-      scoped.effect(() => scoped.tools.register(trial));
-      const propose = createConceptProposeTool();
-      scoped.effect(() => scoped.tools.register(propose));
-    });
-  } else {
-    log.info?.('[dsh-continuity] legacy ABCK tools disabled (5.0.0 runtime)');
-  }
-  // Extraction is opt-in by config or environment. Default off means this
-  // listener is never registered, so the normal turn path is byte-for-byte unchanged.
-  try {
-    const extraction = config.extraction ?? {};
-    const extractionEnv = { ...process.env, ...(extraction.env ?? {}) };
-    if (typeof extraction.mode === 'string') extractionEnv.DSH_EXTRACTION_MODE = extraction.mode;
-    if (typeof extraction.config === 'string') extractionEnv.DSH_EXTRACTION_CONFIG = extraction.config;
-    if (typeof extraction.cache === 'string') extractionEnv.DSH_EXTRACTION_CACHE = extraction.cache;
-    const sessionQuery = typeof ctx.get === 'function' ? ctx.get('sessionQuery') : ctx.sessionQuery;
-    const installed = installExtractionPreStep(ctx, extractionEnv, { sessionQuery });
-    if (installed.registered) log.info?.(`[dsh-continuity] extraction pre-step registered (${installed.mode})`);
-    else if (installed.error) recordExtractionInstallError(installed.error, { home: process.env.USERPROFILE ?? process.env.HOME ?? '', log });
-  } catch (error) {
-    try {
-      appendFileSync(join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity', 'gate-errors.jsonl'), JSON.stringify({
-        at: new Date().toISOString(), name: error?.name ?? 'Error', code: 'extraction-pre-step-register',
-        message: String(error?.message ?? error),
-      }) + '\n', 'utf8');
-    } catch { /* registration failure must not block the plugin */ }
-  }
-  try {
-    const bc = config.bcRecall ?? {};
-    if (bc.enabled === true) {
-      const installed = installBCPreStep(ctx, {
-        enabled: true,
-        storePath: typeof bc.store === 'string' ? bc.store : null,
-        prefix: typeof bc.prefix === 'string' ? bc.prefix : '',
-        sessionQuery: typeof ctx.get === 'function' ? ctx.get('sessionQuery') : ctx.sessionQuery,
-      });
-      if (installed.registered) log.info?.(`[dsh-continuity] B+C pre-step registered (${installed.records} records) indexUpdater=${installed.indexUpdater} sessionQuery=${installed.sessionQuery} store=${installed.store}`);
-    } else {
-      log.info?.('[dsh-continuity] B+C pre-step disabled by config');
-    }
-  } catch (error) {
-    try {
-      appendFileSync(join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh', 'continuity', 'gate-errors.jsonl'), JSON.stringify({
-        at: new Date().toISOString(), name: error?.name ?? 'Error', code: 'bc-pre-step-register',
-        message: String(error?.message ?? error),
-      }) + '\n', 'utf8');
-    } catch { /* registration failure must not block the plugin */ }
   }
   let resolvedTurnPing = null;
   let allowedSessions = null;
@@ -293,26 +210,6 @@ export function apply(ctx, config = {}) {
     unifiedFold: continuityState.engineInstance?.unifiedFold ?? null,
     engine: continuityState.engineInstance ?? null,
   }));
-  // First history-map injection must not wait for compression pressure.
-  try {
-    ctx.on('agent/pre-step', async (payload, next) => {
-      try {
-        const engine = continuityState.engineInstance;
-        if (engine !== null && typeof engine?.ensureHistoryMap === 'function') {
-          await engine.ensureHistoryMap(payload?.agent);
-        }
-      } catch (error) {
-        try {
-          log.warn?.(`[dsh-continuity] history-map bootstrap skipped: ${error?.message ?? error}`);
-        } catch { /* logging only */ }
-      }
-      return next();
-    });
-  } catch (error) {
-    try {
-      log.warn?.(`[dsh-continuity] history-map pre-step registration failed: ${error?.message ?? error}`);
-    } catch { /* ignore */ }
-  }
   const panel = config.panel ?? {};
   if (panel.enabled === false) {
     log.info?.('[dsh-continuity] panel disabled by config; no route registered');
@@ -360,90 +257,6 @@ export function apply(ctx, config = {}) {
   // would leave the row active with no route (the exact bug seen after a
   // restart). `ctx.inject` registers the route as soon as the service is up,
   // and disposes it with the plugin.
-  // Legacy `/dsh-continuity/tags.json` is intentionally not registered.
-  // The safe UI reads B/C/K from `/dsh-continuity/bc.json` only.
-
-  const bcPath = '/dsh-continuity/bc.json';
-  const requestSessionId = (req) => {
-    try {
-      const url = new URL(req.url ?? '/', 'http://localhost');
-      const query = url.searchParams.get('sessionId');
-      if (query) return query;
-    } catch { /* ignore */ }
-    const referer = String(req.headers?.referer ?? '');
-    const match = referer.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
-    return match ? match[0] : null;
-  };
-  const bcRoute = {
-    kind: 'exact',
-    path: bcPath,
-    handler: async (req, res) => {
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        res.writeHead(405, { allow: 'GET, HEAD' });
-        res.end();
-        return;
-      }
-      let payload;
-      try {
-        const sessionId = requestSessionId(req);
-        const home = process.env.USERPROFILE ?? process.env.HOME;
-        if (!sessionId) {
-          payload = { available: false, error: 'session-id-required', generatedAt: new Date().toISOString() };
-        } else {
-          const personaId = resolvePersona(sessionId, home);
-          if (!isPersonaEnabled(personaId, home)) {
-            payload = { available: false, error: 'persona-disabled', personaId, generatedAt: new Date().toISOString() };
-          } else {
-            const sessionDir = join(home, '.dsh', 'continuity', 'sessions', sessionId);
-            payload = buildBCPanelState({
-              file: process.env.DSH_BC_INDEX ?? join(sessionDir, 'bc-index.jsonl'),
-              home,
-              conceptsFile: sessionFile(sessionId, 'concepts.md', home),
-              keywordsFile: sessionFile(sessionId, 'keywords.md', home),
-              cmapFile: sessionFile(sessionId, 'cmap.md', home),
-            });
-          }
-        }
-      } catch (error) {
-        payload = { available: false, error: String(error?.message ?? error), generatedAt: new Date().toISOString() };
-      }
-      const text = JSON.stringify(payload, null, 2);
-      res.writeHead(200, {
-        'content-type': 'application/json; charset=utf-8',
-        'cache-control': 'no-store',
-        'content-length': Buffer.byteLength(text),
-      });
-      if (req.method === 'HEAD') res.end();
-      else res.end(text);
-    },
-  };
-
-  const facetsPath = '/dsh-continuity/facets.json';
-  const facetsRoute = {
-    kind: 'exact',
-    path: facetsPath,
-    handler: async (req, res) => {
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        res.writeHead(405, { allow: 'GET, HEAD' });
-        res.end();
-        return;
-      }
-      let payload;
-      try {
-        payload = buildFacetState();
-      } catch (error) {
-        payload = { available: false, error: String(error?.message ?? error), generatedAt: new Date().toISOString() };
-      }
-      const text = JSON.stringify(payload, null, 2);
-      res.writeHead(200, {
-        'content-type': 'application/json; charset=utf-8',
-        'cache-control': 'no-store',
-        'content-length': Buffer.byteLength(text),
-      });
-      if (req.method === 'HEAD') res.end();
-      else res.end(text);
-    },
-  };
 
   const currentPath = '/dsh-continuity/current.json';
   const currentRoute = {
@@ -526,11 +339,9 @@ export function apply(ctx, config = {}) {
   ctx.inject(['webServer'], (scoped) => {
     scoped.effect(() => scoped.webServer.register(route));
     scoped.effect(() => scoped.webServer.register(currentRoute));
-    scoped.effect(() => scoped.webServer.register(bcRoute));
-    scoped.effect(() => scoped.webServer.register(facetsRoute));
     scoped.effect(() => scoped.webServer.register(memorySettingsRoute));
     scoped.effect(() => scoped.webServer.register(switchRoute));
-    scoped.logger?.info?.(`[dsh-continuity] control panel mounted at ${path} (bc: ${bcPath}, facets: ${facetsPath})`);
+    scoped.logger?.info?.(`[dsh-continuity] control panel mounted at ${path}`);
   });
 }
 
@@ -847,8 +658,6 @@ async function buildSnapshot(ctx, path, projectionConfig, cache, scopeCache, que
     presets,
     tools: {
       sessionLog: continuityState.sessionLogTool,
-      threads: continuityState.threadsTool,
-      threadsState: continuityState.threads,
       scopes,
     },
     sessionQuery,
@@ -958,7 +767,6 @@ async function inspectScopes(ctx, cache) {
       preset,
       presetHeader: headerPreset,
       sessionLog: toolNames.includes('session_log'),
-      threads: toolNames.includes('continuity'),
       convention,
       toolCount: toolNames.length,
       toolDetails,

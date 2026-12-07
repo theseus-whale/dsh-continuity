@@ -80,8 +80,8 @@ row — keyword search over the session's own raw text — appears with the othe
 Continuity tools, as does `memory_settings` (5.1.17), the session's own view of
 the switches and its allowlist entry. The catalog lists thirteen tools on a
 stock 5.1.17 install once each has been observed. The six legacy tools (`continuity`, `recall`, `recall_exact`,
-`memory_repair`, `concept_trial`, `concept_propose`) stay unregistered in the
-shipped preset and therefore stay out of the catalog.
+`memory_repair`, `concept_trial`, `concept_propose`) were never registered by the shipped preset; their code left the package in 5.1.21, and
+`legacyAbcK`, the switch that once registered them, went with it.
 
 ## Session-local history stays out of the global panel
 

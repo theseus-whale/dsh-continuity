@@ -4,7 +4,7 @@ import { turnPingQueryInfo } from './query.mjs';
 import { appendDiagnostic } from './diagnostics.mjs';
 import { sha256 } from './config.mjs';
 import { extractVisibleMemoryIds, hasMemoryIntent, readQuietConfig } from './quiet.mjs';
-import { continuityHome, readRules, readHabits } from '../threads-store.mjs';
+import { continuityHome, readRules, readHabits } from '../rules-store.mjs';
 import { createBgeEmbedder } from './host-adapters.mjs';
 import { findRulesCarrierSeqs, planRulesLifecycle, rulesCarrierSignature } from '../rules-lifecycle.mjs';
 import { citationCueBeforeAnswer } from '../citation/registry.mjs';

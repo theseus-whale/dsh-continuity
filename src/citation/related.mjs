@@ -1,9 +1,29 @@
 import { BM25Index } from '../memory/bm25.mjs';
-import { reciprocalRankFusion } from '../memory/planner.mjs';
 import { buildCitationRangePlan } from './fold.mjs';
 import { readCitationShadow } from './store.mjs';
 
 export const CITATION_RELATED_MAX_WINDOW = 20;
+
+/**
+ * Reciprocal rank fusion over ranked lists. Each hit is keyed by `turn`; a hit
+ * appearing in several lists collects one weighted term per list.
+ */
+function reciprocalRankFusion(lists, { k = 60, weights = {} } = {}) {
+  const scores = new Map();
+  for (const [layer, hits] of Object.entries(lists)) {
+    const weight = weights[layer] ?? 1;
+    hits.forEach((hit, index) => {
+      const key = hit.turn;
+      const add = weight / (k + index + 1);
+      const current = scores.get(key) ?? { turn: key, sources: {}, score: 0, hit };
+      current.score += add;
+      current.sources[layer] = (current.sources[layer] ?? 0) + add;
+      scores.set(key, current);
+    });
+  }
+  return [...scores.values()].sort((a, b) => b.score - a.score);
+}
+
 export const CITATION_RELATED_RRF_WEIGHTS = Object.freeze({
   rawBm25: 1,
   rawCosine: 1,

@@ -10,7 +10,7 @@ import * as ruleCueNamespace from '../src/rule-cue.mjs';
 
 const read = name => fs.readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
-test('5.1.20 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
+test('5.1.21 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
   const pkg = JSON.parse(read('package.json'));
   const readme = read('README.md');
   const install = read('INSTALL.md');
@@ -25,14 +25,14 @@ test('5.1.20 docs, co-located help, short retrieval guidance, and dynamic panel 
   const host = read('src/index.mjs');
   const presentation = read('src/citation/presentation.mjs');
 
-  assert.equal(pkg.version, '5.1.20');
-  assert.match(readme, /dsh-continuity 5\.1\.20/);
+  assert.equal(pkg.version, '5.1.21');
+  assert.match(readme, /dsh-continuity 5\.1\.21/);
   assert.match(readme, /citation-shadow\/v2/);
   assert.match(readme, /forgotten\.json/);
   assert.match(readme, /one additional fold-local Host call/);
   assert.match(readme, /action: "help"/);
   assert.match(readme, /actual observed Host schemas/);
-  assert.match(install, /Install and operate 5\.1\.20/);
+  assert.match(install, /Install and operate 5\.1\.21/);
   assert.match(install, /targetType: "fact"/);
   assert.match(install, /action: "search"/);
   assert.match(install, /Restoration itself does not require rebuild/);
@@ -77,7 +77,8 @@ test('5.1.20 docs, co-located help, short retrieval guidance, and dynamic panel 
   // Cue δ left the panel with the gate it belonged to: no control, no hint, no settings field.
   assert.doesNotMatch(client, /memory-cue-delta|settings\.cueDelta|cueDelta:/);
   assert.equal('cueDelta' in DEFAULT_CITATION_THRESHOLDS, false);
-  assert.match(notes, /Release notes — 5\.1\.20[\s\S]*Facts and Topics share one ranking; a close runner-up no longer withholds the cue/);
+  assert.match(notes, /Release notes — 5\.1\.21[\s\S]*Retired mechanisms leave the package/);
+  assert.match(notes, /## 5\.1\.20, unchanged by this release: Facts and Topics share one ranking; a close runner-up no longer withholds the cue/);
   // 5.1.20: Facts and Topics share one ranking, in recall and in the cue; the second slot needs τ in both.
   const querySource = read('src/citation/query.mjs');
   assert.match(querySource, /kind: 'fact'/);
@@ -181,12 +182,69 @@ test('5.1.20 docs, co-located help, short retrieval guidance, and dynamic panel 
     'src/turn-ping/coverage/audit.mjs', 'src/turn-ping/coverage/host-wire.mjs', 'src/turn-ping/coverage/index.mjs', 'src/turn-ping/coverage/journal.mjs',
     'src/turn-ping/coverage/lifecycle.mjs', 'src/turn-ping/coverage/planner.mjs', 'src/turn-ping/coverage/runner.mjs', 'src/turn-ping/coverage/staging.mjs',
     'src/turn-ping/coverage/verify.mjs',
+    // 5.1.21: threads and tags, the A/B/C/K tools and B+C recall, facets, extraction, the 4.13
+    // mechanical note, the history map and the experiments — every path the cleanup removed.
+    ...[
+    'src/threads.mjs', 'src/threads-tool.mjs', 'src/threads-core.mjs', 'src/threads-store.mjs',
+    'src/threads-backend.mjs', 'src/backfill.mjs', 'src/deadend.mjs', 'src/deleted-store.mjs',
+    'src/preflight.mjs', 'src/save-start.mjs', 'src/split-range.mjs', 'src/t0.mjs',
+    'src/tags.mjs', 'src/tags-store.mjs', 'src/tag-maintenance.mjs', 'src/tag-confirm.mjs',
+    'src/tag-detect.mjs', 'src/tag-reject.mjs', 'src/turn-tag.mjs', 'src/recheck.mjs',
+    'src/topic.mjs', 'src/groups.mjs', 'src/learning.mjs', 'src/training.mjs',
+    'src/memory/mechanical-note.mjs', 'src/memory/history-map.mjs', 'src/memory/summary-index.mjs', 'src/recall-tool.mjs',
+    'src/recall-exact-tool.mjs', 'src/memory/memory-repair-tool.mjs', 'src/memory/concept-trial-tool.mjs', 'src/memory/concept-propose-tool.mjs',
+    'src/memory/query-aliases.mjs', 'src/memory/bc-audit.mjs', 'src/memory/bc-calibration.mjs', 'src/memory/bc-index-updater.mjs',
+    'src/memory/bc-index.mjs', 'src/memory/bc-label.mjs', 'src/memory/bc-panel-state.mjs', 'src/memory/bc-pre-step.mjs',
+    'src/memory/bc-recall.mjs', 'src/memory/bc-store.mjs', 'src/memory/relabel-migrate.mjs', 'src/memory/onboarding.mjs',
+    'src/memory/cmap-file.mjs', 'src/memory/concepts-file.mjs', 'src/memory/special-keywords.mjs', 'src/memory/recall-cue.mjs',
+    'src/memory/chatter.mjs', 'src/memory/extraction-pre-step.mjs', 'src/memory/extraction-provider.mjs', 'src/memory/extraction-adapter.mjs',
+    'src/memory/extraction-core.mjs', 'src/memory/extraction-composite.mjs', 'src/memory/language-router.mjs', 'src/memory/event-model.mjs',
+    'src/memory/coref-slots.mjs', 'src/memory/structured-adapters.mjs', 'src/memory/recall.mjs', 'src/memory/event-log.mjs',
+    'src/memory/event-summary-tree.mjs', 'src/memory/summary-tree.mjs', 'src/memory/term-extractor.mjs', 'src/memory/referent-ledger.mjs',
+    'src/memory/referent-candidates.mjs', 'src/memory/relik-adapter.mjs', 'src/memory/extraction-score.mjs', 'src/memory/calibration.mjs',
+    'src/memory/pre-turn.mjs', 'src/memory/load-gate.mjs', 'src/memory/planner.mjs', 'src/memory/vector-index.mjs',
+    'src/facets/schema.mjs', 'src/facets/extract.mjs', 'src/facets/index.mjs', 'src/facets/scanner.mjs',
+    'src/facets/classifier.mjs', 'src/facets/hybrid.mjs', 'src/facets/service.mjs', 'src/facets/store.mjs',
+    'src/facets/load.mjs', 'src/facets/embedding.mjs', 'src/facets/random.mjs', 'src/facets/sensitivity.mjs',
+    'src/facets/fold-plan.mjs', 'src/facets/panel-state.mjs', 'src/facets/worker.mjs', 'templates/cmap.md',
+    'templates/concepts.md', 'templates/keywords.md',
+    ],
   ];
   const manifestPaths = new Set(JSON.parse(read('MANIFEST-v5.json')).files.map(entry => entry.path));
   for (const file of retired) {
     assert.equal(manifestPaths.has(file), false, `${file} is still packed`);
     assert.equal(fs.existsSync(new URL(`../${file}`, import.meta.url)), false, `${file} still exists in the work copy`);
   }
+  // 5.1.21: the retired mechanisms are out of the code, the preset and the exports table, not only
+  // out of the manifest; the per-step context carrier stays under its own name and switch.
+  const patch = read('cordis.patch.yml');
+  for (const gone of ['legacyAbcK', 'safeMode', 'extraction:', 'bcRecall', 'mechanicalNote', 'threads-tool', 'threads:', 'history-map']) {
+    assert.equal(patch.includes(gone), false, `cordis.patch.yml still names ${gone}`);
+  }
+  assert.equal(patch.split('injection:').length - 1, 2, 'both presets switch the context carrier');
+  assert.match(patch, /injection:\n\s+enabled: true\n/);
+  assert.doesNotMatch(host, /legacyAbcK|safeMode|installBCPreStep|installExtractionPreStep|threads-tool|history-map|facets|concept-(trial|propose)|recall-exact/);
+  const engineSource = read('src/engine.mjs');
+  assert.match(engineSource, /async injectContext\(agent\)/);
+  assert.match(engineSource, /if \(this\.injection\.enabled\) \{/);
+  assert.doesNotMatch(engineSource, /injectThreadContext|ensureHistoryMap|mechanicalNote|facetFold|this\.threads\b|probe\.json/);
+  assert.match(read('src/context-carrier.mjs'), /kind: 'runtime-context'/);
+  assert.match(read('src/rules-store.mjs'), /export async function readRules/);
+  assert.equal(Object.keys(pkg.exports).length, 46);
+  assert.equal('./memory/pre-turn' in pkg.exports, false);
+  for (const [key, value] of Object.entries(pkg.exports)) {
+    const target = typeof value === 'string' ? value : value?.default ?? value?.import;
+    if (typeof target === 'string' && !target.includes('*')) {
+      assert.equal(fs.existsSync(new URL(`../${target.replace(/^\.\//, '')}`, import.meta.url)), true, `${key} does not resolve to a file`);
+    }
+  }
+  assert.match(readme, /## Per-step context carrier/);
+  assert.match(readme, /## Retired mechanisms/);
+  assert.match(readme, /injection\.enabled/);
+  assert.doesNotMatch(`${readme}${install}${portability}`, /ensureHistoryMap|history-map, and onboarding/);
+  assert.match(api, /## Package exports/);
+  assert.doesNotMatch(api, /^GET \/dsh-continuity\/(bc|facets)\.json/m);
+  assert.match(panel, /their code left the package in 5\.1\.21/);
   const entry = read('src/index.mjs');
   assert.doesNotMatch(entry, /installEngineTurnStopping|createFullseedWorker|wireCoverageHost|turn-ping\/coverage\/|turn-ping\/backfill\//);
   const scripts = JSON.parse(read('package.json')).scripts;
@@ -212,7 +270,7 @@ test('5.1.20 docs, co-located help, short retrieval guidance, and dynamic panel 
   assert.ok(pkg.files.includes('guides/*.md'), 'package ships guides/*.md');
   for (const guide of ['INSTALL-AND-UPGRADE', 'TOOLS-AND-RUNTIME-SELFCHECK', 'MEMORY-REBUILD-OPERATIONS', 'VERIFICATION-REPORT']) {
     const text = read(`guides/${guide}.md`);
-    assert.ok(text.includes('5.1.20'), `${guide} names 5.1.20`);
+    assert.ok(text.includes('5.1.21'), `${guide} names 5.1.21`);
     assert.doesNotMatch(text, /\{\{[A-Z_]+\}\}/, `${guide} has no unrendered placeholder`);
   }
   assert.doesNotMatch(client, /hybrid 0\.90|（cosine）/, 'panel hints are current');

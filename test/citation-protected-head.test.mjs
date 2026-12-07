@@ -4,12 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { hasProtectedSystemHead } from '../src/session-format-guard.mjs';
-import { maybeOnboard } from '../src/memory/onboarding.mjs';
 
-Object.defineProperty(process, 'resourcesPath', { value: 'C:\\Users\\35794\\AppData\\Local\\Programs\\DeepSeek Harness\\resources', configurable: true });
+// The base compaction engine is resolved from the Host's own installation when it is present;
+// elsewhere the bare package specifier is the fallback.
+const resources = process.resourcesPath ?? path.join(path.dirname(process.execPath), 'resources');
+Object.defineProperty(process, 'resourcesPath', { value: resources, configurable: true });
 const { ContinuityEngine } = await import('../src/engine.mjs');
 
 const root = path.resolve('.test-temp', 'protected-head');
+// Independent format check kept outside the package; the sequence test is skipped where it is absent.
 const doctor = path.resolve('../../install-5.1.0-shadow.2/continuity-before-rebuild/doctor.mjs');
 
 beforeEach(() => {
@@ -34,12 +37,39 @@ function sessionWith(types = []) {
   return session;
 }
 
-function withHome(fn) {
-  const previous = process.env.DSH_CONTINUITY_HOME;
+/** Everything the per-step context carrier touches, without running the constructor. */
+function bareEngine() {
+  const engine = Object.create(ContinuityEngine.prototype);
+  Object.assign(engine, {
+    warned: new Set(),
+    contextInjectTurn: new WeakMap(),
+    skillInjectKey: new WeakMap(),
+    skillMsgSeq: new WeakMap(),
+    rulesMsgSeq: new WeakMap(),
+    habitsMsgSeq: new WeakMap(),
+    headerState: new WeakMap(),
+    rulesSizeShown: new WeakMap(),
+    infoHashes: new Set(),
+    infoCursor: 0,
+    infoInit: false,
+    stallTurns: 0,
+    stallShownAt: 0,
+  });
+  return engine;
+}
+
+/** Point every home the engine reads (the continuity root and the diagnostics root) at the test directory. */
+async function withHome(fn) {
+  const names = ['DSH_CONTINUITY_HOME', 'USERPROFILE', 'HOME'];
+  const previous = names.map(name => process.env[name]);
   process.env.DSH_CONTINUITY_HOME = root;
-  try { return fn(); } finally {
-    if (previous === undefined) delete process.env.DSH_CONTINUITY_HOME;
-    else process.env.DSH_CONTINUITY_HOME = previous;
+  process.env.USERPROFILE = root;
+  process.env.HOME = root;
+  try { return await fn(); } finally {
+    names.forEach((name, index) => {
+      if (previous[index] === undefined) delete process.env[name];
+      else process.env[name] = previous[index];
+    });
   }
 }
 
@@ -50,53 +80,41 @@ test('protected head exists only when the first surface event is system/message'
   assert.equal(hasProtectedSystemHead(sessionWith(['system/message', 'user/message'])), true);
 });
 
-test('injectThreadContext does not append before a protected system head exists', async () => {
+test('injectContext does not append before a protected system head exists', async () => {
   const session = sessionWith(['step/start', 'user/message']);
   const before = session.events.length;
-  const engine = Object.create(ContinuityEngine.prototype);
-  await engine.injectThreadContext({ session });
+  const engine = bareEngine();
+  await withHome(() => engine.injectContext({ session }));
   assert.equal(session.events.length, before);
   assert.equal(hasProtectedSystemHead(session), false);
 });
 
-test('ensureHistoryMap waits instead of writing a carrier without a protected head', async () => {
-  const session = sessionWith(['step/start', 'user/message']);
-  const before = session.events.length;
-  fs.mkdirSync(path.join(root, 'sessions', session.id), { recursive: true });
-  const engine = Object.create(ContinuityEngine.prototype);
-  engine.threads = { inject: true };
-  await withHome(() => engine.ensureHistoryMap({ session }));
-  const probe = JSON.parse(fs.readFileSync(path.join(root, 'sessions', session.id, 'history-map-probe.json'), 'utf8'));
-  assert.equal(probe.reason, 'returned-protected-head-not-ready');
-  assert.equal(session.events.length, before);
-});
-
-test('onboarding leaves no pending state before the protected head, then retries successfully', () => {
+test('the context carrier lands once the protected head exists and is not appended twice in a turn', async () => {
   const session = sessionWith(['step/start', 'system/message', 'user/message']);
-  const stateFile = path.join(root, 'bootstrap.json');
-  const first = maybeOnboard({ session, messages: [], home: root, stateFile });
-  assert.equal(first, true);
-  const second = maybeOnboard({ session, messages: [], home: root, stateFile });
-  assert.equal(second, false);
-  assert.equal(session.events.filter(event => event.type === 'user/message' && event.data?.message?.source?.kind === 'runtime-context').length, 1);
-  const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-  assert.equal(state.status, 'done');
+  await withHome(async () => {
+    fs.mkdirSync(path.join(root, 'sessions', session.id), { recursive: true });
+    fs.writeFileSync(path.join(root, 'sessions', session.id, 'rules.md'), '## 规矩一\n正文\n', 'utf8');
+    const engine = bareEngine();
+    await engine.injectContext({ session, lastTurn: 1 });
+    await engine.injectContext({ session, lastTurn: 1 });
+  });
+  const carriers = session.events.filter(event => event.type === 'user/message' && event.data?.message?.source?.kind === 'runtime-context');
+  assert.equal(carriers.length, 1);
+  assert.equal(carriers[0].surfaceOp, 'append');
+  const text = carriers[0].data.message.content[0].text;
+  assert.match(text, /^\[规则\] Continuity 自己的硬规则/);
+  assert.match(text, /规矩一 · 全文 /);
+  assert.match(text, /\[规矩·rules\.md 全文\]\n[\s\S]*正文/);
+  assert.equal(carriers[0].data.message.source.sections[0].name, 'continuity:threads');
 });
 
-test('onboarding before a protected head does not append or mark a pending injection', () => {
-  const session = sessionWith(['step/start', 'user/message']);
-  const before = session.events.length;
-  const stateFile = path.join(root, 'bootstrap.json');
-  const result = maybeOnboard({ session, messages: [], home: root, stateFile });
-  assert.equal(result, false);
-  assert.equal(session.events.length, before);
-  assert.equal(fs.existsSync(stateFile), false);
-});
-
-test('a valid step → system → plugin carrier sequence passes the format doctor', () => {
+test('a valid step → system → plugin carrier sequence passes the format doctor', { skip: !fs.existsSync(doctor) && 'format doctor not present' }, async () => {
   const session = sessionWith(['step/start', 'system/message']);
-  const stateFile = path.join(root, 'bootstrap.json');
-  assert.equal(maybeOnboard({ session, messages: [], home: root, stateFile }), true);
+  await withHome(async () => {
+    fs.mkdirSync(path.join(root, 'sessions', session.id), { recursive: true });
+    fs.writeFileSync(path.join(root, 'sessions', session.id, 'rules.md'), '## 规矩一\n正文\n', 'utf8');
+    await bareEngine().injectContext({ session });
+  });
   const file = path.join(root, 'valid-sequence.jsonl');
   fs.writeFileSync(file, session.events.map(event => JSON.stringify(event)).join('\n') + '\n');
   const report = JSON.parse(execFileSync(process.execPath, [doctor, file], { encoding: 'utf8' }));

@@ -1,16 +1,16 @@
-# API notes — 5.1.20
+# API notes — 5.1.21
 
 ## Web routes
 
 ```text
 GET /dsh-continuity/current.json
 GET /dsh-continuity/state.json        diagnostic state
-GET /dsh-continuity/bc.json           legacy, not used by panel
-GET /dsh-continuity/facets.json       legacy, not used by panel
 GET|HEAD|POST /dsh-continuity/memory-settings.json
 ```
 
-The current panel uses `/dsh-continuity/state.json` for read-only runtime state.
+The current panel uses `/dsh-continuity/state.json` for read-only runtime state. The
+`/dsh-continuity/bc.json` and `/dsh-continuity/facets.json` routes, which no panel used,
+were removed in 5.1.21.
 The memory-settings route is the sole threshold editor and never starts provider
 work. `POST` accepts a JSON object containing only finite `[0,1]` numbers under
 `recallTau`, `cueTau`, `hybridWeight`, `cueHybridWeight`, `ruleCueTau`, and
@@ -23,6 +23,10 @@ runtime. The two Rule Cue gates are stored in the top-level `ruleCue` object
 turn. It cannot enable injection, alter calibration status, change
 `ruleCue.mode` or `ruleCue.liveSessionIds`, select a provider or `rankBy`,
 rebuild memory, or modify raw history.
+
+## Package exports
+
+`package.json` `exports` names 46 subpaths. Twelve are what `cordis.patch.yml` names (the entry, the engine and the ten tool modules) and one is the client entry; the rest were already there, and none of them is documented as an API. 5.1.21 removed 38 subpaths together with their modules — the thread tool and the thread and tag stores, `tag-reject`, `deleted-store`, the facets, and the extraction and A/B/C/K modules (see RELEASE-NOTES). A local script that imports one of them from this package stops working with 5.1.21; the 5.1.20 package keeps them.
 
 ## Host tools
 
@@ -59,7 +63,7 @@ memory_settings({ action: "enroll" })
 memory_settings({ action: "release" })
 ```
 
-`read_seq_range` byte limits are factory/runtime configuration, not a tool input. `read_raw_chunk` retains its shown compatibility inputs. `session_log` is registered by the Continuity preset unconditionally from 5.1.17 (5.0.0–5.1.16: only under `legacyAbcK: true`). `grep` takes a literal, case-insensitive `query` of at least 2 characters — not a regular expression — and searches the conversation of the current session: user text, assistant replies and tool calls, and tool results. System prompts, injected context that arrives as user messages (runtime snapshots, time, rule and memory cues), bookkeeping events and the tool's own earlier greps are skipped; fold summaries (`gist`) and developer messages are searched only when `roles` names them. From 5.1.18 hits inside one model step form one place, and a place is one row `seq=<seqs> [<roles>] MM-DD HH:MM: snippet` in the host's local time (the header no longer carries the session id). Places are listed oldest first or, with `order: "newest"`, latest first, capped by `limit` (default 20, max 100 places); `afterSeq` / `beforeSeq` bound the seq range; `roles` is a comma-separated subset of `user, assistant, tool-call, tool, gist, developer` (default the first four). When the list is cut, the last line names the `afterSeq` / `beforeSeq` that continues it. `context` adds up to 10 conversational events around each place. `get` reads one event by `seq` or an inclusive `start`–`end` range. All actions accept `session` (an id or a `log:<id>#seq=A-B` pointer; default the calling session). It reads the session original text only: no Host generation, no embedding, no state write, and no replacement for `memory_recall`. `session_asset`, `child_asset`, and `ptc_handoff` also support help; consult their own returned text and actual schemas for operation-specific fields.
+`read_seq_range` byte limits are factory/runtime configuration, not a tool input. `read_raw_chunk` retains its shown compatibility inputs. `session_log` is registered by the Continuity preset unconditionally from 5.1.17 (5.0.0–5.1.16: only under `legacyAbcK: true`; the switch itself was removed in 5.1.21). `grep` takes a literal, case-insensitive `query` of at least 2 characters — not a regular expression — and searches the conversation of the current session: user text, assistant replies and tool calls, and tool results. System prompts, injected context that arrives as user messages (runtime snapshots, time, rule and memory cues), bookkeeping events and the tool's own earlier greps are skipped; fold summaries (`gist`) and developer messages are searched only when `roles` names them. From 5.1.18 hits inside one model step form one place, and a place is one row `seq=<seqs> [<roles>] MM-DD HH:MM: snippet` in the host's local time (the header no longer carries the session id). Places are listed oldest first or, with `order: "newest"`, latest first, capped by `limit` (default 20, max 100 places); `afterSeq` / `beforeSeq` bound the seq range; `roles` is a comma-separated subset of `user, assistant, tool-call, tool, gist, developer` (default the first four). When the list is cut, the last line names the `afterSeq` / `beforeSeq` that continues it. `context` adds up to 10 conversational events around each place. `get` reads one event by `seq` or an inclusive `start`–`end` range. All actions accept `session` (an id or a `log:<id>#seq=A-B` pointer; default the calling session). It reads the session original text only: no Host generation, no embedding, no state write, and no replacement for `memory_recall`. `session_asset`, `child_asset`, and `ptc_handoff` also support help; consult their own returned text and actual schemas for operation-specific fields.
 
 `memory_rebuild` is scoped to the calling session and delegates all summary generation to Host `ctx.llm`. `probe` writes nothing. `start` creates one shadow job; after complete catch-up coverage, it writes and enables the independent `citation-shadow/state.json` without replacing the legacy fullseed base. There is no Node CLI or external provider module boundary. `resume` continues a `failed`, `cancelled` or `interrupted` job; on `complete` or `complete-with-review` it returns that status with `resumed: false` and a `hint` and runs nothing. `catchup` (5.1.17) takes no job: it reads every `compaction/summary` marker of the session and, for each one that citation state lacks, writes the fold from the stored summary text with the same checkpoint and cutoff the live observer would have used — local embedding only, `providerCalls: 0`, existing folds untouched. The report lists `filled` and `skipped` (`already-present`, `no-range`, `no-raw-text`, `empty-summary`) and `failed`; `status` is `complete`, `partial`, `failed`, `nothing-to-do`, or `not-authorized`. It is refused with `rebuild-in-progress` while a rebuild of the session runs, and with `no-citation-state` before the first rebuild. On the legacy fullseed service the tool answers that catchup applies to the citation shadow only.
 
