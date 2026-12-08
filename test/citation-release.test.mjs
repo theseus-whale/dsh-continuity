@@ -10,7 +10,7 @@ import * as ruleCueNamespace from '../src/rule-cue.mjs';
 
 const read = name => fs.readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
-test('5.1.21 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
+test('5.1.22 docs, co-located help, short retrieval guidance, and dynamic panel match the current contract', () => {
   const pkg = JSON.parse(read('package.json'));
   const readme = read('README.md');
   const install = read('INSTALL.md');
@@ -25,14 +25,14 @@ test('5.1.21 docs, co-located help, short retrieval guidance, and dynamic panel 
   const host = read('src/index.mjs');
   const presentation = read('src/citation/presentation.mjs');
 
-  assert.equal(pkg.version, '5.1.21');
-  assert.match(readme, /dsh-continuity 5\.1\.21/);
+  assert.equal(pkg.version, '5.1.22');
+  assert.match(readme, /dsh-continuity 5\.1\.22/);
   assert.match(readme, /citation-shadow\/v2/);
   assert.match(readme, /forgotten\.json/);
   assert.match(readme, /one additional fold-local Host call/);
   assert.match(readme, /action: "help"/);
   assert.match(readme, /actual observed Host schemas/);
-  assert.match(install, /Install and operate 5\.1\.21/);
+  assert.match(install, /Install and operate 5\.1\.22/);
   assert.match(install, /targetType: "fact"/);
   assert.match(install, /action: "search"/);
   assert.match(install, /Restoration itself does not require rebuild/);
@@ -77,7 +77,8 @@ test('5.1.21 docs, co-located help, short retrieval guidance, and dynamic panel 
   // Cue δ left the panel with the gate it belonged to: no control, no hint, no settings field.
   assert.doesNotMatch(client, /memory-cue-delta|settings\.cueDelta|cueDelta:/);
   assert.equal('cueDelta' in DEFAULT_CITATION_THRESHOLDS, false);
-  assert.match(notes, /Release notes — 5\.1\.21[\s\S]*Retired mechanisms leave the package/);
+  assert.match(notes, /Release notes — 5\.1\.22[\s\S]*the inherited summary threw before it ran/);
+  assert.match(notes, /## 5\.1\.21, unchanged by this release: Retired mechanisms leave the package/);
   assert.match(notes, /## 5\.1\.20, unchanged by this release: Facts and Topics share one ranking; a close runner-up no longer withholds the cue/);
   // 5.1.20: Facts and Topics share one ranking, in recall and in the cue; the second slot needs τ in both.
   const querySource = read('src/citation/query.mjs');
@@ -270,7 +271,7 @@ test('5.1.21 docs, co-located help, short retrieval guidance, and dynamic panel 
   assert.ok(pkg.files.includes('guides/*.md'), 'package ships guides/*.md');
   for (const guide of ['INSTALL-AND-UPGRADE', 'TOOLS-AND-RUNTIME-SELFCHECK', 'MEMORY-REBUILD-OPERATIONS', 'VERIFICATION-REPORT']) {
     const text = read(`guides/${guide}.md`);
-    assert.ok(text.includes('5.1.21'), `${guide} names 5.1.21`);
+    assert.ok(text.includes('5.1.22'), `${guide} names 5.1.22`);
     assert.doesNotMatch(text, /\{\{[A-Z_]+\}\}/, `${guide} has no unrendered placeholder`);
   }
   assert.doesNotMatch(client, /hybrid 0\.90|（cosine）/, 'panel hints are current');

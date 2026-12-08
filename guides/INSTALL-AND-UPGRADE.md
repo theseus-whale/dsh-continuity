@@ -1,17 +1,17 @@
-# DSH Continuity 5.1.21 安全自安装与升级指南
+# DSH Continuity 5.1.22 安全自安装与升级指南
 
 适用于🐋在本机安装、升级或回滚 Continuity。目标是：**任何时刻最多只有一个 Continuity 包、一个 Host 引用和一个客户端入口被加载；记忆格式升级与代码安装分开验收。**
 
 本次目标版本与安装包：
 
 ```text
-@theseus-whale/dsh-continuity@5.1.21
-theseus-whale-dsh-continuity-5.1.21.tgz
+@theseus-whale/dsh-continuity@5.1.22
+theseus-whale-dsh-continuity-5.1.22.tgz
 ```
 
-## 5.0.x → 5.1.21：这次变了什么
+## 5.0.x → 5.1.22：这次变了什么
 
-群友上一次拿到的是 5.0.10。5.1.x 换了记忆主体：**从逐块单行摘要（legacy fullseed）改为 Topic + Fact + 原始轮引用（`citation-shadow/v2`）**，旧 fullseed 索引不能直接变成新 Topic / Fact。因此：**从 5.0.x 升级并继续使用记忆，必须做一次全量 rebuild**；只装包、不启用新记忆则不需要。生成 prompt 在 5.1.5 定为 v31，之后没有再变；5.1.1–5.1.4 生成的记忆同样是旧 prompt（v28）的结果，升级后也要重建一次。各版本变化如下：
+群友手里的版本可能是 5.0.10，也可能是 npm 上的 5.1.17–5.1.21。5.1.x 换了记忆主体：**从逐块单行摘要（legacy fullseed）改为 Topic + Fact + 原始轮引用（`citation-shadow/v2`）**，旧 fullseed 索引不能直接变成新 Topic / Fact。因此：**从 5.0.x 升级并继续使用记忆，必须做一次全量 rebuild**；只装包、不启用新记忆则不需要。生成 prompt 在 5.1.5 定为 v31，之后没有再变；5.1.1–5.1.4 生成的记忆同样是旧 prompt（v28）的结果，升级后也要重建一次。各版本变化如下：
 
 | 版本 | 变化 | 对升级的影响 |
 |---|---|---|
@@ -35,6 +35,7 @@ theseus-whale-dsh-continuity-5.1.21.tgz
 | 5.1.19 | **纯文档：本地小模型要在安装时下载**。记忆用的 `Xenova/bge-small-zh-v1.5` 包里不带，插件也不会自己下载：每台机器在启用记忆前下载一次四个文件（约 24.5 MB）并核对哈希，两份 overlay 的 `embeddingModel` 指向这个目录（3.5）。没有它就没有向量——插件能加载、工具都在、冷启动验收也能过，recall、自动提示、重建和折投影却在第一次算向量时才报错 | 没有迁移：不改代码，不动 overlay 里的任何值，不需要 rebuild。记忆已经在正常用的机器本来就备好了模型，不用重下；只装包、不启用记忆的机器可以不下 |
 | 5.1.20 | **Fact 与 Topic 混排；前两条用同一条规则；自动提示不再有 margin 拦截；Cue δ 退出设置；cue 默认值 τ 0.66／权重 0.78；一个 Topic 只出一次**。Fact 与 Topic 在同一个顺位里排名（此前两族分开排，只出最高分更高的一族）。手动 recall 与自动提示的前两条规则相同：1 选是全场最高分且过 τ；2 选是顺位上下一条过 τ、且和 1 选不在同一个 Topic 的候选，种类不限（Topic 命中带全部成员 Fact），同 Topic 的跳过、没有就不出、不补低分。自动提示：第二名贴近 1 选不再挡掉整条提示（`ambiguous-margin` 取消），Cue δ 不再是设置项（面板没有滑条，旧 overlay 里的值原样保留、不读不写），`cueMaxHits` 默认 2。手动 recall：第 2 条也要过 Recall τ（此前只判 1 选），最早／最晚两条仍只看 0.04 分数带。一个 Topic 只出一次：分数带里的最早／最晚条若与已展示的命中同属一个 Topic，就并进那条——Topic 行还有别的成员 Fact 时取代那个 Fact 命中，否则不展示；合并掉的位不补，结果里没有重复的 Topic 或 Fact，也没有占位行 | 安装器沿用 5.1.12、5.1.16 的先例，只动仍等于旧默认值的值：`calibration.tau` 仍是 0.64、0.68 或 0.70 时改到 0.66（`status` 不变，面板上自己选的值保留）；五个 hybrid 字段照写，其中 `cueHybridWeight` 写 0.78；不再写 `calibration.delta`。不改存储格式与生成 prompt，不需要 rebuild。已写 `cueMaxHits: 1` 的 overlay 仍只出 1 条；没写的从本版起出 2 条 |
 | 5.1.21 | **退役机制的代码离开包；每轮的规则／习惯注入保留**。删除的是：线头工具（`continuity`，save／load／tag 等 12 个动作）与标签系统；A/B/C/K 回忆与它的工具（`recall`、`recall_exact`、`memory_repair`、`concept_trial`、`concept_propose`）、B+C 回忆；刻面索引；抽取预处理；4.13 的机械摘要；历史图；学习／训练实验。共 87 个模块和 3 个模板。这些在出厂预设下本来就运行不到——线头工具要 `legacyAbcK: true` 才注册，出厂预设写的是 `false`，所以 5.0.0 起就建不出一个线头——指南里它们只以“旧工具”出现。保留的是每轮注入：`rules.md`／`habits.md` 的摘要与全文（首轮、文件改动后、被折叠后重新给）、关键词选中的技能正文、分叉提醒、规矩体积守卫。它的开关由 `threads.inject` 改名为 `injection.enabled`（预设默认开；`threads.pin`、`threads.pointersOnly` 不再读）。记忆主链——recall、自动提示、规则提示、unified fold、重建——的代码没有变 | 不改存储格式与生成 prompt，不需要 rebuild，不动 overlay 里的任何值，安装器没有新的迁移。**公开接口有变化**：`package.json` 的 `exports` 从 84 个子路径减到 46 个，删掉的 38 个随各自的模块一起走（其中有 5.1.10 恢复过的 `./memory/pre-turn`）；包里、测试和面板都没有用到它们，自己写过脚本去 `import` 这些子路径的要改，要保留只能停留在 5.1.20。十个已注册工具、它们的 schema 与 help、面板用的两个路由不变。旧机制留下的文件不再读也不再写，归档办法见第八节末尾 |
+| 5.1.22 | **修复：5.1.21 里继承式摘要一执行就抛错，压缩从不成功**。5.1.21 删 4.13 机械摘要时，把 `summarize()` 里读来源头的那一行（`const header = this.headers.get(agent);`）一并删掉了，下面三处使用还在。从此每一次最后要靠继承式摘要的压缩都抛 `ReferenceError: header is not defined`——citation 折关着（随包 overlay 的默认值）、这个会话不在它的名单里、这一段里没有它用得上的东西、或者折自己失败后交回——什么都没被压缩，会话一直涨到 provider 拒绝请求。citation 折开着并且每次都成功的会话不受影响。本版把这一行加回去。没有丢内容：失败的压缩只写下开始标记和一个带错误的结束标记，不替换任何内容；升级后的下一次压缩照常进行 | 只改 `src/engine.mjs` 的这一行；不改存储格式与生成 prompt，不需要 rebuild，不动 overlay 里的任何值，安装器没有新的迁移。在 5.1.21 上涨过了上下文上限的会话，升级后的第一次压缩检查会去压缩它——只要 provider 接受摘要那一次调用（它的输入只是被压缩那一段的预览）。识别与处理见第九节“压缩从不成功” |
 
 必须退役的旧包名：
 
@@ -44,18 +45,18 @@ dsh-continuity
 
 ## 先看这里：这次为什么需要 rebuild
 
-5.1.21 的记忆主体是 **Topic + Fact + 原始轮引用**，不是 5.0.x 的逐块单行摘要。旧 fullseed 索引不能直接变成新 Topic / Fact，因此：
+5.1.22 的记忆主体是 **Topic + Fact + 原始轮引用**，不是 5.0.x 的逐块单行摘要。旧 fullseed 索引不能直接变成新 Topic / Fact，因此：
 
 | 当前情况 | 代码安装后是否需要全量 rebuild | 说明 |
 |---|---:|---|
-| 4.12.9／5.0.x → 5.1.21，并继续使用新记忆 | **需要** | 从当前 session 的原始历史生成 citation-shadow/v2；旧 fullseed 保留作回滚，不手改旧 JSON |
+| 4.12.9／5.0.x → 5.1.22，并继续使用新记忆 | **需要** | 从当前 session 的原始历史生成 citation-shadow/v2；旧 fullseed 保留作回滚，不手改旧 JSON |
 | 只安装包，不启用新记忆 | 不需要 | 终点是冷启动验收，不自动 probe／start |
 | 只修改 recall／cue 阈值或规则文件 | 不需要 | 这些不是记忆格式变更 |
-| 5.1.1–5.1.4（生成 prompt v28）→ 5.1.21 | **需要** | 生成 prompt 已升到 v31；旧 state 可读但内容是旧 prompt 的结果；旧 job 为 `incompatible-job`，走 probe → 新 start，不 resume |
-| 5.1.5 及以后（已是 v31）→ 5.1.21 | 不需要 | 不改存储格式与生成 prompt；从 5.1.7 或更早升级还需迁移 7.1 的五个 hybrid 字段 |
-| 实验 shadow → 正式 5.1.21 | 不承诺直接续用旧 job | 先核对 schema、promptVersion 和 active state；旧 running／failed job 不得盲目 resume |
+| 5.1.1–5.1.4（生成 prompt v28）→ 5.1.22 | **需要** | 生成 prompt 已升到 v31；旧 state 可读但内容是旧 prompt 的结果；旧 job 为 `incompatible-job`，走 probe → 新 start，不 resume |
+| 5.1.5 及以后（已是 v31）→ 5.1.22 | 不需要 | 不改存储格式与生成 prompt；从 5.1.7 或更早升级还需迁移 7.1 的五个 hybrid 字段 |
+| 实验 shadow → 正式 5.1.22 | 不承诺直接续用旧 job | 先核对 schema、promptVersion 和 active state；旧 running／failed job 不得盲目 resume |
 
-**“5.0.x 升级后需要 rebuild”指新记忆启用流程，不是每轮维护，也不是每次启动都重建。**重建期间由🐋持续值守，完整流程见《Memory-Rebuild-5.1.21-安全操作与值守指南》。
+**“5.0.x 升级后需要 rebuild”指新记忆启用流程，不是每轮维护，也不是每次启动都重建。**重建期间由🐋持续值守，完整流程见《Memory-Rebuild-5.1.22-安全操作与值守指南》。
 
 ---
 
@@ -91,8 +92,8 @@ dsh-continuity
 
 ```powershell
 $ProfileRoot = 'C:\Users\<你的用户名>\.dsh\profiles\desktop'
-$Package = 'C:\path\to\theseus-whale-dsh-continuity-5.1.21.tgz'
-$ExpectedVersion = '5.1.21'
+$Package = 'C:\path\to\theseus-whale-dsh-continuity-5.1.22.tgz'
+$ExpectedVersion = '5.1.22'
 $ModelRoot = Join-Path $env:LOCALAPPDATA 'dsh-models\Xenova\bge-small-zh-v1.5'
 
 if (-not (Test-Path -LiteralPath $ProfileRoot -PathType Container)) {
@@ -137,7 +138,7 @@ node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json
 - `dsh.profile.bundles` 是否重复引用；
 - 是否有 `file:` 指向旧 tgz 或实验源码；
 - 是否有嵌套副本；
-- 是否存在 `@local/*-lab`、preset probe 等测试插件。它们不是 Continuity 5.1.21 的组成部分，不能用其输出替代正式工具验收。
+- 是否存在 `@local/*-lab`、preset probe 等测试插件。它们不是 Continuity 5.1.22 的组成部分，不能用其输出替代正式工具验收。
 
 ### 3.2 检查旧重建任务
 
@@ -312,7 +313,7 @@ if (Test-Path -LiteralPath $LegacyDir) {
 
 完整冷启动，不用热更新代替。依次检查：
 
-1. 插件列表只有一个 Continuity，版本为 `5.1.21`。
+1. 插件列表只有一个 Continuity，版本为 `5.1.22`。
 2. Cordis 树只有一个 Continuity 实例，引擎正常挂载。
 3. 工具目录中以下工具各出现一次：
    - `memory_recall`
@@ -435,7 +436,7 @@ Host rebuild service、provider、embedder 或 sessionQuery 任一不可用，�
 
 ## 八、进入重建与最终启用
 
-从 5.0.x 升级并启用新记忆，或从 5.1.1–5.1.4（v28）升级到 5.1.21 时，按《Memory-Rebuild-5.1.21-安全操作与值守指南》执行一次全量重建：
+从 5.0.x 升级并启用新记忆，或从 5.1.1–5.1.4（v28）升级到 5.1.22 时，按《Memory-Rebuild-5.1.22-安全操作与值守指南》执行一次全量重建：
 
 ```text
 status
@@ -449,7 +450,7 @@ status
 → 再决定是否开启 live injection
 ```
 
-不要再用旧指南的 `formatErrors`、`completedChunks`、`totalChunks`、`liveBaseId` 或“单行第三人称摘要”作为 5.1.21 验收条件。
+不要再用旧指南的 `formatErrors`、`completedChunks`、`totalChunks`、`liveBaseId` 或“单行第三人称摘要”作为 5.1.22 验收条件。
 
 ### 开启自动 cue 的额外条件
 
@@ -527,7 +528,7 @@ overlay 里的 `fullseedEnqueue`／`fullseedWorker`／`coverage` 被忽略，留
 
 ### rebuild 前 recall 仍走旧结果
 
-5.0.x 旧 fullseed 可以在过渡阶段保留。完成新重建前，不把 legacy 命中当成 5.1.21 验收；新 citation state 启用后，recall 应为 citation-only，错误不得静默回退 legacy。
+5.0.x 旧 fullseed 可以在过渡阶段保留。完成新重建前，不把 legacy 命中当成 5.1.22 验收；新 citation state 启用后，recall 应为 citation-only，错误不得静默回退 legacy。
 
 ### 未授权 session 出现记忆
 
@@ -543,11 +544,18 @@ overlay 里的 `fullseedEnqueue`／`fullseedWorker`／`coverage` 被忽略，留
 
 ### 测试工具干扰验收
 
-`memory_search` 来自独立插件，不属于 Continuity 5.1.21。若模型绕过 `memory_recall` 使用它，先记录工具来源；备份后停用对应测试插件并冷启动，不删除其他插件源码或共享数据。
+`memory_search` 来自独立插件，不属于 Continuity 5.1.22。若模型绕过 `memory_recall` 使用它，先记录工具来源；备份后停用对应测试插件并冷启动，不删除其他插件源码或共享数据。
 
 ### 工具都在，recall／自动提示／重建却报模型错误
 
 报错以 `memory embedder:` 开头，就是本地小模型的问题，不是 provider、鉴权或记忆数据的问题：按 3.5 核对四个文件的大小与哈希，以及两份 overlay 的 `embeddingModel` 是否写成了这个目录的绝对路径。只是补齐了文件的不用重启；改了 overlay 要冷启动。修好后按第六节第 9 项再检查一次。不要为此 rebuild，也不要去动 `citation-shadow/` 下的文件。
+### 压缩从不成功：`header is not defined`（5.1.21 的缺陷，5.1.22 修复）
+
+现象：日志里每个模型步骤前都有一行 `step compaction failed: header is not defined; continuing the turn`；面板 recentErrors 里这条错误的 key 是 `compact`；上下文不断上涨，直到 provider 以超出上下文上限为由拒绝请求。
+
+原因：加载的是 5.1.21。它的 `summarize()` 丢了读来源头的那一行（`const header = this.headers.get(agent);`），最后要靠继承式摘要的压缩——citation 折关着、会话不在它的名单里、这一段里没有它用得上的东西、或者折自己失败后交回——一执行就抛错，什么都没被压缩。citation 折开着并且每次都成功的会话不受影响。
+
+处理：按本指南冷装 5.1.22 或之后的版本。**不需要 rebuild，不需要清理，不要删会话，也不要动 citation state**：失败的压缩只写下开始标记和一个带错误的结束标记，不替换任何内容，没有东西丢失；升级后的下一次压缩检查照常进行。先在插件列表里确认版本是 5.1.22；升级之后，新的压缩不应再出现上面那一行。
 
 ---
 
@@ -568,7 +576,7 @@ overlay 里的 `fullseedEnqueue`／`fullseedWorker`／`coverage` 被忽略，留
 ## 十一、🐋报告模板
 
 ```text
-目标版本：5.1.21
+目标版本：5.1.22
 安装包路径：
 SHA-256：
 ProfileRoot：
@@ -593,4 +601,4 @@ cue：record-only／live，阈值与实际 decision
 异常与证据：
 ```
 
-没有对应检查输出时，不写“应该好了”。只完成安装时不宣称新记忆已升级；只有重建与原文闭环完成后，才报告 5.1.21 记忆可用。
+没有对应检查输出时，不写“应该好了”。只完成安装时不宣称新记忆已升级；只有重建与原文闭环完成后，才报告 5.1.22 记忆可用。

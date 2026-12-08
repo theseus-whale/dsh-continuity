@@ -1,36 +1,38 @@
-# DSH Continuity 5.1.21 正式包验证报告
+# DSH Continuity 5.1.22 正式包验证报告
 
-验证对象：`@theseus-whale/dsh-continuity@5.1.21`
+验证对象：`@theseus-whale/dsh-continuity@5.1.22`
 
-正式 tarball：`theseus-whale-dsh-continuity-5.1.21.tgz`
+正式 tarball：`theseus-whale-dsh-continuity-5.1.22.tgz`
 
-本版是一次清理：**退役机制的代码离开包，记忆主链一行没动**。5.1.9 删过一轮谁也到不了的模块，把“已导出但到不了的模块”和“默认关的开关后面的模块”留给以后另行决定；5.1.16 停掉了逐轮摘要 worker。线头工具和标签系统一直没动过。对 5.1.20 正式包做了一次审计——从每个运行时入口（`src/index.mjs`、`client.js`、`cordis.patch.yml` 里的每个工具行和引擎行）出发画 import 图，再对照代码和随包预设——查出 87 个模块（14,365 行）和 3 个模板是出厂安装执行不到的，还有几个没有任何文档提到的配置键。维护者的决定：线头与标签的时代结束了，过时的代码清掉。本版删除这 90 个文件，把每轮的规则／习惯注入从旧函数里拿出来、改成它自己的名字（`injectContext`，开关 `injection.enabled`），`exports` 随模块减去 38 个子路径。不改存储格式与生成 prompt，不需要 rebuild，不动 overlay 里的任何值。详见第三节。
+本版是一次修复：**5.1.21 里最后要靠继承式摘要的压缩从不成功**。5.1.21 删除 4.13 机械摘要那一段时，把紧挨在它上面的 `const header = this.headers.get(agent);` 一并删掉了，下面三处用到 `header` 的地方还在。从此 `summarize()` 一走到继承式摘要就抛 `ReferenceError: header is not defined`，在它调用任何东西之前；压缩因此失败，什么都没被压缩，下一次尝试以同样的方式失败，会话一直涨到 provider 拒绝请求（2026-12-08 的一份群友报告：约 79 万 token 的会话、上限 100 万的模型；面板把这条错误列在 `compact` 下）。走到这一步的是每一次最后要靠继承式摘要的压缩：citation 折关着（随包 overlay 的默认值）、这个会话不在它的名单里、这一段里没有它用得上的东西、或者它自己失败后交回继承式摘要。citation 折开着并且每次都成功的安装看不出异常。5.1.21 的验收没有碰到它：两套测试里没有一个用例调用 `summarize()`，维护者本机升级后的验收期间也没有发生过压缩。本版把这一行加回去，此外什么都没改：不改存储格式、生成 prompt、设置、面板路由和工具，不动 overlay 里的任何值，没有迁移，不需要 rebuild。这样的会话没有丢任何东西：失败的压缩只写下开始标记和一个带错误的结束标记，不替换任何内容；升级后的下一次压缩照常进行。详见第三节。
 
-上一版（5.1.20）改的是 recall 与自动提示怎么挑命中、怎么写，以及 cue 的两个默认值，本版未改动：**Fact 与 Topic 在同一个顺位里排名**（此前两族分开排，只出最高分更高的一族）；**前两条用同一条规则**——1 选是全场最高分且过 τ，2 选是顺位上下一条过 τ、且和 1 选不在同一个 Topic 的候选，种类不限；**自动提示不再有 margin 拦截**——第二名贴近 1 选不再挡掉整条提示，`cueMaxHits` 默认 2；**Cue δ 退出设置**——它所管的 margin 已经取消，面板滑条移除，旧 overlay 里存的值原样保留、不读不写；**cue 的包默认值改为 τ 0.66／权重 0.78**（维护者本人在面板上用的两个值；此前 0.68、0.8）；**手动 recall 的第 2 条也要过 Recall τ**（此前只判 1 选），最早／最晚两条仍只看 0.04 分数带；**一个 Topic 只出一次**（分数带里与已展示命中同 Topic 的条并入那条，同一结果里没有重复的 Topic 或 Fact，也没有占位行）。改动的源码是 `src/citation/query.mjs`、`presentation.mjs`、`cue.mjs`、`runtime.mjs`、`settings.mjs`（默认值：Cue τ 与 cue 权重）、`settings-route.mjs`（只有注释）与 `memory_recall` 的 help，面板 `client.js` 少了 Cue δ 滑条；不改存储格式与生成 prompt，不需要 rebuild。overlay 里只可能有安装器写的那几处（仍等于旧默认值的 `calibration.tau` → 0.66、`cueHybridWeight` → 0.78），详见第三节。5.1.19 与 5.1.18 的变化原样保留，见第三节后半部分。
+上一版（5.1.21）是一次清理：**退役机制的代码离开包，记忆主链一行没动**。5.1.9 删过一轮谁也到不了的模块，把“已导出但到不了的模块”和“默认关的开关后面的模块”留给以后另行决定；5.1.16 停掉了逐轮摘要 worker。线头工具和标签系统一直没动过。对 5.1.20 正式包做了一次审计——从每个运行时入口（`src/index.mjs`、`client.js`、`cordis.patch.yml` 里的每个工具行和引擎行）出发画 import 图，再对照代码和随包预设——查出 87 个模块（14,365 行）和 3 个模板是出厂安装执行不到的，还有几个没有任何文档提到的配置键。维护者的决定：线头与标签的时代结束了，过时的代码清掉。5.1.21 删除这 90 个文件，把每轮的规则／习惯注入从旧函数里拿出来、改成它自己的名字（`injectContext`，开关 `injection.enabled`），`exports` 随模块减去 38 个子路径。不改存储格式与生成 prompt，不需要 rebuild，不动 overlay 里的任何值。详见第三节。
 
-5.1.19 只有文档变化，5.1.20 与本版都未改动：**把“本地小模型要在安装时下载”写清楚**——包里不带 `Xenova/bge-small-zh-v1.5`，记忆链也不会自己下载；每台机器在启用记忆前下载一次四个文件（约 24.5 MB）并核对 SHA-256，两份 overlay 的 `embeddingModel` 指向这个目录；没有它就没有向量，而插件能加载、工具都在、冷启动验收也能过。只改随包的文档（`docs/MODEL.md`、`README.md`、`INSTALL.md`、`docs/PORTABILITY.md`、`RELEASE-NOTES.md` 与 `guides/` 下 4 份指南；`docs/API-NOTES.md` 只有标题里的版本号）：不改任何源码、随包配置与 `package.json` 的文件清单，不动 overlay 里的任何值，没有迁移，不需要 rebuild。5.1.18 与 5.1.17 的变化原样保留，见第三节后半部分。
+5.1.20 改的是 recall 与自动提示怎么挑命中、怎么写，以及 cue 的两个默认值，5.1.21 与本版都未改动：**Fact 与 Topic 在同一个顺位里排名**（此前两族分开排，只出最高分更高的一族）；**前两条用同一条规则**——1 选是全场最高分且过 τ，2 选是顺位上下一条过 τ、且和 1 选不在同一个 Topic 的候选，种类不限；**自动提示不再有 margin 拦截**——第二名贴近 1 选不再挡掉整条提示，`cueMaxHits` 默认 2；**Cue δ 退出设置**——它所管的 margin 已经取消，面板滑条移除，旧 overlay 里存的值原样保留、不读不写；**cue 的包默认值改为 τ 0.66／权重 0.78**（维护者本人在面板上用的两个值；此前 0.68、0.8）；**手动 recall 的第 2 条也要过 Recall τ**（此前只判 1 选），最早／最晚两条仍只看 0.04 分数带；**一个 Topic 只出一次**（分数带里与已展示命中同 Topic 的条并入那条，同一结果里没有重复的 Topic 或 Fact，也没有占位行）。改动的源码是 `src/citation/query.mjs`、`presentation.mjs`、`cue.mjs`、`runtime.mjs`、`settings.mjs`（默认值：Cue τ 与 cue 权重）、`settings-route.mjs`（只有注释）与 `memory_recall` 的 help，面板 `client.js` 少了 Cue δ 滑条；不改存储格式与生成 prompt，不需要 rebuild。overlay 里只可能有安装器写的那几处（仍等于旧默认值的 `calibration.tau` → 0.66、`cueHybridWeight` → 0.78），详见第三节。5.1.19 与 5.1.18 的变化原样保留，见第三节后半部分。
+
+5.1.19 只有文档变化，5.1.20 至本版都未改动：**把“本地小模型要在安装时下载”写清楚**——包里不带 `Xenova/bge-small-zh-v1.5`，记忆链也不会自己下载；每台机器在启用记忆前下载一次四个文件（约 24.5 MB）并核对 SHA-256，两份 overlay 的 `embeddingModel` 指向这个目录；没有它就没有向量，而插件能加载、工具都在、冷启动验收也能过。只改随包的文档（`docs/MODEL.md`、`README.md`、`INSTALL.md`、`docs/PORTABILITY.md`、`RELEASE-NOTES.md` 与 `guides/` 下 4 份指南；`docs/API-NOTES.md` 只有标题里的版本号）：不改任何源码、随包配置与 `package.json` 的文件清单，不动 overlay 里的任何值，没有迁移，不需要 rebuild。5.1.18 与 5.1.17 的变化原样保留，见第三节后半部分。
 
 5.1.18 只有一项变化，5.1.19 至本版都未改动：**`session_log` 的 `grep` 输出更安静**——同一个模型步骤里的命中合并成一处、每处一行；只搜对话，运行环境快照、规则／记忆提示这类注入内容、系统提示和它自己以前的 grep 调用都不搜；时间改为短的本地时间，头行不再带完整 session id；新增 `order="newest"`（从新到旧）、`afterSeq`／`beforeSeq`（限定 seq 范围）和 `roles`（只搜某几类）；没显示全时末行写明剩下的怎么取。只改 `grep` 的输出：`index`／`get`／`stats` 不变，不动 overlay 里的任何值；检索、排序、展示、Fact／Topic 生成、存储格式、v31 prompt 都没有变化，不需要 rebuild。
 
 5.1.17 有四项变化，5.1.18 至本版都未改动：**`session_log` 回到 Continuity 预设**（5.0.0–5.1.16 的出厂预设里没有它，所以工具汇总页也没有这一行）；**记忆提示的去重不再看时间，只看上下文，并且按命中的种类认人**——Fact 命中只和“以 Fact 命中展示过同一条 Fact”的提示算同一条，Topic 命中只和“以 Topic 命中展示过同一个 Topic”的提示算同一条；**规则提示（Rule Cue）的 30 分钟重复窗一并取消**，默认 τ 从 0.56 提到 0.66；**新增 `memory_settings`**，让会话自己查看插件开关、管理自己的白名单成员，不必去读配置文件；另外修复了一份 bug 报告里的两个问题：重建完成后的第一次压实不再丢折，`resume` 不再把已完成的任务重跑成 `failed`，并新增 `catchup` 补折。检索、排序、展示、Fact／Topic 生成、存储格式、v31 prompt 都没有变化，不需要 rebuild。
 
-对群友而言，上一版是 5.0.10，5.1.x 是记忆主体的一次换代：**从 5.0.x 升级并继续使用记忆必须做一次全量 rebuild**（逐块单行摘要 → Topic + Fact + 原始轮引用）。报告严格区分离线结构验收、真实 Host 测试与现场日志的只读统计；本机之外的实际效果由群友自行验证。
+对群友而言，起点可能是 5.0.10，也可能是 npm 上的 5.1.17–5.1.21。5.1.x 是记忆主体的一次换代：**从 5.0.x 升级并继续使用记忆必须做一次全量 rebuild**（逐块单行摘要 → Topic + Fact + 原始轮引用），5.1.5 及以后的 5.1.x 之间升级不需要。报告严格区分离线结构验收、真实 Host 测试与现场日志的只读统计；本机之外的实际效果由群友自行验证。
 
 ## 一、包完整性
 
 | 项目 | 实际结果 |
 |---|---|
-| tarball 字节数 | 399471 |
-| tarball SHA-256 | `15ae6e40582d7391a91617024f5ab1b9604462da55cd99d415e0945b254913ce` |
+| tarball 字节数 | 406557 |
+| tarball SHA-256 | `20396d8190dca1e226d4fb0b44414168e8a946e396dbcd98667ecc4de5ee0c89` |
 | npm pack 文件数 | 126 |
 | manifest 内容记录 | 125 条，另含 `MANIFEST-v5.json` 自身 |
-| unpacked size | 1285067 bytes |
+| unpacked size | 1303796 bytes |
 | Node CLI | 未暴露，包内无 `bin/` |
 | 包内指南 | `guides/` 下 4 份（安装与升级、运行与工具自查、Memory-Rebuild 值守、本报告） |
 | 敏感信息与私有数据扫描 | PASS（本机用户名、本机路径、个人姓名／邮箱、token、API key 字面量均无命中） |
 | `test/`、`node_modules`、`.test-temp`、`*.tgz`、`.bak` | 均未打入 tarball |
 
-逐文件路径、字节数和 SHA-256 与解包副本一致（`verify-5.1.21/package`，0 mismatch）。5.1.0 至 5.1.20 的既有 tarball 与报告保持独立，未被改写。本版删除 90 个文件（87 个模块与 3 个模板）、新增 2 个模块，包内文件从 214 个减到 126 个。对两个正式 tarball 逐文件比对：删除的正是审计清单上的 90 个路径，一个不多、一个不少；新增的是 `src/context-carrier.mjs` 与 `src/rules-store.mjs`；有变化的源码与配置是 `src/engine.mjs`（3082 → 1580 行）、`src/index.mjs`（1046 → 854 行）、`src/state.mjs`、`src/skills.mjs`、`src/turn-ping/pre-step.mjs`（只有一行 import 路径）、`src/memory/persona.mjs`、`src/citation/related.mjs`（融合排序所用的函数从已删除的模块搬进本模块，函数体不变）、`cordis.patch.yml`（去掉 `threads-tool` 行与退役的配置键，`threads.inject` 换成 `injection.enabled`）和 `package.json`（版本号，以及 `exports`、`scripts`、`files` 三张表里指向已删模块的条目）；文档是 `README.md`、`INSTALL.md`、`RELEASE-NOTES.md`、`PANEL.md`、`docs/API-NOTES.md`、`docs/PORTABILITY.md` 与 `guides/` 下 4 份指南；另有 `MANIFEST-v5.json`。**其余文件与 5.1.20 逐字节相同**，记忆主链（`src/citation/`、`src/turn-ping/`、`src/fullseed/`、`src/fold/`）里只有上面点名的两个文件有变化。
+逐文件路径、字节数和 SHA-256 与解包副本一致（`verify-5.1.22/package`，0 mismatch）。5.1.0 至 5.1.21 的既有 tarball 与报告保持独立，未被改写。本版没有新增或删除文件，包内文件仍是 126 个。对两个正式 tarball 逐文件比对：有变化的源码只有 `src/engine.mjs`（1580 → 1584 行：多出且只多出连续的 4 行——1 行代码、3 行注释）；`package.json` 只差版本号；文档是 `README.md`、`INSTALL.md`、`RELEASE-NOTES.md`、`docs/API-NOTES.md`、`docs/PORTABILITY.md` 与 `guides/` 下 4 份指南；另有 `MANIFEST-v5.json`。**其余文件与 5.1.21 逐字节相同**，记忆主链（`src/citation/`、`src/turn-ping/`、`src/fullseed/`、`src/fold/`）一个字节都没有变。
 
 ## 二、功能范围（相对群友上一版 5.0.10）
 
@@ -56,10 +58,40 @@
 | 5.1.19 | **纯文档：本地小模型要在安装时下载**：包里不带 `Xenova/bge-small-zh-v1.5`，记忆链也不会自己下载；每台机器启用记忆前下载一次四个文件（约 24.5 MB）、核对 SHA-256，`embeddingModel` 指向这个目录；没有它就没有向量，而插件能加载、工具都在、冷启动验收也能过 |
 | 5.1.20 | **Fact 与 Topic 混排；前两条同规则；自动提示不再有 margin 拦截；Cue δ 退出设置；cue 默认值 τ 0.66／权重 0.78；一个 Topic 只出一次**：Fact 与 Topic 在同一个顺位里排名；1 选是全场最高分且过 τ，2 选是顺位上下一条过 τ、且和 1 选不在同一个 Topic 的候选（种类不限，Topic 命中带全部成员 Fact）；第二名贴近不再挡掉整条提示（`ambiguous-margin` 取消），`cueMaxHits` 默认 2；Cue δ 不再是设置项（面板没有滑条，旧 overlay 里的值原样保留、不读不写）；包默认值改为 Cue τ 0.66、Cue 权重 0.78（维护者本人在面板上用的两个值），安装器只把仍等于旧默认值的 `calibration.tau` 改到 0.66、把 `cueHybridWeight` 写成 0.78；手动 recall 的第 2 条也要过 Recall τ，最早／最晚两条仍只看 0.04 分数带；一个 Topic 只出一次——分数带里与已展示命中同 Topic 的条并入那条（Topic 行还有别的成员 Fact 时取代 Fact 命中，否则不展示），不补位、没有占位行 |
 | 5.1.21 | **退役机制的代码离开包；每轮的规则／习惯注入保留**：删除线头工具与标签系统、A/B/C/K 回忆与它的工具、B+C 回忆、刻面、抽取预处理、4.13 机械摘要、历史图、学习／训练实验（87 个模块与 3 个模板，出厂预设下都执行不到）；每轮注入改名 `injectContext`，开关 `threads.inject` → `injection.enabled`（默认开）；`exports` 84 → 46；不改存储格式与生成 prompt，不需要 rebuild，不动 overlay |
+| 5.1.22 | **修复：5.1.21 里继承式摘要一执行就抛错，压缩从不成功**。5.1.21 删 4.13 机械摘要时，连带删掉了 `summarize()` 里读来源头的那一行（`const header = this.headers.get(agent);`），下面三处使用还在；从此每一次最后要靠继承式摘要的压缩都抛 `ReferenceError: header is not defined`——citation 折关着（随包 overlay 的默认值）、这个会话不在它的名单里、这一段里没有它用得上的东西、或者折自己失败后交回——什么都没被压缩，会话涨到 provider 拒绝请求。citation 折开着并且每次都成功的会话不受影响。本版把这一行加回去；没有丢内容（失败的压缩不替换任何内容），升级后的下一次压缩照常进行。只改 `src/engine.mjs` 的这一行：不改存储格式、生成 prompt、设置、面板路由和工具，不动 overlay 里的任何值，没有迁移，不需要 rebuild |
 
 ## 三、本版变化及其依据
 
-**本版：退役机制的代码离开包，每轮的规则／习惯注入保留。** 依据是对 5.1.20 正式包的一次审计，决定由维护者做出。
+**本版：`summarize()` 里读来源头的那一行加回去；5.1.21 的压缩缺陷到此为止。**
+
+**缺陷是什么。** 引擎的 `summarize()` 有三种作答方式：由 unified fold 的批次作答；由 citation 折生成摘要；否则走继承式摘要——Host 原有的那一次性的摘要调用，引擎只在它外面做两件事：长的工具结果换成带指针的预览（“原文可用 `session_log` 按折范围取回”），摘要顶上加上这一折的来源头（`[gist · log:<session>#seq=A-B …]`）。第三种方式要读 `this.headers.get(agent)`。5.1.21 删除 4.13 机械摘要那一段时，把紧挨在它上面的 `const header = this.headers.get(agent);` 一并删掉了；下面三处用到 `header` 的地方（预览的参数、提前返回的判断、给摘要加标注）都还在。于是第三种方式一进来就抛 `ReferenceError: header is not defined`，在它调用任何东西之前。
+
+**谁会遇到。** 每一次最后要靠继承式摘要的压缩：citation 折关着（随包 overlay 的默认值就是关）、这个会话不在它的名单里、这一段里没有它用得上的东西（折返回没有可用的 citation 单元）、或者折自己失败后交回继承式摘要。citation 折开着并且每次都成功的安装不受影响——成功的折在这几行之前就返回了。这也是 5.1.21 的验收没有拦住它的原因：两套测试里没有一个用例调用 `summarize()`（本版新增的测试文件是第一个），维护者本机升级到 5.1.21 之后、到打出本包也没有发生过一次压缩（第七节）。
+
+**这样的会话经历了什么。** Host 的压缩事务（`dsh-compaction-basic` 的 `compactSurfaceRegion`）先写下 `compaction/start`，再调用摘要；摘要抛错时，它写下一个带 `error` 的 `compaction/end`，不写 `compaction/summary`，不替换任何内容，然后把错误抛出去。所以每一次失败的尝试在会话记录里留下开始、结束一对标记，上下文原样不动——**没有丢任何东西，只是没有被压缩**。每次模型步骤前的压缩检查都重新尝试、重新失败（Host 每次记一行 `step compaction failed: header is not defined; continuing the turn`；群友报告里面板 recentErrors 的 key 是 `compact`），会话一直涨到 provider 因为超出上下文上限拒绝请求为止。5.1.21 期间没有留下别的后果：没有半截的替换，没有待恢复的折叠，citation 库不增不减。
+
+**修复。** 一行代码，连同它的三行注释，加在 `summarize()` 里预览摘要输入之前：
+
+```js
+const header = this.headers.get(agent);
+```
+
+升级后，下一次压缩检查照常进行：开始标记、带来源头的 `compaction/summary`、替换这一段的检查点消息、不带错误的结束标记。在 5.1.21 上涨过了上限的会话，只要 provider 接受摘要那一次调用（它的输入是被压缩那一段的预览），就在这一次被压缩。
+
+**验证。**
+
+- **回归测试。** 新增一个测试文件 `engine-summarize.test.mjs`（不随包，6 个用例），把走到继承式摘要的三条路各钉一条，加上没有来源头、摘要形状不对、unified fold 批次作答三条边界。同一份测试文件分别对两个正式 tarball 的解包副本运行：对 5.1.21 的源码，6 个里 5 个失败，错误都是 `ReferenceError: header is not defined`（通过的那一个正是批次作答、不经过这几行）；对本包，6 个全过。
+- **真实的压缩事务。** 用已安装 DSH（0.2.2-rc.5）自己的压缩模块、在真实 DSH Electron 里，对一个合成会话跑两个引擎的 `compactRegion`（摘要那一次模型调用换成固定回答，不调用 provider）：5.1.21 的引擎两次都抛 `header is not defined`，每次只多出开始、结束一对标记，结束标记带着这条错误，没有 `compaction/summary`，原有事件逐字节不变、表面原样不动，继承式摘要一次也没有被调用；随后换本包的引擎，在同一个会话上（带着前面两对失败的标记）一次成功——开始标记、顶上带来源头的 `compaction/summary`、替换这一段的检查点消息（`source.kind` 为 `compact-checkpoint`）、不带错误的结束标记；继承式摘要被调用一次，它拿到的预览带着指向本折的来源头。
+- **只改了这一处。** 两个正式 tarball 逐文件比对：`src/engine.mjs` 多出且只多出连续的 4 行（1 行代码、3 行注释），`package.json` 只差版本号，另有文档与 `MANIFEST-v5.json`；其余文件逐字节相同。
+- **没有第二处。** 用 TypeScript 检查器读 5.1.20、5.1.21 和本包的全部模块，找“用了却没有声明”的名字：5.1.21 相对 5.1.20 新增的只有 `engine.mjs` 里这三处 `header`（5.1.20 自己带着的一处在随后被删除的线头模块里）；本包相对 5.1.21 没有新增，这三处消失。
+
+**边界。** 没有在真实会话上、对着真实 provider 跑过一次压缩：本包没有装到维护者本机（第七节），摘要那一次调用在所有验证里都是固定回答。升级前在 5.1.21 上留下的成对失败标记留在会话记录里，那是历史记录；本包不清理、也不改写它们。
+
+**文档。** `RELEASE-NOTES.md` 新增 5.1.22 一节，5.1.21 一节标为“本版未改动”；`INSTALL.md` 加一段；中文安装指南的版本表加 5.1.22 一行、故障分诊加一条“压缩从不成功”；自查表“需要追查的新内容”加一条——升级后仍有 `header is not defined`，说明加载的还是 5.1.21。
+
+### 5.1.21 的变化（本版未改动，照录）
+
+**5.1.21：退役机制的代码离开包，每轮的规则／习惯注入保留。** 依据是对 5.1.20 正式包的一次审计，决定由维护者做出。
 
 **审计怎么做。** 从每个运行时入口出发画 import 图——`src/index.mjs`、`client.js`、`cordis.patch.yml` 里的每个工具行和引擎行——再对照代码和随包预设逐个核对：一个模块不仅要在图上，还要有一条约出厂配置下真能走到的调用路径。5.1.9 那次清理只删了谁也到不了的模块，并写明“已导出但到不了的模块、默认关的开关后面的模块，留待另行决定”；5.1.16 停掉了逐轮摘要 worker。线头工具和标签系统一直没动过。
 
@@ -82,7 +114,7 @@
 
 **行为上的差别。** 记忆主链没有变：recall、自动提示、规则提示、unified fold、重建是同一份代码，不需要 rebuild。差别只有一处，而且是个修复：continuity 根目录里已经有一份 `probe.json` 时，5.1.20 每次引擎启动后的第一步会跳过注入（一段遗留探针里的提前 `return`，排在轮次检查之前），5.1.21 在这一步照常注入。除此之外，把 5.1.20 与 5.1.21 两个引擎并排跑七个场景——全新会话；规则与习惯的改动和折叠；按关键词选中的技能来了又走；连续五轮同样的工具回执；过大的 `rules.md`；带着 `probe.json` 和一个标签的目录；历史图设为 auto——七个场景追加的 carrier 逐字节相同，没有那次跳过的六个场景里 `inject-log.jsonl` 的行也相同。剩下的差别在写出什么，而不在模型看到什么：`probe.json`、`probe2.json`、`probe3.json`、`projection-state.json`、`history-map-probe.json` 不再写；`inject-log.jsonl` 每行的 `news` 字段是布尔值（5.1.20 及以前是一个对象）；carrier 写入失败时的错误键是 `context-inject`（5.1.20 及以前是 `thread-inject`）。另有一处措辞：技能正文的开头说明技能按关键词载入、关键词变化后换下，不再提线头。
 
-**留下的文件。** 退役机制写在 continuity 目录下的文件——出厂 5.1.20 及以前的安装都有上面那五个；用过更早版本的机器上还有 `tags.json`、`tags.md`、`threads.json`、`turn-tags.jsonl`、`bc-index*`、`concepts.md`／`cmap.md`／`keywords.md`、`bootstrap.json`、`training.json`、`audit-state.json` 等——不再被读。本版不删除任何文件；中文安装指南的清理一节列出它们，规则是只归档、不删除。
+**留下的文件。** 退役机制写在 continuity 目录下的文件——出厂 5.1.20 及以前的安装都有上面那五个；用过更早版本的机器上还有 `tags.json`、`tags.md`、`threads.json`、`turn-tags.jsonl`、`bc-index*`、`concepts.md`／`cmap.md`／`keywords.md`、`bootstrap.json`、`training.json`、`audit-state.json` 等——不再被读。5.1.21 不删除任何文件；中文安装指南的清理一节列出它们，规则是只归档、不删除。
 
 **留给以后另行决定的。** 旧版回退检索仍与旧逐轮链共用的读取部分（`pre-step.mjs`）、`read_raw_chunk`、`session_log` 的旧参数、`./citation/turn-align` 与 `./citation/migrate-v2`，以及源码仓库里包之外的历史。
 
@@ -174,7 +206,7 @@
 
 5.1.17 时的已知限制：`grep` 按时间先后列出匹配，默认 20 条、最多 100 条；一个词出现很多次时，最新的一批可能被截掉。**5.1.18 起已解决**（见本节 5.1.18 部分）。
 
-工具清点：源码里共 19 个工具定义。预设现在注册 13 个——`session_log`、`session_asset`、`child_asset`、`ptc_handoff`、`read_seq_range`、`read_raw_chunk`、`memory_recall`、`memory_related`、`memory_rebuild`、`memory_correction`、`memory_forget`、`memory_restore`、`memory_settings`。其余 6 个（`continuity`、`recall`、`recall_exact`、`memory_repair`、`concept_trial`、`concept_propose`）是 5.0.0 起刻意不再注册的旧工具，模块留在源码里，不进预设，所以也不进工具汇总页（5.1.21 起这些模块离开包，见本版第三节）。
+工具清点：源码里共 19 个工具定义。预设现在注册 13 个——`session_log`、`session_asset`、`child_asset`、`ptc_handoff`、`read_seq_range`、`read_raw_chunk`、`memory_recall`、`memory_related`、`memory_rebuild`、`memory_correction`、`memory_forget`、`memory_restore`、`memory_settings`。其余 6 个（`continuity`、`recall`、`recall_exact`、`memory_repair`、`concept_trial`、`concept_propose`）是 5.0.0 起刻意不再注册的旧工具，模块留在源码里，不进预设，所以也不进工具汇总页（5.1.21 起这些模块离开包，见第三节 5.1.21 一节）。
 
 **2. 记忆提示去重只看上下文，身份按命中的种类。** 5.1.16 及以前有两层机制叠在一起：每个真实用户轮次开头，pre-step 先把上一轮的提示从会话表面撤掉；随后决策日志对 30 分钟内注入过的同一条记忆一律记 `recent-duplicate`，不再注入。两层都是按时间或按轮次处理，没有一层看提示是否还在上下文里。维护者主会话的日志（只读统计）：会话记录里有 196 条 `memory-cue` 事件和 197 条 `memory-cue-retired` 事件，几乎每条提示都被撤过一次，存活时间就是到下一个用户轮次——例如 seq 136763 注入、64 秒后 seq 136774 撤掉，seq 136735 注入、137 秒后撤掉；2026-11-27 至 2026-12-02 的决策日志有 249 条决策，其中 3 条被 `recent-duplicate` 拦下（2 条仅因时间窗）。维护者的意见是：用时间来限制这件事没有道理——提示刚过一次折叠，这条记忆就既不在上下文里也不允许回来。
 
@@ -232,9 +264,11 @@
 | `npm run check` | PASS |
 | `npm run check:citation` | PASS |
 | `npm run check:turn-ping` | PASS |
-| 全量 `npm test`（串行） | **295/295 PASS**，0 failed |
+| 全量 `npm test`（串行） | **301/301 PASS**，0 failed |
 | citation 专项 | **248/248 PASS**，0 failed |
-| 新增覆盖（5.1.21） | `citation-protected-head`（重写，4 个用例）：受保护头的判定规则；没有受保护头时 `injectContext` 不追加任何消息；头出现后注入一次、同一轮不重复；真实的 step → system → carrier 序列通过格式检查器（检查器不在时跳过）。`context-carrier`（新，8 个用例）：新会话第一次拿到 `rules.md`／`habits.md` 全文、摘要和路径；没有这两个文件时从包里的模板补上；改了 `rules.md` 后原位替换 carrier、不出现第二条；carrier 被折叠出上下文后带着全文重新注入；上一条用户消息按关键词选中的技能连同正文注入、之后只留一行；连续三轮工具回执没有新内容时分叉提醒；`rules.md` 过大时体积提醒只出一次；每一步在 `inject-log.jsonl` 记一行，写明做了什么、为什么。`citation-release`：列出全部 90 个已删除路径并断言它们既不在包里也不在工作副本里；`src/index.mjs`、`cordis.patch.yml`、`src/engine.mjs` 和 `exports` 表里不再有线头工具、`legacyAbcK`、`safeMode`、历史图、刻面的名字；两份预设都用 `injection.enabled` 开关每轮注入；46 个 `exports` 子路径各自指向包里的文件；README 有“Per-step context carrier”与“Retired mechanisms”两节；发布说明有 5.1.21 一节，5.1.20 一节标为“本版未改动”。5.1.20、5.1.19、5.1.18 与 5.1.17 的覆盖全部保留并通过 |
+| 新增覆盖（5.1.22） | `engine-summarize`（新，一个测试文件，6 个用例，不随包）：走到继承式摘要的三条路——这个 agent 没有 citation 折、这一段里没有 citation 折用得上的东西、折自己失败（只告警一次，`citation fold … failed; using inherited summary`）——每条都只调用一次继承式摘要，长工具结果的预览带着指向本折的来源头，结果顶上加上来源头；agent 没有来源头时结果原样返回；摘要不是内容块列表时不加标注；在 unified fold 批次里的 agent 由批次作答，不调用继承式摘要。同一份测试文件对 5.1.21 正式包的源码运行，6 个里 5 个失败，错误都是 `ReferenceError: header is not defined`（第五节）。`citation-release`：发布说明有 5.1.22 一节，5.1.21 一节标为“本版未改动”。5.1.21、5.1.20、5.1.19、5.1.18 与 5.1.17 的覆盖全部保留并通过 |
+| 用了却没有声明的名字（TypeScript 检查器读全部模块） | 5.1.21 相对 5.1.20 新增 3 处，都在 `engine.mjs`：`header`（本版修复）；5.1.20 自己带着的一处（`threads-core.mjs` 的 `eventText`）随该模块在 5.1.21 离开。本包相对 5.1.21 新增 0 处，那三处消失；剩下的只有运行环境的全局名（`Buffer`、`setImmediate`），检查器不认识它们而已。机器结果：`undefined-names-5.1.22.json` |
+| 5.1.21 覆盖（保留） | `citation-protected-head`（重写，4 个用例）：受保护头的判定规则；没有受保护头时 `injectContext` 不追加任何消息；头出现后注入一次、同一轮不重复；真实的 step → system → carrier 序列通过格式检查器（检查器不在时跳过）。`context-carrier`（新，8 个用例）：新会话第一次拿到 `rules.md`／`habits.md` 全文、摘要和路径；没有这两个文件时从包里的模板补上；改了 `rules.md` 后原位替换 carrier、不出现第二条；carrier 被折叠出上下文后带着全文重新注入；上一条用户消息按关键词选中的技能连同正文注入、之后只留一行；连续三轮工具回执没有新内容时分叉提醒；`rules.md` 过大时体积提醒只出一次；每一步在 `inject-log.jsonl` 记一行，写明做了什么、为什么。`citation-release`：列出全部 90 个已删除路径并断言它们既不在包里也不在工作副本里；`src/index.mjs`、`cordis.patch.yml`、`src/engine.mjs` 和 `exports` 表里不再有线头工具、`legacyAbcK`、`safeMode`、历史图、刻面的名字；两份预设都用 `injection.enabled` 开关每轮注入；46 个 `exports` 子路径各自指向包里的文件；README 有“Per-step context carrier”与“Retired mechanisms”两节；发布说明里 5.1.20 一节标为“本版未改动”（这条断言随版本保留）。5.1.20、5.1.19、5.1.18 与 5.1.17 的覆盖全部保留并通过 |
 | 5.1.20 覆盖（保留） | `citation-cue-presentation`（重写，8 个用例）：1 选加另一个 Topic 里的 2 选，手动 recall 保留四槽；第二名贴近不再静音、Cue δ 不读（δ 0.03／0／0.5 结论相同，τ 仍然把关）；维护者的五条例子（0.702／0.695／0.689／0.681／0.680，τ 0.68 → 出 0.702 与 0.681）；2 选必须过 τ 且换 Topic；永不带最早／最晚；**混排**——维护者的例子（0.688 topic1 的 fact1、0.685 topic1、0.684 topic2……，τ 0.68 → 出 fact1 与 topic2 整个 Topic），Topic 最高分在前、Fact 第二的反向混排，手动 recall 从同一个顺位取槽位；runtime 默认 2 条、`1` 只出 1 条、其他值回落 2。`citation-four-slot-presentation`、`citation-topic-presentation`、`citation-recall-quality-regression` 改到新规则：2 选要过 τ、要换 Topic，带宽内最早／最晚不过 τ 也给（维护者的例子：τ 0.55、1 选 0.57、带宽 0.04、2 选 0.56、最早 0.53、最晚 0.54）；同 Topic 的成员不再当 2 选，也不经时间槽重复出现。`citation-four-slot-presentation` 另加一例：**一个 Topic 只出一次**——1 选的 Fact 与同 Topic 的 Topic 行同为带宽内最早且最晚时只出一条、没有占位行；Topic 行还有别的成员 Fact 时取代 Fact 命中并列出两条；同 Topic 的 Fact 在带宽里不占位而别的 Topic 照出，不补位；Topic 命中在前时它在带宽里的成员 Fact 不占位（内联与 bundle 两种）；自动提示的第二条跳过列出 1 选那条 Fact 的 Topic 行。`citation-cue-presentation`、`citation-topic-presentation`、`citation-presentation-noise` 同步改到“带宽里与已展示命中同 Topic 的条并入那条”。`citation-query-cue`：δ 为 2、缺失或非数字都不再影响判定，τ 非数字才是 `invalid-calibration`。`citation-threshold-settings`：包默认值 τ 0.66／权重 0.78，设置模型里没有 `cueDelta`（带它的请求被拒绝；已存的 `calibration.delta` 原样带着、从不新建），面板没有 Cue δ 控件与提示、共六个数值，cue 权重的运行时回退值跟随包默认值。`citation-presentation-noise`、`citation-release`：候选排名带 `T`／`F`，文档与发布说明写明三条规则、两个新默认值与“一个 Topic 只出一次”，`cue.mjs` 的代码里不再有 `ambiguous-margin`、δ 只剩日志一处，`client.js` 里没有 Cue δ 控件。5.1.19、5.1.18 与 5.1.17 的覆盖全部保留并通过 |
 | 5.1.19 覆盖（保留） | 一个测试文件 `citation-model-docs`（不随包，4 个用例）：`docs/MODEL.md` 固定仓库、revision、四个文件的大小与哈希、两个下载地址，文档里不再出现其他哈希；中文安装指南带同一份身份和同样的两条命令；包里没有模型文件（`package.json` 的 `files` 与 MANIFEST 都没有 `models/`）；三份入口文档都把模型写成单独下载；文档里的两条报错与 embedder 实际抛出的一致。5.1.18 与 5.1.17 的覆盖全部保留并通过 |
 | 5.1.18 覆盖（保留） | `grep` 的头行不带 session id、一处一行；同一模型步骤里的命中合并、长区间写成跨度；注入内容与内部事件不被搜索；`context` 的邻行只有对话；`order`、`afterSeq`／`beforeSeq` 的翻页提示，`roles` 过滤及其两种无命中提示，三个参数校验错误；一次搜索搜不到自己以前的 grep 调用（助手消息里的调用块、调用事件、结果都被跳过，而同一消息里的其他文字和 `get` 的结果仍可搜到）。5.1.17 的覆盖全部保留并通过：身份按命中种类、`keptInContext`、规则提示 τ 0.66、`memory_settings` 的边界、漏折与 `resume` 修复、`catchup` |
@@ -247,29 +281,32 @@
 仅从正式 tarball 解包副本加载，结果 PASS：
 
 - 解包副本与工作副本逐文件一致；MANIFEST 125/125；无 `.bak`／`test/`／`node_modules`。
-- 5.1.21 的清理，从解包副本核对：90 个已删除路径一个都不在包里；`cordis.patch.yml` 与 `src/index.mjs` 里不再有线头工具、`legacyAbcK`、`safeMode`、历史图、`bc.json`、`facets.json` 的名字，两份预设都用 `injection.enabled` 开关每轮注入；46 个 `exports` 子路径各自指向包里的文件；用解包副本自己的引擎在合成会话上跑 `injectContext`——首轮注入一条带 `rules.md` 全文的 carrier（`source.kind` 为 `runtime-context`，节名仍是 `continuity:threads`），同一轮第二步不重复，改动 `rules.md` 后原位替换、表面仍只有一条，临时目录里没有写出 `probe*.json` 与 `projection-state.json`；
+- 5.1.22 的修复，从解包副本核对：（1）把 `engine-summarize.test.mjs` 放在解包副本的源码旁边运行（真实 DSH Electron），6 个用例全过；同一份测试文件放在 5.1.21 正式 tarball 的解包副本旁边运行，6 个里 5 个失败，错误都是 `ReferenceError: header is not defined`；（2）用已安装 DSH 自己的压缩模块，对一个合成会话跑真实的压缩事务（`compactRegion`，摘要那一次模型调用换成固定回答）：5.1.21 的引擎两次都抛 `header is not defined`，每次只多出开始、结束一对标记，没有摘要，原有事件与表面原样不动；本包的引擎在同一个会话上一次提交成功——开始标记、顶上带来源头的 `compaction/summary`、替换这一段的检查点消息、不带错误的结束标记；（3）两个正式 tarball 里的 `src/engine.mjs` 逐行比对，只多出连续的 4 行（1 行代码、3 行注释）；
+- 5.1.21 的清理（本版未改动），从解包副本再次核对：90 个已删除路径一个都不在包里；`cordis.patch.yml` 与 `src/index.mjs` 里不再有线头工具、`legacyAbcK`、`safeMode`、历史图、`bc.json`、`facets.json` 的名字，两份预设都用 `injection.enabled` 开关每轮注入；46 个 `exports` 子路径各自指向包里的文件；用解包副本自己的引擎在合成会话上跑 `injectContext`——首轮注入一条带 `rules.md` 全文的 carrier（`source.kind` 为 `runtime-context`，节名仍是 `continuity:threads`），同一轮第二步不重复，改动 `rules.md` 后原位替换、表面仍只有一条，临时目录里没有写出 `probe*.json` 与 `projection-state.json`；
 - `guides/` 下 4 份指南与发布到群友的版本内容一致（tarball 字节数与哈希以本报告所在分享包的 `SHA256SUMS.txt` 为准）。
 - 面板六个控件（Recall τ、Cue τ、Recall hybrid 权重、Cue hybrid 权重、规则提示 τ、规则提示 δ）存在，没有 Cue δ 控件；5.1.20 改了 Cue τ、Cue hybrid 权重、Recall τ 三个控件的提示文字（Cue τ 的提示写明第一条和第二条都要达到，Cue hybrid 权重的提示以 0.78 为起始值）；规则提示 τ 的默认值显示为 0.66；工具汇总页的 `session_log` 与 `memory_settings` 两行来自实际观测到的 schema。
-- 从解包副本加载 `createBgeEmbedder`：对缺权重文件的目录与不带 `./` 的相对路径，报错原文与 `docs/MODEL.md` 所写逐字相同；`docs/MODEL.md` 与安装指南里的下载、核对和模型检查命令取自解包副本的文档原文，在 Windows PowerShell 5.1 下执行通过（模型检查经维护者本机已安装的包模块运行，`host-adapters.mjs` 与本包逐字节相同）；
+- 从解包副本加载 `createBgeEmbedder`：对缺权重文件的目录与不带 `./` 的相对路径，报错原文与 `docs/MODEL.md` 所写逐字相同；`docs/MODEL.md` 与安装指南里的下载、核对和模型检查命令取自解包副本的文档原文，在 Windows PowerShell 5.1 下执行通过（模型检查经维护者本机已安装的包模块运行，`host-adapters.mjs` 与本包逐字节相同）。下载那一条按原文从官方站 `huggingface.co` 执行——打包当天（2026-12-08）镜像站 `hf-mirror.com` 对所有模型路径返回 308、指向官方站，而 Windows PowerShell 5.1 的 `Invoke-WebRequest` 不跟随这种重定向，所以没有经镜像站验证；
 - 从解包副本加载 `decideCitationCue`、`selectTemporalHits`（cue 与 recall 共用的选择函数）与 `recallCitationShadow`，按 5.1.20 的规则（本版未改动）逐条核对：维护者的两个例子（五条过 0.68 的候选 → 出 0.702 与 0.681；混排例子 → 出 fact1 与 topic2 整个 Topic）、2 选须过 τ 且换 Topic、带宽内最早／最晚不过 τ 也给、第二名贴近不再静音、Cue δ 不读；再在一份合成索引上跑 `recallCitationShadow`，确认返回的 `ranked` 把 Fact 与 Topic 排在同一个顺位里、每行带 `kind`；
 - 一个 Topic 只出一次：从解包副本加载 `buildCitationPresentation`，三例——1 选的 Fact 与同 Topic 的 Topic 行同为带宽内最早且最晚时只出一条、没有占位行；Topic 行还有别的成员 Fact 时取代 Fact 命中、块里列出两条；Topic 命中在前时它在带宽里的成员 Fact 不占位；
 - 包默认值：从解包副本加载 `DEFAULT_CITATION_THRESHOLDS`，Cue τ 为 0.66、cue 权重为 0.78、没有 `cueDelta`；解包副本的 `client.js` 里没有 Cue δ 控件（`memory-cue-delta`），设置接口的源码不再接受 `cueDelta`。
 
-机器结果：`theseus-whale-dsh-continuity-5.1.21.verification.json`、`PACKAGE-VERIFICATION-5.1.21.json`、`5.1.21-scan.json`、`unpacked-rule-check.json`。
+机器结果：`theseus-whale-dsh-continuity-5.1.22.verification.json`、`PACKAGE-VERIFICATION-5.1.22.json`、`5.1.22-scan.json`、`unpacked-rule-check.json`、`unpacked-regression.json`、`undefined-names-5.1.22.json`。
 
 ## 六、隔离安装
 
-`install-5.1.21.ps1` 在独立目录以假 profile 与假 pnpm 执行，结果 PASS：`installedVersion = 5.1.21`，`unrelatedConfigPreserved = true`，安装目录的 125 个文件逐一核对。
+`install-5.1.22.ps1` 在独立目录以假 profile 与假 pnpm 执行，结果 PASS：`installedVersion = 5.1.22`，`unrelatedConfigPreserved = true`，安装目录的 125 个文件逐一核对。
 
 本版没有新的迁移规则：安装器只换了版本号、包哈希和依赖路径，overlay 规则一条没变。保留下来的规则里，5.1.20 的三处会动 overlay，都只动仍等于旧默认值的值：`calibration.tau` 仍是 0.64、0.68 或 0.70 时改到 0.66（`status` 不变，面板上自己选的值保留；没有 `tau` 的 calibration 对象写上 0.66）；五个 hybrid 字段照写，其中 `cueHybridWeight` 写 0.78；`calibration.delta` 不再写（旧值原样保留，没有这个键也不新建）。5.1.17 的那条规则保留：overlay 里 `ruleCue.tau` 仍等于 0.56 或 0.62 时改为 0.66；没有这个键的 overlay 不写入（跟随默认值），其他值保留。隔离测试跑了三遍：第一遍的 overlay 带 `ruleCue.tau = 0.56`，装后为 0.66，`mode` 与 `liveSessionIds` 不变；第二遍带 0.62，装后为 0.66；第三遍带 0.6，装后仍为 0.6。cue 的规则另跑七个 overlay，每个都核对安装后的值、`status`、安装器报告与“无关配置未变”：`calibration.tau` 0.68、0.70、0.64 各自改到 0.66；面板上选的 0.72 保留；没有 `tau` 的 calibration 对象写上 0.66；`cueHybridWeight` 0.8 与 0.5 都写成 0.78；`calibration.delta` 0.02、0.03、0.05 原样不动（0.02 不再像 5.1.13–5.1.19 那样被改成 0.03），没有这个键的装后仍没有。不读也不写 `autoRecall`——隔离测试里 overlay 的 `autoRecall` 前后一致。
 
-安装器保留 5.1.16 起的两项保护：依赖路径指向 `analysis/release-5.1.21/`，与上一版不同，迫使 pnpm 重新解析；装完后从 tgz 里直接读出 `MANIFEST-v5.json`，比对安装目录的 MANIFEST 哈希并逐文件核对全部条目，不一致就抛错回滚。
+安装器保留 5.1.16 起的两项保护：依赖路径指向 `analysis/release-5.1.22/`，与上一版不同，迫使 pnpm 重新解析；装完后从 tgz 里直接读出 `MANIFEST-v5.json`，比对安装目录的 MANIFEST 哈希并逐文件核对全部条目，不一致就抛错回滚。
 
-隔离测试含一个反向用例：假 profile 里预先放旧构建、pnpm 为空操作时，安装器必须拒绝并回滚，回滚后目录里仍是 5.1.20（按代码标记核对：旧构建里仍有 `src/threads-tool.mjs`），overlay 里的 `ruleCue.tau` 也保持原值。结果 PASS。
+隔离测试含一个反向用例：假 profile 里预先放旧构建、pnpm 为空操作时，安装器必须拒绝并回滚，回滚后目录里仍是 5.1.21（按代码标记核对：旧构建的 `src/engine.mjs` 里没有读来源头的那一行），overlay 里的 `ruleCue.tau` 也保持原值。结果 PASS。
 
 ## 七、真实环境边界
 
-- **打包与隔离测试完成时，本构建尚未安装到维护者本机**；维护者本机运行的是 5.1.20。本构建的安装器只在隔离目录里验证过（第六节），每轮注入的新旧对照（第三节）只在合成会话上跑过。维护者本机随后装上本构建的结果记在源码仓库的发布记录里，不在本报告内。
+- **打包与隔离测试完成时，本构建尚未安装到维护者本机**；维护者本机运行的是 5.1.21。本构建的修复只在隔离环境里验证过：两套测试、对两个正式 tarball 解包副本的回归测试，以及用已安装 DSH 的压缩模块在合成会话上跑的压缩事务（第五节）。所有验证里摘要那一次模型调用都是固定回答，没有调用 provider；真实会话上的一次压缩还没有跑过。维护者本机随后装上本构建的结果记在源码仓库的发布记录里，不在本报告内。
+- **维护者本机没有遇到这个缺陷。** 本机自 2026-12-07 14:43 装上 5.1.21 到打出本包时，只有主会话有写入，其中没有任何压缩标记：5.1.21 期间本机没有尝试过压缩。
+- **5.1.21 已于 2026-12-07 安装到维护者本机并通过验收**：离线核对与模型检查 PASS，overlay 的值零变化；启动验收 PASS（14:51，插件加载，没有新的崩溃日志）。
 - **5.1.20 已于 2026-12-03 安装到维护者本机并通过验收**（含“一个 Topic 只出一次”）：离线核对与模型检查 PASS；启动验收 PASS（插件加载，没有新的崩溃日志）。
 - **5.1.19 已于 2026-12-03 02:16 安装到维护者本机并通过验收**：离线核对与模型检查 PASS；启动验收 PASS（09:06 插件加载，没有新的崩溃日志）。
 - **5.1.18 已于 2026-12-02 23:03 安装到维护者本机并通过验收。** 启动验收（23:04）：进程晚于安装完成时间启动，插件 23:04:10 加载，主会话 23:04:17 重开，没有新的崩溃日志，配置、citation state 与 app.asar 的哈希与安装前一致。第一轮（23:19–23:20）：`session_log grep` 返回新头行——22 个命中、17 处、共 10 行、约 2.1k 字符；同一轮里 **`keptInContext` 路径第一次在真机出现**：上一轮注入的 Topic 提示仍在上下文里，本轮最佳命中是同一个 Topic，提示原样保留、没有重注；规则提示 τ 0.66，最高分 0.625 未过线、没有注入。当时装到本机的是修正文档前的 5.1.18 构建：代码与 5.1.18 正式包逐字节相同，只有 `RELEASE-NOTES.md` 与报告的措辞不同（正式包把 5.1.17 那次调用的匹配数由 27 更正为 25）。尚未在真机上遇到触发条件的只剩 `fold-observations.jsonl`（重建完成后的第一次压实）。

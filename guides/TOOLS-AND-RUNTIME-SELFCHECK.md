@@ -1,6 +1,6 @@
-# DSH Continuity 5.1.21 运行与工具自查表
+# DSH Continuity 5.1.22 运行与工具自查表
 
-这份表用于回答：**当前加载的是不是 5.1.21 的 Topic／Fact 记忆主链，工具和自动记忆是否符合预期？**
+这份表用于回答：**当前加载的是不是 5.1.22 的 Topic／Fact 记忆主链，工具和自动记忆是否符合预期？**
 
 判据优先级：真实加载版本与工具 schema > 当前运行返回 > 包内源码或历史原文。旧文件、旧摘要和旧会话内容可以保留，不代表旧机制仍在运行。
 
@@ -26,7 +26,7 @@ Host 完成压缩折
 
 ## 二、当前工具应该是什么
 
-| 工具 | 5.1.21 的正确用途 | 关键参数与边界 |
+| 工具 | 5.1.22 的正确用途 | 关键参数与边界 |
 |---|---|---|
 | `memory_recall` | 主动按 cosine＋BM25 加权 hybrid 寻找 Topic／Fact | `query` 必填且保留完整原句，不拆成孤立关键词；citation 模式不支持 legacy `cursor`；`beforeSeq` 可限制历史边界；最多 4 条；结果是线索，必须回读原文 |
 | `memory_related` | 从已知 `turnId`／`seq` 出发，查找前后相关原始自然轮 | citation 用 `before`／`after`，默认各 5，范围 0–20，不能同时为 0；不是 Topic 邻居列表 |
@@ -54,7 +54,7 @@ continuity（旧 save / load / tag 工具）
 
 5.1.20 及以前的源码目录还留着这些模块，但出厂预设从不注册它们；5.1.21 起模块也离开了包（要保留它们只能停留在 5.1.20）。若真实 schema 出现这些工具，应检查其他插件、旧 bundle 或实验 preset，不要直接删除记忆数据。
 
-`memory_search` **不是 Continuity 5.1.21 提供的工具**。如果模型总用它绕过 `memory_recall`，先查明其独立插件来源；备份后停用对应测试插件并冷启动，避免验收被另一条检索链污染。
+`memory_search` **不是 Continuity 5.1.22 提供的工具**。如果模型总用它绕过 `memory_recall`，先查明其独立插件来源；备份后停用对应测试插件并冷启动，避免验收被另一条检索链污染。
 
 ---
 
@@ -198,7 +198,7 @@ error / failure
 
 5.1.7 起：Facts 结构错误会带反馈重试，预算复核无效时保留原始 Facts（`fact-budget-review-invalid`），Topic 超限先重试再以 `topic-budget-exceeded` 放行；全部折在内存中验证后一次原子提交，提交前失败时 active `state.json` 字节不变。
 
-详细操作与恢复见《Memory-Rebuild-5.1.21-安全操作与值守指南》。
+详细操作与恢复见《Memory-Rebuild-5.1.22-安全操作与值守指南》。
 
 ---
 
@@ -224,9 +224,10 @@ error / failure
 - recall 或 cue 里出现 `TOP 5 (evidence and scores…)` 块，或同一 Topic 的 `[Topic]` 块重复出现（5.1.15 起默认都不应有；`memory_recall({ query, showMatches: true })` 末尾的“候选排名”除外）；
 - 新物化压缩结果仍写 `[Background N]`；
 - 当前运行新生成 ABCK、TAG 归位、`concept_*`、`memory_repair` 工作流；
-- 升级到 5.1.21 后，continuity 根目录下仍新写出 `probe.json`／`probe2.json`／`probe3.json`／`projection-state.json`，或会话目录下仍新写出 `history-map-probe.json`（5.1.20 及以前每轮都写，5.1.21 起不再写；仍在写说明加载的是旧包）；
+- 升级到 5.1.22 后，continuity 根目录下仍新写出 `probe.json`／`probe2.json`／`probe3.json`／`projection-state.json`，或会话目录下仍新写出 `history-map-probe.json`（5.1.20 及以前每轮都写，5.1.21 起不再写；仍在写说明加载的是旧包）；
+- 面板 recentErrors 的 `compact` 下、或日志里，出现 `header is not defined`（5.1.21 的缺陷：最后要靠继承式摘要的压缩一执行就抛错，压缩从不成功，上下文一直涨到 provider 拒绝请求；5.1.22 修复，仍出现说明加载的是 5.1.21；识别与处理见安装指南第九节“压缩从不成功”）；
 - 用旧 `window` 指导 citation related；
-- 用旧单行摘要、`formatErrors`、`liveBaseId` 指导 5.1.21 rebuild；
+- 用旧单行摘要、`formatErrors`、`liveBaseId` 指导 5.1.22 rebuild；
 - 用 `memory_search` 代替正式 recall 验收；
 - help 文本仍是旧版（纯 cosine、最多 3 条），或短词查询持续漏掉已知记忆而 overlay 仍是 `rankBy: cosine`；
 - 无关输入频繁触发自动注入，而 `cueHybridWeight` 仍是 0.5；

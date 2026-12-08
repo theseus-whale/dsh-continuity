@@ -1,6 +1,6 @@
 # Guides
 
-5.1.21 的四份中文指南，与 npm 包内的 `guides/` 同源（包内副本只把 tarball 自身的字节数／哈希写成“见 SHA256SUMS.txt”）：
+5.1.22 的四份中文指南，与 npm 包内的 `guides/` 同源（包内副本只把 tarball 自身的字节数／哈希写成“见 SHA256SUMS.txt”）：
 
 1. [安全自安装与升级指南](INSTALL-AND-UPGRADE.md)：冷安装、唯一性检查、overlay 迁移、回滚
 2. [运行与工具自查表](TOOLS-AND-RUNTIME-SELFCHECK.md)：当前应加载哪些工具，Recall／Cue／Related／Rebuild 各应看到什么
