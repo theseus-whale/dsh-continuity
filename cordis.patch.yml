@@ -8,7 +8,7 @@
 #   2. The `continuity` agent preset: stock tools plus the continuity engine,
 #      unified fold, and memory-resonance support. Public defaults are off;
 #      local overlays enable features explicitly.
-#   3. The `continuity-ptc` preset: the same engine with the PTC executor.
+#   3. The `continuity-ptc` preset: the same engine with the PTC tool registry.
 #
 # The shipped `standard` preset is deliberately NOT overridden. Existing and
 # default sessions keep the stock backend. Rollback = select another preset or
@@ -497,5 +497,5 @@
           - id: tool-plugin-market
             name: '@deepseek-ai/dsh-plugin-market/tools'
             disabled: true
-          - id: tool-executor-ptc
-            name: '@deepseek-ai/dsh-tool-executor-ptc'
+          - id: tool-registry-ptc
+            name: '@deepseek-ai/dsh-tool-registry-ptc'

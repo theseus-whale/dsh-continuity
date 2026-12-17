@@ -1,4 +1,42 @@
-# DSH Continuity 5.1.22 正式包验证报告
+# DSH Continuity 5.1.23 正式包验证报告
+
+验证对象：`@theseus-whale/dsh-continuity@5.1.23`
+
+正式 tarball：`theseus-whale-dsh-continuity-5.1.23.tgz`
+
+## 本版：DSH 0.3.0-rc.3 适配
+
+本版只处理 Host 兼容边界，不改记忆主链：
+
+- 七项 DSH peer 范围收窄为 `>=0.3.0-rc.3 <0.4.0`，Cordis 保持 `>=4.1.0 <5`；不宣称继续支持 0.2 Host。
+- `src/index.mjs` 新增统一的 `readToolCatalog`：rc3 使用 `ToolsService.getAll(scope)`，旧 `schemas(scope)` 仅作防御回退。面板仍只展示真实观察到的 help、description 和 parameters；PTC 直接目录只有 `run_code`，程序 bindings 不冒充直接工具。
+- `cordis.patch.yml` 用 `@deepseek-ai/dsh-tool-registry-ptc` 替换已删除的 `@deepseek-ai/dsh-tool-executor-ptc`。native registry 已由 `dsh-base` 提供，不重复挂载。
+- rc3 的 `BasicCompactionEngine.inject` 新增 `sessionProjections`、`compactionAnsweredRoute` 和异步 `Service.init`。Continuity 已复制 BaseEngine 注入依赖并调用 `super.summarize(...)`，生产代码无需另写 Host 路由；新增测试直接验证 answered route → request header → agent options 的优先级与初始 system 保护。
+
+### 本轮验收记录
+
+| 项目 | 结果 |
+|---|---|
+| 真实 Host | 本机安装的 DSH 0.3.0-rc.3，Electron Node，ASAR 启用 |
+| `npm run check` / `check:citation` / `check:turn-ping` | 全部 PASS |
+| citation 专项 | **254 tests / 253 pass / 0 fail / 1 skipped** |
+| 全量串行测试 | **307 tests / 306 pass / 0 fail / 1 skipped** |
+| 新增 rc3 合同测试 | `citation-host-rc3.test.mjs`，**6/6 PASS**；引擎注入与路由、初始 system、`getAll`／回退、PTC 包名、`agent/pre-step`；发布复核修正了测试对 pre-step decision 的模拟形状，生产运行代码无需追加改动 |
+| 跳过项 | 既有可选 format doctor 不存在，1 项跳过；不是失败 |
+| live 冷安装 | **PASS**（2026-12-17）：5.1.22 → 5.1.23；安装报告位于 `live-backup/install-20261217T230115/install-report.json`；安装快照 127 个包文件、126 条 MANIFEST 内容记录，missing／extra／mismatch／repoMismatch／forbidden 均为 0；overlay 与 citation state 未变 |
+| native 冷启动 | **PASS**：13 个 Continuity 工具唯一可见，要求的 10 个 `action=help` 全部通过；citation state 前后均为 37,855,916 bytes，SHA-256 `44e65174bfb939be7318a712de88be20e519f4a35d65fec28fb375be5a4ff01f`；rebuild active=0，最新 job 为 complete-with-review，error=null |
+| 面板 | **PASS**：桌面面板显示“引擎已挂载”“宿主 5.1.23” |
+| tarball 完整性 | **PASS**：tarball 127 个文件；MANIFEST 登记 126 个内容文件，另含 MANIFEST 自身；missing 0、extra 0、mismatch 0、repoMismatch 0、forbidden 0 |
+
+清单修正：5.1.22 的 MANIFEST 漏登了实际随包的 `guides/README.md`。本版将该既有指南索引补登，因此内容清单由 125 条增至 126 条；不是新增运行时代码。解包副本与发布暂存目录逐文件一致，与工作树内容一致；未改文件保留 5.1.22 的原始换行符，真实改动文件规范化为 LF。`test/`、`node_modules`、`.test-temp`、`*.tgz` 和 `*.bak` 未入包。
+
+边界：live 验收未执行 rebuild、probe、真实 provider 调用或记忆写入。PTC 会话的 direct catalog、真实会话压缩尚未实测；本次主启动日志未找到，因此不能用日志证明启动期不存在所有 mount 错误。合成 Host 合同测试、native 冷启动和包完整性验收不能替代这些场景，也不能替代召回质量验收。本报告写入时尚未执行 npm publish、git commit 或 git push，最终发布状态以 npm 与 Git 的实际结果为准。
+
+---
+
+# 附：DSH Continuity 5.1.22 历史验证报告（原文保留）
+
+以下内容是 5.1.22 发布时的历史记录，其 tarball 哈希、测试计数、live 状态和“本版”均指 5.1.22，不是 5.1.23 的验收结果。
 
 验证对象：`@theseus-whale/dsh-continuity@5.1.22`
 

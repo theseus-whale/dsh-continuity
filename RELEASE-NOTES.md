@@ -1,3 +1,15 @@
+# Release notes — 5.1.23
+
+## DSH 0.3.0-rc.3 Host compatibility; no memory rebuild or overlay migration
+
+- **Peer baseline.** The seven DSH peer ranges now require `>=0.3.0-rc.3 <0.4.0`; Cordis remains `>=4.1.0 <5`. This release does not claim continued support for the 0.2 Host line.
+- **Compaction inheritance stays inherited.** rc3 adds `sessionProjections`, registers `compactionAnsweredRoute`, and provides asynchronous `Service.init` in `BasicCompactionEngine.inject`. Continuity already copies the base engine's injected dependencies and delegates `summarize(...)` to `super.summarize(...)`, so no duplicate Host routing or compaction algorithm is added. New tests exercise the real rc3 base engine: the session projection is present, the answered route outranks request-header and agent-option routes, and the initial system surface remains protected.
+- **Tool catalog API.** The dynamic panel reads `ToolsService.getAll(scope)` on rc3 and retains a defensive `schemas(scope)` fallback for older callers. Observed help, descriptions, and parameters still come from the Host rather than a handwritten catalog. A PTC scope directly exposes only `run_code`; Continuity's program bindings are not misrepresented as model-direct tools.
+- **Preset package rename.** `cordis.patch.yml` mounts `@deepseek-ai/dsh-tool-registry-ptc` instead of the removed `@deepseek-ai/dsh-tool-executor-ptc`. The native registry is already inherited from `dsh-base`; no duplicate native preset row is added.
+- **Memory behavior is unchanged.** No citation generation, storage, ranking, presentation, threshold, or overlay code changes. No rebuild, data migration, or overlay edit is required by this Host adaptation.
+- Validation uses the installed DSH 0.3.0-rc.3 Electron Node runtime with ASAR enabled: `npm run check` PASS, `check:citation` PASS, `check:turn-ping` PASS, citation suite **254 tests / 253 pass / 0 fail / 1 skipped**, serial full suite **307 tests / 306 pass / 0 fail / 1 skipped**. Six new Host-contract tests cover engine injection and route precedence, initial-system protection, `getAll` and the catalog fallback, the PTC package name, and the `agent/pre-step` payload/decision shape. The skip is the pre-existing optional format-doctor case. Package integrity is recorded in `guides/VERIFICATION-REPORT.md`.
+- A live 5.1.22 → 5.1.23 cold install passed on 2026-12-17 without changing overlays or citation state. Native cold start exposed 13 unique Continuity tools, all 10 requested `action=help` checks passed, and the desktop panel showed the engine mounted on Host 5.1.23. No probe, rebuild, provider call, or memory write was performed. A PTC-session direct catalog, a real session compaction, and the unavailable primary startup log remain explicit validation boundaries.
+
 # Release notes — 5.1.22
 
 ## Fix: on 5.1.21 the inherited summary threw before it ran, so a compaction outside a successful citation fold never succeeded
