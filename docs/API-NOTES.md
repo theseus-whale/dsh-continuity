@@ -1,4 +1,4 @@
-# API notes — 5.1.21
+# API notes — 5.1.23
 
 ## Web routes
 
@@ -37,6 +37,8 @@ Every registered Continuity tool accepts:
 ```
 
 It returns the Chinese `HELP` text owned by that tool's implementation module before resolving session, rebuild, provider, embedder, or storage dependencies. Help performs no Host generation, embedding, session read, or state write. The standardized Host description and the dynamic panel catalog use the same text. Normal operation schemas retain their own required fields; complete, mutually exclusive `oneOf` object branches add help without making ordinary arguments optional. The schemas use only the Host-enforced JSON Schema subset; range and identity details remain documented and are enforced by tool implementations where necessary.
+
+On DSH 0.3.0-rc.3 the panel obtains observed tool definitions through `ToolsService.getAll(scope)`; the former `schemas(scope)` call remains only as a defensive fallback. The preset uses `@deepseek-ai/dsh-tool-registry-ptc`, while the native registry is inherited from `dsh-base`. PTC's direct catalog contains `run_code`; other Continuity tools exposed to PTC as program bindings are not listed as model-direct tools.
 
 ```text
 memory_recall({ query, beforeSeq?, showMatches?: boolean })

@@ -137,9 +137,13 @@ The older fullseed fields remain for installations that intentionally retain leg
 
 For a new citation-only installation, keep both legacy worker switches false. Preserve any existing legacy base for rollback even when its worker is disabled. When citation runtime and state are available, recall is citation-only and citation errors are explicit rather than hidden by a legacy fallback.
 
+## DSH 0.3 Host boundary
+
+5.1.23 declares DSH peers `>=0.3.0-rc.3 <0.4.0`. The Host tool catalog is read through `getAll(scope)` on rc3 (with a defensive `schemas(scope)` fallback), and the preset names `@deepseek-ai/dsh-tool-registry-ptc`; the native registry comes from `dsh-base`. Compaction continues to inherit the Host's answered-route, request-header, and agent-option routing plus its initial-system protection. These are code/package compatibility changes only: they do not alter the overlay schema or move any overlay value.
+
 ## Rebuild and storage boundary
 
-A 5.0.x fullseed summary cannot be used directly as a 5.1.21 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
+A 5.0.x fullseed summary cannot be used directly as a 5.1.23 Topic / Fact. Enabling the new memory requires one explicit Host `memory_rebuild` from completed folds and raw natural turns. Routine code or threshold changes do not automatically require another rebuild.
 
 The rebuild writes only beneath the authorized session's `turn-ping/citation-shadow` area and preserves raw events and legacy bases. After complete verification it enables the independent citation state for recall and cue; it does not activate a legacy fullseed base.
 

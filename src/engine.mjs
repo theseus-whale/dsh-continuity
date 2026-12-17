@@ -1555,6 +1555,10 @@ export class ContinuityEngine extends BaseEngine {
         }
       }
     }
+    // The provenance header set for this agent's next summarize() (cleared once compactRegion settles):
+    // every path that gets here — no citation fold, a range with no citation units, a fold that failed —
+    // is the inherited summary, and it is labelled with it.
+    const header = this.headers.get(agent);
     const view = previewSummaryInput(input, {
       header: header ?? null,
       maxChars: 1280,

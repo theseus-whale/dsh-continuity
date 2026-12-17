@@ -729,6 +729,22 @@ async function probeSessionQuery(ctx, cache) {
 }
 
 /**
+ * Read the model-direct tool catalog through the Host API that actually exists.
+ * DSH 0.2 exposed schemas(); 0.3 exposes getAll(), whose ToolDefinition entries
+ * retain help and parameters. A PTC root deliberately returns only run_code;
+ * its program bindings are not model-direct tools and must not be invented here.
+ */
+export function readToolCatalog(tools, scope) {
+  if (typeof tools?.getAll === 'function') {
+    return { entries: tools.getAll(scope) ?? [], observed: true, api: 'getAll' };
+  }
+  if (typeof tools?.schemas === 'function') {
+    return { entries: tools.schemas(scope) ?? [], observed: true, api: 'schemas' };
+  }
+  return { entries: [], observed: false, api: null };
+}
+
+/**
  * Verify the preset-scoped capability without asking the model: which live
  * agents see `session_log`, and which see the convention section. Cached: the
  * prompt assembly is the expensive part and the panel polls every few seconds.
@@ -744,9 +760,9 @@ async function inspectScopes(ctx, cache) {
     const sessionId = agent?.id === undefined ? null : String(agent.id);
     const headerPreset = agent?.session?.header?.agentPreset ?? null;
     const preset = currentPresetOf(agent, projections);
-    const schemas = typeof tools?.schemas === 'function' ? tools.schemas(agent) ?? [] : [];
-    const toolNames = schemas.map((tool) => tool.name);
-    const toolDetails = schemas.filter((tool) => observedToolHelp(tool) !== null)
+    const catalog = readToolCatalog(tools, agent);
+    const toolNames = catalog.entries.map((tool) => tool.name);
+    const toolDetails = catalog.entries.filter((tool) => observedToolHelp(tool) !== null)
       .map((tool) => ({
         name: tool.name,
         help: observedToolHelp(tool),
@@ -770,7 +786,7 @@ async function inspectScopes(ctx, cache) {
       convention,
       toolCount: toolNames.length,
       toolDetails,
-      toolDetailsObserved: typeof tools?.schemas === 'function',
+      toolDetailsObserved: catalog.observed,
     });
   }
   cache.at = Date.now();
