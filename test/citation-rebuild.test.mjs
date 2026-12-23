@@ -367,12 +367,16 @@ test('mixed valid and invalid structure fails probe and retry rebuild instead of
   const mixed = ['[Background 1]', 'Activity: 连续性工程。', '', '[Facts]',
     '[Background 1]决定采用引用方案。', '[Background 1]测试已经通过。', '[Background 9]坏背景的结论。'].join('\n');
   let calls = 0;
+  // Since 5.1.24 probe uses the same maxAttempts as production (default 3). Keep mixed
+  // output for all 3 probe attempts plus the first rebuild attempt, then return valid structure.
   const service = serviceAt(root, history(), async () => {
     calls += 1;
-    return { text: calls <= 2 ? mixed : hostFoldOne };
+    return { text: calls <= 4 ? mixed : hostFoldOne };
   });
   const probe = await service.probe('s1');
   assert.equal(probe.status, 'failed');
+  assert.equal(probe.maxAttempts, 3);
+  assert.equal(probe.attempts.length, 3);
   assert.equal(probe.acceptedUnits, 2);
   assert.equal(probe.invalidReferences, 1);
   assert.match(probe.error, /invalid citation summary/);
@@ -381,7 +385,7 @@ test('mixed valid and invalid structure fails probe and retry rebuild instead of
   assert.equal(complete.status, 'complete');
   assert.equal(complete.acceptedUnits, 2);
   assert.equal(complete.invalidReferences, 0);
-  assert.equal(calls, 3);
+  assert.equal(calls, 5);
   const [stagedFile] = stagedFiles(root, started.jobId);
   const staged = JSON.parse(fs.readFileSync(stagedFile, 'utf8'));
   assert.equal(staged.projection.attempts.length, 2);

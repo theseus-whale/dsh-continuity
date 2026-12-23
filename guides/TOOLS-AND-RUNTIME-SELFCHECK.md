@@ -1,6 +1,6 @@
-# DSH Continuity 5.1.23 运行与工具自查表
+# DSH Continuity 5.1.24 运行与工具自查表
 
-这份表用于回答：**当前加载的是不是 5.1.23 的 Topic／Fact 记忆主链，工具和自动记忆是否符合预期？**
+这份表用于回答：**当前加载的是不是 5.1.24 的 Topic／Fact 记忆主链，工具和自动记忆是否符合预期？**
 
 判据优先级：真实加载版本与工具 schema > 当前运行返回 > 包内源码或历史原文。旧文件、旧摘要和旧会话内容可以保留，不代表旧机制仍在运行。
 
@@ -26,11 +26,11 @@ Host 完成压缩折
 
 ## 二、当前工具应该是什么
 
-| 工具 | 5.1.23 的正确用途 | 关键参数与边界 |
+| 工具 | 5.1.24 的正确用途 | 关键参数与边界 |
 |---|---|---|
 | `memory_recall` | 主动按 cosine＋BM25 加权 hybrid 寻找 Topic／Fact | `query` 必填且保留完整原句，不拆成孤立关键词；citation 模式不支持 legacy `cursor`；`beforeSeq` 可限制历史边界；最多 4 条；结果是线索，必须回读原文 |
 | `memory_related` | 从已知 `turnId`／`seq` 出发，查找前后相关原始自然轮 | citation 用 `before`／`after`，默认各 5，范围 0–20，不能同时为 0；不是 Topic 邻居列表 |
-| `memory_rebuild` | 对当前 session 做一次显式全量格式重建，或查询／恢复旧 job | `action = probe / start / status / cancel / resume / catchup`；不是例行维护，不逐折由调用方写摘要；`resume` 对已完成任务只返回状态、不重跑；`catchup` 用压实事件里已存的摘要补折，不调 provider |
+| `memory_rebuild` | 对当前 session 做一次显式全量格式重建，或查询／恢复旧 job，或只读 probe 单折 | `action = probe / start / status / cancel / resume / catchup`；不是例行维护，不逐折由调用方写摘要；`probe` 只读不写、走生产 `maxAttempts`（默认 3），内部超时默认 600000ms（overlay `citationShadow.probeTimeoutMs`），工具上限 900000ms，超时/外部取消会中止底层模型流并返回 `aborted: true`（外部取消 `timeout: false`）；rebuild 活跃时 probe 返回 `code: "rebuild-in-progress"`，并发 probe 返回 `code: "probe-in-progress"`（两者 `writes: 0`、不发 LLM）；`start`／`resume` 在已有活跃 job 时直接返回原 job 不重复读快照；`resume` 对已完成任务只返回状态、不重跑，复用匹配 staged 前缀且不覆盖旧 attempts，带 `originModel`／`mixedProviders`／`lastResumedWith`；`catchup` 用压实事件里已存的摘要补折，不调 provider |
 | `memory_correction` | 只修正一条仍然有效的 Fact，不负责删除或遗忘 | `unitId`（完整 bu-*）、完整替换 `text`、证据 `turnIds` 必填；保留 unitId 与 Topic 归属并重算向量；不想记起改用 `memory_forget`，已遗忘内容用 `memory_restore` |
 | `memory_forget` | 软遗忘一条 Fact，或一个 Topic 及其全部成员 Facts | `targetType=fact` 只传完整 `unitId`，`targetType=topic` 只传完整 `topicKey`；`expectedFoldId` 可选作身份核验；保留原文，不是隐私擦除；rebuild 后由 Host 映射等价项再恢复遗忘标记 |
 | `memory_restore` | 两阶段恢复软遗忘内容 | `action=search` 只传 `query`，返回最高分一条；确认后 `action=restore` 只传 `forgottenId`；恢复 Fact 会同时恢复父 Topic；不需要 rebuild |
@@ -54,7 +54,7 @@ continuity（旧 save / load / tag 工具）
 
 5.1.20 及以前的源码目录还留着这些模块，但出厂预设从不注册它们；5.1.21 起模块也离开了包（要保留它们只能停留在 5.1.20）。若真实 schema 出现这些工具，应检查其他插件、旧 bundle 或实验 preset，不要直接删除记忆数据。
 
-`memory_search` **不是 Continuity 5.1.23 提供的工具**。如果模型总用它绕过 `memory_recall`，先查明其独立插件来源；备份后停用对应测试插件并冷启动，避免验收被另一条检索链污染。
+`memory_search` **不是 Continuity 5.1.24 提供的工具**。如果模型总用它绕过 `memory_recall`，先查明其独立插件来源；备份后停用对应测试插件并冷启动，避免验收被另一条检索链污染。
 
 ---
 
@@ -198,7 +198,7 @@ error / failure
 
 5.1.7 起：Facts 结构错误会带反馈重试，预算复核无效时保留原始 Facts（`fact-budget-review-invalid`），Topic 超限先重试再以 `topic-budget-exceeded` 放行；全部折在内存中验证后一次原子提交，提交前失败时 active `state.json` 字节不变。
 
-详细操作与恢复见《Memory-Rebuild-5.1.23-安全操作与值守指南》。
+详细操作与恢复见《Memory-Rebuild-5.1.24-安全操作与值守指南》。
 
 ---
 
@@ -224,11 +224,15 @@ error / failure
 - recall 或 cue 里出现 `TOP 5 (evidence and scores…)` 块，或同一 Topic 的 `[Topic]` 块重复出现（5.1.15 起默认都不应有；`memory_recall({ query, showMatches: true })` 末尾的“候选排名”除外）；
 - 新物化压缩结果仍写 `[Background N]`；
 - 当前运行新生成 ABCK、TAG 归位、`concept_*`、`memory_repair` 工作流；
-- 升级到 5.1.23 后，continuity 根目录下仍新写出 `probe.json`／`probe2.json`／`probe3.json`／`projection-state.json`，或会话目录下仍新写出 `history-map-probe.json`（5.1.20 及以前每轮都写，5.1.21 起不再写；仍在写说明加载的是旧包）；
+- 升级到 5.1.24 后，continuity 根目录下仍新写出 `probe.json`／`probe2.json`／`probe3.json`／`projection-state.json`，或会话目录下仍新写出 `history-map-probe.json`（5.1.20 及以前每轮都写，5.1.21 起不再写；仍在写说明加载的是旧包）；
 - 面板 recentErrors 的 `compact` 下、或日志里，出现 `header is not defined`（5.1.21 的缺陷：最后要靠继承式摘要的压缩一执行就抛错，压缩从不成功，上下文一直涨到 provider 拒绝请求；5.1.22 修复，仍出现说明加载的是 5.1.21；识别与处理见安装指南第九节“压缩从不成功”）；
-- DSH 0.3.0-rc.3 下仍引用 `@deepseek-ai/dsh-tool-executor-ptc`，或面板无法读取工具目录：5.1.23 应使用 `@deepseek-ai/dsh-tool-registry-ptc` 和 `ToolsService.getAll(scope)`；PTC 直接目录只有 `run_code` 是正常边界，不要伪造其他直接工具；
+- DSH 0.3.0-rc.3 下仍引用 `@deepseek-ai/dsh-tool-executor-ptc`，或面板无法读取工具目录：5.1.24 应使用 `@deepseek-ai/dsh-tool-registry-ptc` 和 `ToolsService.getAll(scope)`；PTC 直接目录只有 `run_code` 是正常边界，不要伪造其他直接工具；
+- 5.1.24 下 probe 超时后底层模型流仍在后台运行，或 `status`／`state.json` 被 probe 写入（probe 必须 `writes: 0` 且超时即终止流）；
+- 5.1.24 下 rebuild 运行中 `probe` 竟然开始执行 LLM（应秒回 `rebuild-in-progress`），或并发 `probe` 未被 `probe-in-progress` 拦下；
+- 5.1.24 下原地同模型 resume 后前序 staged 折被重新调用 provider、旧 attempts 文件被覆盖、或 `mixedProviders` 被误报；换模型 resume 时 `mixedProviders: true` 和 `originModel`／`lastResumedWith` 反而属于正常诚实记录；
+- `fact-prefix-normalized` 出现在 review reasons 里不等于失败：它是 5.1.24 对干净无编号 `[Facts]` 裸行逐字补编号的预期复核标记（任务正常终点 `complete-with-review`），抽查 Fact 文本与原文一致即可；
 - 用旧 `window` 指导 citation related；
-- 用旧单行摘要、`formatErrors`、`liveBaseId` 指导 5.1.23 rebuild；
+- 用旧单行摘要、`formatErrors`、`liveBaseId` 指导 5.1.24 rebuild；
 - 用 `memory_search` 代替正式 recall 验收；
 - help 文本仍是旧版（纯 cosine、最多 3 条），或短词查询持续漏掉已知记忆而 overlay 仍是 `rankBy: cosine`；
 - 无关输入频繁触发自动注入，而 `cueHybridWeight` 仍是 0.5；

@@ -1,10 +1,10 @@
-# DSH Continuity 5.1.23 memory_rebuild 安全操作与值守指南
+# DSH Continuity 5.1.24 memory_rebuild 安全操作与值守指南
 
-适用于 DSH Continuity 5.1.23 的 Host `memory_rebuild`，当前生成格式为 **Topic + Fact + 原始自然轮引用**，存储格式为 `citation-shadow/v2`。
+适用于 DSH Continuity 5.1.24 的 Host `memory_rebuild`，当前生成格式为 **Topic + Fact + 原始自然轮引用**，存储格式为 `citation-shadow/v2`。
 
 不适用于 Coo 同名工具，也不适用于旧版 `bc-relabel`、A／C／K 表或手工索引替换流程。
 
-用户已经明确要求“重建记忆／升级到 5.1.23 新记忆／安装并重建”后，🐋按本指南完成正常路径，不逐站反问。**异常时停止自动流程，保留现场并报告；不能用反复 probe、start、resume 或重启掩盖根因。**
+用户已经明确要求“重建记忆／升级到 5.1.24 新记忆／安装并重建”后，🐋按本指南完成正常路径，不逐站反问。**异常时停止自动流程，保留现场并报告；不能用反复 probe、start、resume 或重启掩盖根因。**
 
 ---
 
@@ -42,7 +42,7 @@ job 终态字段合格
 ## 二、开始前检查
 
 1. 当前 session 是用户明确授权的 session，不按名称猜 UUID。
-2. 只有一个 Continuity，版本为 `5.1.23`，第一次冷启动验收已通过。
+2. 只有一个 Continuity，版本为 `5.1.24`，第一次冷启动验收已通过。
 3. 当前 session 已列入 `memory-resonance.json` 的 `sessionIds`，`citationShadow.enabled = true`。选择 Continuity 预设时，Host 会自动把当前 sessionId 合并进 `memory-resonance.json` 与 `unified-fold.json` 的 `sessionIds` 并同步运行状态；只有两份 overlay 都已 `enabled: true` 才生效。
 4. 本地小模型 `Xenova/bge-small-zh-v1.5` 的四个文件齐全、哈希核对过（包里不带、插件也不会自己下载，每台机器下载一次：安装指南 3.5），两份 overlay 的 `embeddingModel` 指向它；Host provider、embedder、sessionQuery 均可用。
 5. DSH provider 无 401 或传输故障；凭据由 DSH 管理。
@@ -93,7 +93,7 @@ memory_rebuild({ action: "status" })
 | `incompatible-job` | 旧 job 的 schema／alignment／prompt 不兼容；禁止强续、禁止编辑 job.json |
 | `not-authorized` | 修当前 session allowlist 并冷启动；不得 start |
 
-从 5.1.1–5.1.4（生成 prompt v28）升级到 5.1.23 时，旧 job 会按 `incompatible-job` 处理：不要 resume，按本指南从 probe → 新 start 做一次全量重建，才能得到 v31 的 Topic／Fact。从 5.1.5 及以后升级不需要重建。
+从 5.1.1–5.1.4（生成 prompt v28）升级到 5.1.24 时，旧 job 会按 `incompatible-job` 处理：不要 resume，按本指南从 probe → 新 start 做一次全量重建，才能得到 v31 的 Topic／Fact。从 5.1.5 及以后升级不需要重建。
 
 ---
 
@@ -104,6 +104,16 @@ memory_rebuild({ action: "probe" })
 ```
 
 正常 probe 读取**首个已完成折**的原始自然轮，执行当前生产生成管线，不写 job、folds 或 active state。它不是当前最后一句话的测试，也不是安装探测器。
+
+**5.1.24 probe 契约（重要）**：
+- **与生产一致的参数**：`probe` 走生产 v31 生成器和生产 `maxAttempts`（默认 3），返回 `maxAttempts` 与 `probeTimeoutMs`；只有实验显式传 `promptOverride` 才换提示词，生产操作不要传。
+- **内部超时预算**：默认 `600000ms`（10 分钟），可用 overlay 里 `citationShadow.probeTimeoutMs`（正整数毫秒）调整；工具整体 `timeoutMs` 为 `900000ms`（15 分钟）。不会再在 120 秒撞上工具超时后留下一个后台继续烧 token 的孤儿流。
+- **超时与外部取消都会中止底层模型流**：超时或取消时返回 `status: "failed"`、`aborted: true`、`timeout`（内部预算超时为 `true`，调用方 `exec.signal` 外部取消为 `false`）、`budgetMs`／`probeTimeoutMs`、`maxAttempts`、已产生的 `attempts`，底层 `llm.stream` 收到同一 `AbortSignal` 并结束流。`start`／`resume` 是后台任务，**不绑定**工具调用的 `exec.signal`。
+- **严格单飞与互斥（在读取会话和调用模型之前就拒绝）**：
+  - 当前 session 有 `queued/running/cancelling` 的 rebuild job 时调 `probe`：立即返回 `{ status: "failed", code: "rebuild-in-progress", writes: 0, ... }`，**不读 session、不调 LLM**。rebuild 期间不要 probe，查进度用 `status`。
+  - 同一 session 已有一个 `probe` 在跑时再次调 `probe`：立即返回 `{ status: "failed", code: "probe-in-progress", writes: 0, ... }`，不重复读快照、不发 LLM 请求。
+  - probe 结束、失败、超时或异常退出时都会在 `finally` 释放单飞名额，后续 probe 不受影响。
+- **v31 快照驻留消除**：v31 生成器只接收当前折的 `turnDocs`／`sourceView`，不再接收全量 `events`／`chunks`；probe 在独立函数里选完单折即返回，全量快照和全部折 plans 在第一次 LLM 请求前就离开作用域。
 
 生产操作只使用 `action`；不要传入实验参数 `snapshotPath` 或 `promptOverride`，不要为了让输出好看而替换生产 prompt。`foldId` 只用于已明确目标的隔离诊断。
 
@@ -302,6 +312,12 @@ memory_rebuild({ action: "resume", jobId: "<原 jobId>" })
 
 resume 会复用 cacheKey、原始视图、previousContextHash、schema、alignment 和 promptVersion 都匹配的 staged folds，从最早不可复用折继续。下游折可能因上下文链变化而需要重算，这是正常行为。5.1.17 起，续跑点之前若有 staged fold 缺失或缓存身份已变（例如任务完成后遗忘过一条 Fact），这一折会重新生成，而不是让整个任务报 `citation staging missing`；清点与执行用同一套 cacheKey。
 
+**5.1.24 resume 新增保证**：
+- **复用与不覆盖**：cacheKey（含 sourceViewSha256、previousContextHash、promptVersion、forgottenSha256、alignment、schema）匹配的连续 staged 前缀直接复用、**零 provider 调用**；staged 文件字节不被重写。attempts 证据文件名包含当次运行的 `executionId`，resume 的新 attempts 以新文件名写入，**旧 attempts 文件逐字节保留**。
+- **模型来源如实记录**：job 状态与 `job.json` 同时带 `originProvider`／`originModel`（最初建任务的模型）、`provider`／`model`（本次运行模型）、`mixedProviders`（布尔）和 `lastResumedWith`（本次 resume 的 provider/model/时间）。同模型 resume 时 `mixedProviders` 为 `false`；**换模型 resume 不禁止，但会标 `mixedProviders: true`**，汇报时必须声明混合模型来源。
+- **跨目录恢复安全**：resume 会按当前 home 重算 `shadowRoot` 与 `workRoot`（5.1.23 若 job 目录被复制到别的 home 再 resume，旧 `shadowRoot` 可能写回旧目录，5.1.24 已修）。
+- **OOM 或进程崩溃后的现场恢复**：DSH 因 V8 4GB 堆耗尽退出（代码 134）后，staging 与 attempts 已落盘部分仍在，`state.json` 未被部分写入。升级到 5.1.24 并正常启动后：先 `status` 查原 job（残留的 `running` 会 reconcile 为 `interrupted`），确认 `promptVersion` 仍为 `citation-fold-shadow-v31-identity` 后，用同一 `jobId` `resume` 一次即可，**不要新 start**。不要在 rebuild 活跃期间 probe（会被 `rebuild-in-progress` 拒绝）。
+
 只有满足以下条件才执行：
 
 1. 中断原因已经明确；
@@ -320,6 +336,7 @@ resume 会复用 cacheKey、原始视图、previousContextHash、schema、alignm
 | transport 失败 | 修 Host 网络／provider；保留 cause，不连续 resume |
 | 连续 max-tokens | 查看失败 stage 与输出；由维护者处理生成／预算问题，不无限加 maxTokens |
 | 缺 `[Facts]`、只返回模板、异常短输入 | 5.1.7 起会带上一次错误自动重试一次；仍失败则保存 attempts、usage、finishReason 与原文范围，不手工伪造折 |
+| 01-facts 只给无编号裸行（如 6 行事实不带 `[Fact N]`） | 5.1.24 起：第 2 次重试带上次错误与格式示例；若仍是干净 `[Facts]` 裸行（单行任意非空文本，或多行每行有句末标点 `。！？` 且不含标题／字段标签／`(none)`／`无` 占位），程序**逐字补 `[Fact N]` 编号、不改写文本**并接受，记 review `fact-prefix-normalized`（任务为 `complete-with-review`）。第 3 次非截断重试改用纯格式转换 prompt（只转换上次输出、不重读原文），若第 3 次仍输出可识别的干净裸行同样兜底接受。含标题/备注/无句号断行等非干净形态不会硬猜，保持失败关闭 |
 | Markdown Facts／01r JSON 解析失败 | Facts 一次带反馈重试；01r 复核两次无效则保留原始 Facts（`fact-budget-review-invalid`）。不要用文本替换绕过 parser |
 | invalid references／未知 turn／未知 chunk | 停止；由维护者检查生成与对齐，不猜一个合法地址 |
 | invalid vector／模型缺失 | 报错以 `memory embedder:` 开头就是模型目录的问题：按安装指南 3.5 核对四个文件的大小与哈希，不对就重新下载；向量未修复前不 resume |

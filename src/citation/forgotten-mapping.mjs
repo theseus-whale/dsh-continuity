@@ -114,9 +114,10 @@ function refresh(projection) {
 
 /** Apply verified Host mappings before any new embedding is computed or state is committed. */
 export async function applyForgottenAfterGeneration({
-  provider, projection, forgotten, sessionId, foldId, promptVersion,
+  provider, projection, forgotten, sessionId, foldId, promptVersion, signal = null,
 }) {
   if (!Array.isArray(forgotten) || forgotten.length === 0) return null;
+  signal?.throwIfAborted();
   if (forgotten.some(entry => !String(entry.text ?? '').trim())) {
     throw new Error('memory_rebuild: forgotten source text unavailable; refusing to activate an unmapped fold');
   }
@@ -138,13 +139,17 @@ export async function applyForgottenAfterGeneration({
     promptVersion,
     maxTokens: mappingMaxTokens,
     attempt: 1,
+    ...(signal ? { signal } : {}),
   };
   let response;
   let matches;
   try {
+    signal?.throwIfAborted();
     response = await provider(request);
+    signal?.throwIfAborted();
     matches = parseResponse(response, forgotten, projection);
   } catch (cause) {
+    if (signal?.aborted) signal.throwIfAborted();
     const error = cause instanceof Error ? cause : new Error(String(cause));
     error.forgottenMapping = {
       stage: 'forgotten-mapping', foldId, attempt: 1, maxTokens: mappingMaxTokens,

@@ -706,8 +706,15 @@ async function probeSessionQuery(ctx, cache) {
   }
   const sessionId = String(continuity.session.id);
   try {
-    const snapshot = await query.readSession(continuity.session.id);
-    const events = Array.isArray(snapshot?.events) ? snapshot.events : [];
+    let events;
+    if (typeof continuity.session?.snapshotEvents === 'function') {
+      // snapshotEvents() copies only the reference array; readSession() structuredClones
+      // every event and string on a periodic panel poll.
+      events = continuity.session.snapshotEvents();
+    } else {
+      const snapshot = await query.readSession(continuity.session.id);
+      events = Array.isArray(snapshot?.events) ? snapshot.events : [];
+    }
     cache.value = {
       available: true,
       source: 'ctx.sessionQuery.readSession',
