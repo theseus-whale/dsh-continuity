@@ -1,4 +1,39 @@
-# DSH Continuity 5.1.23 正式包验证报告
+# DSH Continuity 5.1.24 正式包验证报告
+
+验证对象：`@theseus-whale/dsh-continuity@5.1.24`
+
+正式 tarball：`theseus-whale-dsh-continuity-5.1.24.tgz`（包内文档不内嵌 tarball 自身的字节数与 SHA-256，以随包发布的 `SHA256SUMS.txt` 与 `verify-package` 报告为准）
+
+## 本版：无前缀 Facts 兜底、重试去重、probe 超时/取消/单飞互斥与 rebuild/probe 内存驻留修复
+
+本版同时合并两项修复，**不改**记忆生成 prompt 文本（`citation-fold-shadow-v31-identity`）、`schemaVersion`（`citation-unit/v3`）、`alignmentVersion`（`alignment-v2`）、`citation-shadow/v2` 存储格式、检索/排名/阈值和任何既有 overlay 键；5.1.23 → 5.1.24 **不需要 rebuild，不需要 overlay 迁移**：
+
+- **01-facts 无前缀恢复（逐字不改写）**：`normalizeUnnumberedFacts` 在严格 `parseTopicFacts` 失败后生效，从第 2 次尝试起的非截断解析失败检查独立 `[Facts]` 节下的干净裸行——单行非空事实（`single-line`）或多行且每行以句末标点 `。！？`（可带收尾引号/括号）结尾（`terminated-lines`）；遇到下一个 `[` 节头停止收集，遇到标题 `#`、代码围栏、`>`、`**`、`Activity:/Current:/Next:/Name:/Extends:/Facts:` 字段、`注：/备注：/说明：`、`(none)/无/暂无` 等占位行一律拒绝硬猜。接受时逐字补 `[Fact 1]…[Fact N]` 编号，写 `projection.factPrefixNormalization`、`fact-prefix-normalized` warning 与 review reason（终点 `complete-with-review`），`responseText` 保留模型原始文本。
+- **第 3 次纯格式转换 + 全阶段重试输入去重**：`01-facts` 第 3 次非截断重试使用专门的纯格式转换 prompt，chunk 只带 `[待格式转换的上一次输出]\n<上次文本>` 而不重发原文；所有 stage 对 `sha256([prompt, chunk, maxTokens])` 去重，重复时追加 `[重试去重：…]` 与 salt 循环，保证绝不向宿主缓存重发字节相同的请求。`promptOverride` 现在真正作用于 `01-facts` 基础 prompt（占位符照常替换）。
+- **probe 超时、取消与互斥**：`probe` 使用生产 `maxAttempts`（默认 3）与 prompt；内部超时预算默认 `600_000` ms（overlay `citationShadow.probeTimeoutMs` 正整数可调），工具 `timeoutMs` 提升到 `900_000` ms（15 分钟）。`signal` 贯通 `llm-adapter`（传给 `ctx.llm.stream` 并在流前/每事件/流后检查 abort）、forgotten 映射 Host 调用与 v31 阶段循环；超时或外部 `exec.signal` 取消会真正中止底层模型流并返回 `status: "failed"`、`aborted: true`、`timeout`（内部超时 `true`，外部取消 `false`）、`budgetMs`、`probeTimeoutMs`、`maxAttempts`、`attempts`。rebuild 活跃时 probe 秒回 `code: "rebuild-in-progress"`，同会话并发 probe 秒回 `code: "probe-in-progress"`（均 `writes: 0`、不读 session、不调 LLM），名额在 `finally` 释放。`start`／`resume` 不绑定工具调用 signal；后台 rebuild 的 `cancel` 保持折间协作取消语义不变。
+- **消除堆驻留点（针对 4GB V8 OOM）**：v31 generator 参数对象不再包含全量 `events`／`chunks`；probe 用独立 `selectProbePlan` 函数选完单折即释放全量快照/plans/chunks 引用；rebuild 第一遍 `runPlans` 后释放 `initial` 引用、写盘前释放 `latest` 的 plans/events/chunks，并直接复用 `replaceCitationFoldProjections` 返回的已校验 payload（不再多调一次 `readCitationShadow` 解析整份 state）；`runPlans` 只在 forgotten 条目确实缺内联文本时才读 `state.json` 做 hydrate（不再无条件预读并常驻全量解析结果）；面板诊断 `probeSessionQuery` 优先用 `session.snapshotEvents()`（浅拷贝引用数组）替代每 30 秒全量 `structuredClone`。
+- **失败 job 原地 resume 与诚实来源记录**：staging cacheKey 匹配的连续前缀零 provider 调用复用、staging 字节不变；attempt 文件名加入当次 `executionId`，旧 attempt 文件不覆盖；新增 `originProvider`／`originModel`／`mixedProviders`／`lastResumedWith` 字段，换模型 resume 如实标 `mixedProviders: true`；resume 时按当前 home 重算 `shadowRoot`（修复 job 目录复制到其他 home 后 resume 写回旧 home 的问题）。
+
+### 本轮验收记录
+
+| 项目 | 结果 |
+|---|---|
+| 测试运行时 | 本机安装的 DSH 0.3.0-rc.3 Electron Node（`ELECTRON_RUN_AS_NODE=1`，ASAR 启用，未设 `ELECTRON_NO_ASAR`），`--test-concurrency=1` |
+| `npm run check` / `check:citation` / `check:turn-ping` | 全部 exit 0 PASS |
+| citation 专项（`test/citation-*.test.mjs`） | **270 tests / 270 pass / 0 fail / 0 skipped** |
+| 全量串行测试（`test/*.test.mjs`） | **323 tests / 323 pass / 0 fail / 0 skipped** |
+| skipped 说明 | 本环境实测 skipped=0：5.1.23 历史报告里跳过的可选 format doctor 用例在当前工作区环境中实际执行并通过；5.1.23 报告原文在下方历史区保留 |
+| 新增测试 | `test/citation-retry-and-probe-5.1.24.test.mjs`，**16/16 PASS**（不入包，`test/` 不在 `pkg.files`） |
+| 覆盖点 | `normalizeUnnumberedFacts` 边界；群友报告 6 行原文第 2 次逐字恢复（factCalls=2、文本逐字相等、`factPrefixNormalization` 与 review 字段、attempts 证据）；单行恢复；无句号多行第 2 次不硬猜、第 3 次纯格式转换成功且无 normalization review；第 3 次格式修复后返回可识别裸行再兜底；非前缀阶段重试三次 `(prompt, chunk, maxTokens)` 两两不同且出现 `重试去重`；`promptOverride` 占位替换；`llm-adapter` 原样透传 signal 并在 abort 后关闭流；工具 900s 超时与 probe-only signal；端到端 probe 150ms 内部超时与外部 signal 取消（均验证底层流已终止、`timeout` 标志正确、未写 `state.json`）；probe `maxAttempts`/`promptOverride`；v31 probe 与 rebuild 的 generator 参数均无 `events`/`chunks` 键且结果落盘一致；重复 start/resume 不重复 `readSession`；probe 单飞、rebuild 期间拒绝 probe、结束后名额释放；失败 job resume 复用 fold 1 staging（0 次 provider 调用、staging 字节不变）、旧 attempts 逐字节保留且新 attempts 文件名不同、`fact-prefix-normalized` review、同模型 `mixedProviders=false` 与换模型 `mixedProviders=true`／`originModel`／`lastResumedWith` 记录 |
+| tarball 完整性 | **PASS**：tarball 127 个文件；MANIFEST 登记 126 个内容文件，另含 MANIFEST 自身；missing 0、extra 0、mismatch 0、repoMismatch 0、forbidden 0；本次未新增或删除任何 `src/`／`guides/`／入口文件（仅修改既有文件），文件集合与 5.1.23 一致 |
+
+边界：以上测试全部在隔离合成 home 中运行（使用确定性内容哈希 embedder 与 stub provider，超时/取消用例通过真实 `createFullseedLlmProvider` 与 `createHostRebuildService` 配合模拟 `llm.stream` 的 abort 监听验证取消链路）。OOM 驻留根因中的 `structuredClone` 放大与快照文本倍数来自本机合成负载实测，**未**在群友真实的 102 折会话上做升级前后的堆内存对比压测；也**未**将 5.1.24 安装到本机 live profile，未对 live 跑 probe/start/resume/forget，未在群友真实会话上 resume `citation-1797961942875-b1be9f69`。本报告定稿时尚未执行 npm publish、git push 或合并 master。
+
+---
+
+# 附：DSH Continuity 5.1.23 历史验证报告（原文保留）
+
+以下内容是 5.1.23 发布时的历史记录，其中的版本号、tarball 哈希、测试计数（含 1 项 skipped）、live 状态和“本版”均指当时的 5.1.23 环境，不是 5.1.24 的验收结果。
 
 验证对象：`@theseus-whale/dsh-continuity@5.1.23`
 

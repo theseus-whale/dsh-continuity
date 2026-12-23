@@ -1,4 +1,4 @@
-# @theseus-whale/dsh-continuity 5.1.23
+# @theseus-whale/dsh-continuity 5.1.24
 
 Continuity is a DSH Host plugin for explicit, session-scoped continuity memory. Public defaults are **off**. A local overlay must name every authorized session; installing the package does not enable retrieval, injection, archival, or rebuilding.
 
@@ -17,7 +17,7 @@ completed Host compaction fold
 
 The persisted format is `citation-shadow/v2`; the production generation prompt is `citation-fold-shadow-v31-identity`. Topics and Facts are locators, not substitutes for the original conversation. `citationShadow`, `citation-shadow`, and related log fields remain stable compatibility names.
 
-Normal generation uses `01 Facts → 02 Topic Assignment → 03 Topic Update`, followed by one fold-local forgotten-mapping Host call only when forgotten records exist. A malformed Facts response is retried once with the previous error and output; a Facts soft-budget overflow receives one bounded review, and an invalid review keeps the original Facts (`fact-budget-review-invalid`); a remaining overflow is recorded as `fact-budget-exceeded` review evidence rather than silently hidden. A Topic assignment over the limit is retried once and then preserved with `topic-budget-exceeded`. A rebuild validates every fold in memory and commits the active state once, atomically.
+Normal generation uses `01 Facts → 02 Topic Assignment → 03 Topic Update`, followed by one fold-local forgotten-mapping Host call only when forgotten records exist. A malformed Facts response is retried within `maxAttempts` (default 3) with the previous error and output; from attempt 2 a clean `[Facts]` section of bare fact lines (one line, or multiple lines each ending with sentence punctuation and free of headings/labels/placeholders) is deterministically renumbered `[Fact 1]…[Fact N]` verbatim and recorded as `fact-prefix-normalized` review, and a non-truncation attempt 3 switches to a pure format-repair prompt on the previous output. Retries are hashed on `(prompt, chunk, maxTokens)` and never resend byte-identical input. A Facts soft-budget overflow receives one bounded review, and an invalid review keeps the original Facts (`fact-budget-review-invalid`); a remaining overflow is recorded as `fact-budget-exceeded` review evidence rather than silently hidden. A Topic assignment over the limit is retried once and then preserved with `topic-budget-exceeded`. A rebuild validates every fold in memory and commits the active state once, atomically.
 
 ## Tools
 
@@ -26,7 +26,7 @@ Normal generation uses `01 Facts → 02 Topic Assignment → 03 Topic Update`, f
 | `memory_recall` | Hybrid Topic / Fact retrieval (cosine and BM25 lexical evidence, cosine share `0.65` by default; a Fact's Topic text counts toward its lexical evidence). Keep the query as the full original sentence. Citation mode is citation-only and reports errors explicitly. |
 | `memory_related` | From a `turnId` or `seq`, rank neighboring **raw natural turns** with independent `before` / `after` bounds. |
 | `read_seq_range` | Read exact raw event text in an inclusive seq range, with an explicit byte limit. |
-| `memory_rebuild` | Probe, start, inspect, cancel, or resume an explicit Host rebuild for the current session. `resume` leaves a finished job as it is; `catchup` adds the folds that stored compaction summaries lack in citation state, from the summary text and without a provider call. |
+| `memory_rebuild` | Probe, start, inspect, cancel, or resume an explicit Host rebuild for the current session. `probe` is read-only, uses production `maxAttempts`, has a 600s internal budget (overlay `citationShadow.probeTimeoutMs`) under a 900s tool ceiling, aborts its model stream on timeout/cancel, and is single-flight per session (refused as `rebuild-in-progress` or `probe-in-progress`). `resume` leaves a finished job as it is, reuses matching staged folds, never overwrites older attempt files, and reports `originModel` / `mixedProviders` / `lastResumedWith`; `catchup` adds the folds that stored compaction summaries lack in citation state, from the summary text and without a provider call. |
 | `memory_correction` | Correct one active `bu-*` Fact after reading its evidence; it does not implicitly forget or restore. |
 | `memory_forget` | Soft-forget one Fact, or one Topic and all member Facts, with explicit cascade provenance. |
 | `memory_restore` | Search one best forgotten candidate, then confirm its `forgottenId` to restore it and recompute vectors. |
@@ -117,12 +117,12 @@ Upgrading does not delete what earlier versions left behind, so the install guid
 ## Install and upgrade
 
 ```text
-npm install <path-to-theseus-whale-dsh-continuity-5.1.23.tgz> --ignore-scripts --no-audit --no-fund
+npm install <path-to-theseus-whale-dsh-continuity-5.1.24.tgz> --ignore-scripts --no-audit --no-fund
 ```
 
 Use only the scoped package `@theseus-whale/dsh-continuity`, with one Host bundle and one client entry. See [INSTALL.md](INSTALL.md) for backup, identity checks, cold-start acceptance, configuration, and rollback.
 
-A 5.0.x legacy fullseed summary is not a 5.1.23 Topic / Fact memory. Enabling the new memory after a 5.0.x upgrade requires one explicit full `memory_rebuild` from completed folds and their raw natural turns. Memory generated by 5.1.1–5.1.4 (prompt v28) also needs one rebuild to obtain v31 Topic / Fact content; 5.1.5 and later share the v31 prompt, and routine code upgrades from there do not require another rebuild. A rebuild preserves the legacy fullseed base for rollback; after complete validation it writes and enables the independent `citation-shadow/state.json` used by citation recall and cue.
+A 5.0.x legacy fullseed summary is not a 5.1.24 Topic / Fact memory. Enabling the new memory after a 5.0.x upgrade requires one explicit full `memory_rebuild` from completed folds and their raw natural turns. Memory generated by 5.1.1–5.1.4 (prompt v28) also needs one rebuild to obtain v31 Topic / Fact content; 5.1.5 and later share the v31 prompt, and routine code upgrades from there (including 5.1.23 → 5.1.24) do not require another rebuild or overlay migration. A failed, cancelled or interrupted v31 job from 5.1.23 can be resumed in place on 5.1.24 with the same `jobId`, reusing its staged fold prefix. A rebuild preserves the legacy fullseed base for rollback; after complete validation it writes and enables the independent `citation-shadow/state.json` used by citation recall and cue.
 
 ## Automatic session enrollment on preset selection
 
@@ -152,7 +152,7 @@ The 38 `exports` subpaths that pointed at these modules are removed as well (see
 Four Chinese guides ship inside the package under `guides/`:
 
 - [Install and upgrade](guides/INSTALL-AND-UPGRADE.md): cold install, identity checks, overlay migration (the five hybrid fields), rollback.
-- [Tools and runtime self-check](guides/TOOLS-AND-RUNTIME-SELFCHECK.md): what the loaded 5.1.23 toolchain should look like.
+- [Tools and runtime self-check](guides/TOOLS-AND-RUNTIME-SELFCHECK.md): what the loaded 5.1.24 toolchain should look like.
 - [Memory rebuild operations](guides/MEMORY-REBUILD-OPERATIONS.md): probe, start, watch, accept; cancellation and recovery.
 - [Verification report](guides/VERIFICATION-REPORT.md): what was and was not verified for this release.
 
@@ -175,4 +175,4 @@ DSH Host supplies the declared peer packages
 Local copy of Xenova/bge-small-zh-v1.5 when memory is enabled (not in the package: download it once per machine, docs/MODEL.md)
 ```
 
-The inherited candidate baseline was verified against DSH desktop runtime `0.2.2-rc.3`, Cordis `4.1.0`, and Host peer packages `0.2.2-rc.3`. Version 5.1.23 targets DSH `0.3.0-rc.3` and is exercised in that installed Host's real Electron Node runtime with ASAR enabled. It adds rc3 coverage for engine injection and answered-route precedence, initial-system protection, `ToolsService.getAll`, the PTC registry package, and `agent/pre-step`; the citation and serial full suites also run in that runtime (counts in RELEASE-NOTES.md and guides/VERIFICATION-REPORT.md). This is a tested baseline, not a claim of support for every future Host or for the retired 0.2 line. Formal-package verification is recorded in the accompanying release report; package integrity and structural tests do not prove retrieval answer quality or a real provider/session compaction.
+The inherited candidate baseline was verified against DSH desktop runtime `0.2.2-rc.3`, Cordis `4.1.0`, and Host peer packages `0.2.2-rc.3`. Version 5.1.23 targeted DSH `0.3.0-rc.3`; version 5.1.24 keeps that exact `>=0.3.0-rc.3 <0.4.0` peer baseline and Host adaptation and is likewise exercised in that installed Host's real Electron Node runtime with ASAR enabled. 5.1.24 changes rebuild/probe retry, timeout, mutual-exclusion and memory-residency behavior only; v31 prompt text, `citation-fold-shadow-v31-identity`, `citation-unit/v3`, `alignment-v2` and `citation-shadow/v2` are unchanged. It adds rc3 coverage for engine injection and answered-route precedence, initial-system protection, `ToolsService.getAll`, the PTC registry package, and `agent/pre-step`; the citation and serial full suites also run in that runtime (counts in RELEASE-NOTES.md and guides/VERIFICATION-REPORT.md). This is a tested baseline, not a claim of support for every future Host or for the retired 0.2 line. Formal-package verification is recorded in the accompanying release report; package integrity and structural tests do not prove retrieval answer quality or a real provider/session compaction.

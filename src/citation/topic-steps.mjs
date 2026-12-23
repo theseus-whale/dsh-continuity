@@ -55,6 +55,43 @@ function parseFactsWithForgotten(value, hasForgotten) {
   return parseTopicFacts(value);
 }
 
+const TERMINATED_FACT_LINE = /[。！？][”’）)\]]?$/;
+const NON_FACT_STRUCTURE_LINE = /^(?:#{1,6}\s|```|>\s|\*\*|(?:Activity|Current|Next|Name|Extends|Facts)\s*:|(?:注|备注|说明)\s*[:：])/i;
+const EMPTY_PLACEHOLDER_LINE = /^(?:\s*\(\s*none[^)]*\)\s*|\s*(?:无|暂无|无事实|无相关事实|无内容)\s*[。.!！]?)$/i;
+
+/**
+ * Conservative fallback when the strict parser finds zero Fact rows because the
+ * model omitted [Fact N] prefixes. Never rewrites text: it only numbers complete
+ * lines that already form a Fact. Multi-line candidates must all end with a
+ * sentence terminator so a wrapped sentence is never split into two facts.
+ */
+export function normalizeUnnumberedFacts(value) {
+  try {
+    parseTopicFacts(value);
+    return null;
+  } catch {
+    // Strict parse failed; try deterministic prefix-only normalization below.
+  }
+  const lines = cleanText(value).split(/\r?\n/);
+  const section = lines.findIndex(line => line.trim() === '[Facts]');
+  if (section < 0) return null;
+  const rows = [];
+  for (let index = section + 1; index < lines.length; index += 1) {
+    const line = lines[index].trim();
+    if (line.startsWith('[')) break;
+    if (!line) continue;
+    if (NON_FACT_STRUCTURE_LINE.test(line) || EMPTY_PLACEHOLDER_LINE.test(line)) return null;
+    rows.push(line);
+  }
+  if (rows.length === 0) return null;
+  if (rows.length === 1) return { facts: [{ id: 1, text: rows[0] }], mode: 'single-line' };
+  if (!rows.every(row => TERMINATED_FACT_LINE.test(row))) return null;
+  return {
+    facts: rows.map((text, index) => ({ id: index + 1, text })),
+    mode: 'terminated-lines',
+  };
+}
+
 export function parseBudgetReviewFacts(value) {
   try { return parseTopicFacts(value); } catch (originalError) {
     let rows;
@@ -179,10 +216,12 @@ function addReview(projection, reason) {
 export async function generateTopicCitationSummary({
   provider, embedder, sessionId, foldId, turnDocs, sourceView,
   previousBackgrounds = [], forgotten = [], from = null, to = null, maxAttempts = 3, maxTokens = 4096, onAttempt = null,
+  promptOverride = null, signal = null,
 }) {
   if (typeof provider !== 'function') throw new TypeError('citation fold: provider required');
   if (typeof embedder !== 'function') throw new TypeError('citation fold: embedder required for alignment');
   if (!Array.isArray(turnDocs)) throw new TypeError('citation fold: turnDocs required');
+  signal?.throwIfAborted();
   const factLimit = citationFactBudget(turnDocs.length);
   const topicLimit = citationTopicBudget(turnDocs.length);
   const attempts = [];
@@ -190,45 +229,92 @@ export async function generateTopicCitationSummary({
   let globalAttempt = 0;
   let lastResponse = null;
 
-  async function callStage(stage, prompt, chunk, parse, stageMaxAttempts = maxAttempts, retryFeedback = null) {
+  async function callStage(stage, prompt, chunk, parse, stageMaxAttempts = maxAttempts, retryFeedback = null, options = {}) {
+    const { recover = null, formatRepairPrompt = null } = options;
+    const throwIfAborted = () => {
+      if (!signal?.aborted) return;
+      try { signal.throwIfAborted(); }
+      catch (error) {
+        if (error && typeof error === 'object' && !Array.isArray(error.attempts)) error.attempts = [...attempts];
+        throw error;
+      }
+    };
+    const sentSignatures = new Set();
     let failure = null;
     let stageLastResponse = null;
     for (let stageAttempt = 1; stageAttempt <= stageMaxAttempts; stageAttempt += 1) {
+      throwIfAborted();
       globalAttempt += 1;
-      const attemptTokens = failure && /provider finish reason|reached maxTokens/.test(failure)
-        ? Math.min(16384, maxTokens * 2) : maxTokens;
+      const isTruncationFailure = Boolean(failure && /provider finish reason|reached maxTokens/.test(failure));
+      const attemptTokens = isTruncationFailure ? Math.min(16384, maxTokens * 2) : maxTokens;
+      const previousText = String(stageLastResponse?.text ?? '').trim();
       let attemptPrompt = prompt;
       let attemptChunk = chunk;
       if (failure && retryFeedback) {
         const feedback = retryFeedback({
           stage, failure, attempt: stageAttempt,
-          previousText: String(stageLastResponse?.text ?? '').trim(),
+          previousText,
         });
         if (feedback?.prompt) attemptPrompt = `${prompt}\n\n${feedback.prompt}`;
         if (feedback?.chunk) attemptChunk = `${chunk}\n\n${feedback.chunk}`;
       }
+      // Later format-only retries operate on the previous invalid output instead of
+      // re-summarizing raw source, which also guarantees a different input from attempt 2.
+      if (failure && !isTruncationFailure && stageAttempt >= 3 && typeof formatRepairPrompt === 'function' && previousText) {
+        attemptPrompt = formatRepairPrompt({ stage, failure, attempt: stageAttempt, maxAttempts: stageMaxAttempts, previousText });
+        attemptChunk = `[待格式转换的上一次输出]\n${previousText}`;
+      }
+      // temperature is 0 and the host caches prefixes: byte-identical input reproduces the
+      // same invalid output. Never send an already-sent (prompt, chunk, maxTokens) triple.
+      let signature = sha256(JSON.stringify([attemptPrompt, attemptChunk, attemptTokens]));
+      if (sentSignatures.has(signature)) {
+        attemptPrompt = `${attemptPrompt}\n\n[重试去重：本阶段第 ${stageAttempt} 次尝试（全局第 ${globalAttempt} 次）。此前相同输入未产出合格结果，请改变结构组织方式重新输出，切勿重复上一次无效文本。]`;
+        let salt = 1;
+        while (sentSignatures.has(sha256(JSON.stringify([attemptPrompt, attemptChunk, attemptTokens])))) {
+          salt += 1;
+          attemptPrompt = `${attemptPrompt}\n[请求序号 ${stageAttempt}.${salt}]`;
+        }
+        signature = sha256(JSON.stringify([attemptPrompt, attemptChunk, attemptTokens]));
+      }
+      sentSignatures.add(signature);
       stageInputs.push({ stage, prompt: attemptPrompt, chunk: attemptChunk });
       let response;
       try {
         response = await provider({
           prompt: attemptPrompt, chunk: attemptChunk, chunkId: foldId, sessionId, purpose: 'compaction',
           promptVersion: TOPIC_CITATION_PROMPT_VERSION, maxTokens: attemptTokens, attempt: globalAttempt,
+          ...(signal ? { signal } : {}),
         });
       } catch (error) {
+        throwIfAborted();
         failure = String(error?.message ?? error);
         const evidence = { attempt: globalAttempt, stage, ok: false, error: failure, maxTokens: attemptTokens };
         attempts.push(evidence);
         if (typeof onAttempt === 'function') onAttempt(evidence);
         continue;
       }
+      throwIfAborted();
       lastResponse = response;
       stageLastResponse = response;
       const responseText = String(response?.text ?? '').trim();
       const truncation = truncationError(response, attemptTokens);
       let value = null;
+      let recoveredFromError = null;
+      let normalizationMode = null;
       if (responseText && !truncation) {
         try { value = parse(responseText); failure = null; }
-        catch (error) { failure = String(error?.message ?? error); }
+        catch (error) {
+          failure = String(error?.message ?? error);
+          if (typeof recover === 'function' && stageAttempt >= 2) {
+            const recovered = recover(responseText, { failure, stageAttempt });
+            if (recovered && Array.isArray(recovered.value) && recovered.value.length > 0) {
+              value = recovered.value;
+              recoveredFromError = failure;
+              normalizationMode = recovered.mode ?? null;
+              failure = null;
+            }
+          }
+        }
       } else {
         failure = truncation ?? 'empty-summary';
       }
@@ -238,6 +324,7 @@ export async function generateTopicCitationSummary({
         acceptedUnits: stage.startsWith('01') && value ? value.length : 0,
         backgrounds: stage === '02-topic-assignment' && value ? value.assignments.length : 0,
         responseText, error: failure,
+        ...(recoveredFromError ? { recovered: true, recoveredFromError, normalizationMode } : {}),
       };
       attempts.push(evidence);
       if (typeof onAttempt === 'function') onAttempt(evidence);
@@ -254,16 +341,27 @@ export async function generateTopicCitationSummary({
   const rawChunk = `[Current Raw Turns]\n${sourceView}`;
   const factCharBudget = factLimit * 50;
   const topicCharBudget = topicLimit * 100;
+  let factPrefixNormalization = null;
+  const factsBasePrompt = (typeof promptOverride === 'string' && promptOverride.trim() ? promptOverride : TOPIC_FACTS_PROMPT)
+    .replaceAll('{{factLimit}}', String(factLimit))
+    .replaceAll('{{factCharBudget}}', String(factCharBudget));
   const extracted = await callStage(
-    '01-facts', TOPIC_FACTS_PROMPT
-      .replaceAll('{{factLimit}}', String(factLimit))
-      .replaceAll('{{factCharBudget}}', String(factCharBudget)), rawChunk,
+    '01-facts', factsBasePrompt, rawChunk,
     text => parseFactsWithForgotten(text, forgotten.length > 0),
     maxAttempts,
-    ({ failure, previousText }) => ({
-      prompt: `上一次 Facts 输出结构无效：${failure}。请只修正输出结构，保留事实语义与数量。逐条使用 [Fact N] 编号，严格按以下格式输出：\n[Facts]\n[Fact 1]……\n[Fact 2]……\n...\n[Fact N]……\n每条 Fact 一行或明确续行；不得改变本质或上限语义，不得删除、合并或新增事实。只输出 Facts。`,
+    ({ failure, previousText, attempt }) => ({
+      prompt: `上一次 Facts 输出结构无效：${failure}。请只修正输出结构，保留事实语义与数量。逐条使用 [Fact N] 编号，严格按以下格式输出：\n[Facts]\n[Fact 1]……\n[Fact 2]……\n...\n[Fact N]……\n每条 Fact 一行或明确续行；不得改变本质或上限语义，不得删除、合并或新增事实。只输出 Facts。${attempt >= 3 ? `\n（第 ${attempt} 次修正：不要重复上一次的无效格式；若仍是纯前缀缺失，逐行为事实补上 [Fact 1] 起始的连续编号，不改写句子。）` : ''}`,
       chunk: previousText ? `[上一次无效的 Facts 输出]\n${previousText}` : null,
     }),
+    {
+      recover: (text, info) => {
+        const normalized = normalizeUnnumberedFacts(text);
+        if (!normalized) return null;
+        factPrefixNormalization = { ...normalized, error: info.failure };
+        return { value: normalized.facts, mode: normalized.mode };
+      },
+      formatRepairPrompt: ({ failure, attempt, maxAttempts: limit }) => `任务：把上一次未通过结构校验的 Facts 输出做纯格式转换（第 ${attempt}/${limit} 次尝试）。上一次失败原因：${failure}。\n要求：\n1. 只输出一个 [Facts] 段，不要输出其他章节、解释或 Markdown 代码围栏。\n2. 每一条事实独占一行，行首依次写 [Fact 1]、[Fact 2]……连续编号（格式：[Fact 1]事实原文，下一行 [Fact 2]事实原文）。\n3. 逐字保留事实文本与条数，不重新总结原文、不改写、不合并、不增删事实；折行续句合并回同一行事实。`,
+    },
   );
   let parsedFacts = extracted.value;
   let factBudgetReview = { exceeded: false, attempts: 1, initialCount: parsedFacts.length, finalCount: parsedFacts.length };
@@ -411,6 +509,17 @@ export async function generateTopicCitationSummary({
   projection.assignmentAudit = assignmentAudit;
   projection.topicUpdateAudit = topicUpdateAudit;
   projection.stageHostInputSha256 = sha256(JSON.stringify(stageInputs));
+  if (factPrefixNormalization) {
+    projection.factPrefixNormalization = {
+      mode: factPrefixNormalization.mode, count: factPrefixNormalization.facts.length,
+      fromError: factPrefixNormalization.error,
+    };
+    projection.review.warnings.push({
+      code: 'fact-prefix-normalized', count: factPrefixNormalization.facts.length,
+      mode: factPrefixNormalization.mode,
+    });
+    addReview(projection, 'fact-prefix-normalized');
+  }
   if (factBudgetReview.exceeded) {
     projection.review.warnings.push({ code: 'fact-budget-exceeded', count: facts.length, limit: factLimit });
     addReview(projection, 'fact-budget-exceeded');

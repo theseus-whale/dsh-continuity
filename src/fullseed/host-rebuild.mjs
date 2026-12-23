@@ -74,6 +74,7 @@ export function createHostRebuildService({
       home, sessionQuery, provider, embedder, allowedSessionIds, providerName, model,
       maxAttempts: citationShadow.maxAttempts ?? 3,
       maxTokens: citationShadow.maxTokens ?? 4096,
+      probeTimeoutMs: citationShadow.probeTimeoutMs ?? 600_000,
       embedding: citationShadow.embedding ?? undefined,
       generator: generateTopicCitationSummary,
       promptVersion: TOPIC_CITATION_PROMPT_VERSION,
@@ -152,14 +153,17 @@ export function createHostRebuildService({
   }
 
   return {
-    async probe(sessionId) {
+    async probe(sessionId, options = {}) {
       sessionId = String(sessionId);
       if (allowedSessionIds && !allowedSessionIds.has(sessionId)) return { status: 'not-authorized', sessionId };
+      const signal = options?.signal ?? null;
+      signal?.throwIfAborted();
       const current = allEvents(await sessionQuery.readSession(sessionId));
       const first = chunksFor(sessionId, current.events, current.checkpoint)[0];
       try {
         const response = await provider({
           prompt: SUMMARY_PROMPT, chunk: first.rawText, chunkId: first.chunkId, sessionId,
+          ...(signal ? { signal } : {}),
         });
         const summaryText = String(response?.text ?? '').trim();
         const formatErrors = [];

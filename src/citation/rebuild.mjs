@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
-import { buildCitationFoldPlans, listCitationFoldMarkers, CITATION_PROMPT_VERSION } from './fold.mjs';
+import { buildCitationFoldPlans, listCitationFoldMarkers, CITATION_PROMPT_VERSION, TOPIC_CITATION_PROMPT_VERSION } from './fold.mjs';
 import { observeCitationFoldSummary, citationSummaryText } from './observe.mjs';
 import { CITATION_ALIGNMENT_VERSION, citationContextHash } from './alignment-v2.mjs';
 import { SENTENCE_CITATION_SCHEMA_VERSION } from './parse.mjs';
@@ -11,6 +11,7 @@ import { acquireLock } from '../fullseed/storage.mjs';
 import { forgottenDigest, forgottenForFold, hydrateForgotten } from './forgotten.mjs';
 import { applyForgottenAfterGeneration } from './forgotten-mapping.mjs';
 import { atomicWriteJson } from './atomic-file.mjs';
+import { generateTopicCitationSummary } from './topic-steps.mjs';
 
 const activeJobs = new Map();
 const ACTIVE_STATES = new Set(['queued', 'running', 'cancelling']);
@@ -41,6 +42,8 @@ function publicState(job) {
   return {
     jobId: job.jobId, sessionId: job.sessionId, status: job.status,
     engine: 'host-ctx.llm', mode: 'citation-shadow', provider: job.providerName, model: job.model,
+    originProvider: job.originProvider ?? job.providerName, originModel: job.originModel ?? job.model,
+    mixedProviders: Boolean(job.mixedProviders), lastResumedWith: job.lastResumedWith ?? null,
     checkpoint: job.checkpoint, latestCheckpoint: job.latestCheckpoint ?? null,
     totalFolds: job.totalFolds, completedFolds: job.completedFolds ?? 0,
     acceptedUnits: job.acceptedUnits ?? 0, invalidReferences: job.invalidReferences ?? 0,
@@ -107,16 +110,21 @@ export function citationFoldCacheKey({ sourceViewSha256, previousContextHash, pr
 
 export function createCitationRebuildService({
   home, sessionQuery, provider, embedder, allowedSessionIds = null,
-  providerName = 'deepseek-official', model = 'deepseek-flash', maxAttempts = 3, maxTokens = 4096,
+  providerName = 'deepseek-official', model = 'deepseek-flash', maxAttempts = 3, maxTokens = 4096, probeTimeoutMs = 600_000,
   embedding = { model: 'Xenova/bge-small-zh-v1.5', revision: 'local-q8-cls-l2', dimensions: 512 },
   generator = generateCitationSummary, promptVersion = CITATION_PROMPT_VERSION,
 }) {
   if (typeof sessionQuery?.readSession !== 'function') throw new Error('memory_rebuild: Host sessionQuery required');
   if (typeof provider !== 'function' || typeof embedder !== 'function') throw new Error('memory_rebuild: Host provider/embedder required');
   if (!Number.isInteger(maxTokens) || maxTokens <= 0) throw new Error('memory_rebuild: citation maxTokens must be a positive integer');
+  if (!Number.isInteger(probeTimeoutMs) || probeTimeoutMs <= 0) throw new Error('memory_rebuild: citation probeTimeoutMs must be a positive integer');
   const shadowRoot = sessionId => path.join(home, 'sessions', String(sessionId), 'turn-ping', 'citation-shadow');
   const jobRoot = sessionId => path.join(shadowRoot(sessionId), 'citation-rebuild-jobs');
   const stagedPath = (job, plan) => path.join(job.workRoot, 'folds', `${sha256(plan.foldId)}.json`);
+  // v31 generates strictly from the fold's own turnDocs/sourceView and never reads the
+  // session-wide events/chunks arrays; omitting them keeps only one fold in scope.
+  const isV31Generator = generator === generateTopicCitationSummary || promptVersion === TOPIC_CITATION_PROMPT_VERSION;
+  const activeProbes = new Set();
 
   function readStaged(job, plan, cacheKey) {
     const file = stagedPath(job, plan);
@@ -148,7 +156,8 @@ export function createCitationRebuildService({
     let error = null;
     try {
       generated = await generator({
-        provider, embedder, sessionId: job.sessionId, foldId: plan.foldId, events, chunks,
+        provider, embedder, sessionId: job.sessionId, foldId: plan.foldId,
+        ...(isV31Generator ? {} : { events, chunks }),
         turnDocs: plan.turnDocs, sourceView: plan.sourceView, previousBackgrounds, forgotten: [],
         softUnitTarget: plan.softUnitTarget, from: plan.from, to: plan.to, maxAttempts, maxTokens,
       });
@@ -157,8 +166,8 @@ export function createCitationRebuildService({
     }
     const attempts = generated?.attempts ?? error?.attempts ?? [];
     for (const evidence of attempts) {
-      atomicJson(path.join(job.workRoot, 'attempts', `${sha256(plan.foldId)}-${evidence.attempt}.json`), {
-        foldId: plan.foldId,
+      atomicJson(path.join(job.workRoot, 'attempts', `${sha256(plan.foldId)}-${job.executionId ?? 'run'}-${evidence.attempt}.json`), {
+        foldId: plan.foldId, executionId: job.executionId ?? null,
         previousContextHash: citationContextHash(previousBackgrounds),
         hostInputSha256: sha256(hostInput), forgottenSha256,
         forgottenIds: forgotten.map(entry => entry.id),
@@ -255,8 +264,20 @@ export function createCitationRebuildService({
     let previous = null;
     const projections = [];
     const root = shadowRoot(job.sessionId);
-    const priorState = fs.existsSync(path.join(root, 'state.json'))
-      ? readCitationShadow(root, { expectedSessionId: job.sessionId }) : null;
+    // Only load and normalize the full shadow state when a forgotten entry actually needs
+    // its text resolved from current units. With empty forgotten this avoids pinning a
+    // full parsed state copy across the entire fold loop.
+    let priorState = null;
+    let priorStateLoaded = false;
+    const priorStateFor = entries => {
+      if (!entries.some(entry => typeof entry?.text !== 'string' || !entry.text.trim())) return null;
+      if (!priorStateLoaded) {
+        priorState = fs.existsSync(path.join(root, 'state.json'))
+          ? readCitationShadow(root, { expectedSessionId: job.sessionId }) : null;
+        priorStateLoaded = true;
+      }
+      return priorState;
+    };
     for (let index = 0; index < plans.length; index += 1) {
       const plan = plans[index];
       const { previousBackgrounds, cacheKey, storedForgotten } = foldKey(job, plan, previous);
@@ -269,7 +290,7 @@ export function createCitationRebuildService({
       // A fold before startIndex whose staging is gone or stale is generated again like any
       // other. Until 5.1.17 it failed the whole job with "citation staging missing".
       if (job.cancelRequested) throw new Error('citation rebuild cancelled');
-      const forgotten = hydrateForgotten(storedForgotten, priorState);
+      const forgotten = hydrateForgotten(storedForgotten, priorStateFor(storedForgotten));
       const projection = await projectPlan(job, plan, events, chunks, cacheKey, previousBackgrounds, forgotten);
       previous = projection;
       projections.push(projection);
@@ -282,23 +303,29 @@ export function createCitationRebuildService({
   async function execute(job, initial) {
     job.status = job.cancelRequested ? 'cancelling' : 'running'; job.updatedAt = now(); persist(job);
     await runPlans(job, initial.plans, initial.events, initial.chunks, job.completedFolds ?? 0);
+    // Drop the first snapshot before reading the log again for the tail pass.
+    initial.plans = null; initial.events = null; initial.chunks = null;
     const latestSnapshot = snapshotEvents(await sessionQuery.readSession(job.sessionId));
     const latest = { ...latestSnapshot, ...buildCitationFoldPlans({ sessionId: job.sessionId, events: latestSnapshot.events }) };
     job.latestCheckpoint = latest.checkpoint;
     job.totalFolds = latest.plans.length;
     const projections = await runPlans(job, latest.plans, latest.events, latest.chunks, job.completedFolds ?? 0);
-    if (job.completedFolds !== latest.plans.length) throw new Error('memory_rebuild: citation fold coverage mismatch');
+    const foldCount = latest.plans.length;
+    if (job.completedFolds !== foldCount) throw new Error('memory_rebuild: citation fold coverage mismatch');
     applyCounts(job, latest.plans, projections);
 
     const folds = latest.plans.map((plan, index) => ({
       foldId: plan.foldId, from: plan.from, to: plan.to,
       availableCutoff: plan.compactionSeq, projection: projections[index],
     }));
-    replaceCitationFoldProjections(job.shadowRoot, {
-      sessionId: job.sessionId, checkpoint: latest.checkpoint, embedding, folds,
+    const checkpoint = latest.checkpoint;
+    latest.plans = null; latest.events = null; latest.chunks = null; latestSnapshot.events = null;
+    // replaceCitationFoldProjections already returns the freshly persisted and verified
+    // payload via readCitationShadow; do not parse and normalize it a second time.
+    const verified = replaceCitationFoldProjections(job.shadowRoot, {
+      sessionId: job.sessionId, checkpoint, embedding, folds,
     });
-    const verified = readCitationShadow(job.shadowRoot, { expectedSessionId: job.sessionId, expectedEmbedding: embedding });
-    if (verified.folds.length !== latest.plans.length || verified.checkpoint !== latest.checkpoint) {
+    if (verified.folds.length !== foldCount || verified.checkpoint !== checkpoint) {
       throw new Error('memory_rebuild: citation shadow verification mismatch');
     }
     // Deliberately no fullseed activate(), no liveBaseId and no live writes.
@@ -307,6 +334,7 @@ export function createCitationRebuildService({
   }
 
   function launch(job, initial) {
+    job.executionId = randomUUID();
     const lock = acquireLock(job.shadowRoot);
     try {
       const existing = [...activeJobs.values()].find(candidate => candidate.sessionId === job.sessionId && ACTIVE_STATES.has(candidate.status));
@@ -328,55 +356,111 @@ export function createCitationRebuildService({
     return { events, checkpoint, ...buildCitationFoldPlans({ sessionId, events }) };
   }
 
-  async function prepareFold(sessionId, events, chunks, foldId, plan, promptOverride = null) {
+  async function prepareFold(sessionId, events, chunks, foldId, plan, promptOverride = null, { signal = null } = {}) {
+    signal?.throwIfAborted();
     const root = shadowRoot(sessionId);
     const storedForgotten = forgottenForFold(root, sessionId, foldId);
     const priorState = fs.existsSync(path.join(root, 'state.json'))
       ? readCitationShadow(root, { expectedSessionId: sessionId }) : null;
     const forgotten = hydrateForgotten(storedForgotten, priorState);
+    signal?.throwIfAborted();
     const generated = await generator({
-      provider, embedder, sessionId, foldId, events, chunks, forgotten: [],
+      provider, embedder, sessionId, foldId,
+      ...(isV31Generator ? {} : { events, chunks }), forgotten: [],
       turnDocs: plan.turnDocs, sourceView: plan.sourceView, softUnitTarget: plan.softUnitTarget,
-      from: plan.from, to: plan.to, maxAttempts: 1, maxTokens, promptOverride,
+      from: plan.from, to: plan.to, maxAttempts, maxTokens, promptOverride,
+      ...(signal ? { signal } : {}),
     });
+    signal?.throwIfAborted();
     await applyForgottenAfterGeneration({
       provider, projection: generated.projection, forgotten, sessionId, foldId, promptVersion,
+      ...(signal ? { signal } : {}),
     });
     return generated;
   }
 
+  /**
+     * Resolve one fold plan and return from this scope so snapshot/plans/chunks go out of
+     * scope before any LLM request starts. v31 never receives session-wide events/chunks.
+     */
+  async function selectProbePlan(sessionId, foldId, snapshotPath, signal) {
+    signal?.throwIfAborted();
+    let plans;
+    let events = null;
+    let chunks = null;
+    if (snapshotPath) {
+      const saved = JSON.parse(fs.readFileSync(path.resolve(snapshotPath), 'utf8'));
+      if (!saved || typeof saved.sourceView !== 'string' || !Array.isArray(saved.turnDocs)) {
+        return { error: 'invalid-guideline-snapshot' };
+      }
+      if (foldId && saved.foldId !== foldId) {
+        return { error: 'guideline-snapshot-fold-mismatch' };
+      }
+      plans = [saved];
+    } else {
+      const snapshot = snapshotEvents(await sessionQuery.readSession(sessionId));
+      signal?.throwIfAborted();
+      ({ plans, chunks } = buildCitationFoldPlans({ sessionId, events: snapshot.events }));
+      if (!isV31Generator) events = snapshot.events;
+    }
+    if (plans.length === 0) return { error: 'no-completed-folds' };
+    const plan = foldId ? plans.find(candidate => candidate.foldId === foldId) : plans[0];
+    if (!plan) return { error: 'fold-not-found', foldId };
+    return {
+      plan,
+      events: isV31Generator ? [] : (events ?? []),
+      chunks: isV31Generator ? [] : (chunks ?? []),
+    };
+  }
+
   return {
-    async probe(sessionId, { foldId = null, snapshotPath = null, promptOverride = null } = {}) {
+    async probe(sessionId, { foldId = null, snapshotPath = null, promptOverride = null, signal: callerSignal = null, timeoutMs = null } = {}) {
       sessionId = String(sessionId);
       if (allowedSessionIds && !allowedSessionIds.has(sessionId)) return { status: 'not-authorized', sessionId };
-      let snapshot;
-      let plans;
-      let chunks;
-      if (snapshotPath) {
-        const saved = JSON.parse(fs.readFileSync(path.resolve(snapshotPath), 'utf8'));
-        if (!saved || typeof saved.sourceView !== 'string' || !Array.isArray(saved.turnDocs)) {
-          return { status: 'failed', sessionId, mode: 'citation-shadow', writes: 0, error: 'invalid-guideline-snapshot' };
-        }
-        if (foldId && saved.foldId !== foldId) {
-          return { status: 'failed', sessionId, mode: 'citation-shadow', writes: 0, error: 'guideline-snapshot-fold-mismatch' };
-        }
-        snapshot = { events: [], surface: { nodes: [] } };
-        plans = [saved];
-        chunks = [];
-      } else {
-        snapshot = snapshotEvents(await sessionQuery.readSession(sessionId));
-        ({ plans, chunks } = buildCitationFoldPlans({ sessionId, events: snapshot.events }));
+      const budgetMs = timeoutMs ?? probeTimeoutMs;
+      if (!Number.isInteger(budgetMs) || budgetMs <= 0) {
+        return { status: 'failed', sessionId, mode: 'citation-shadow', writes: 0, error: `memory_rebuild: invalid probeTimeoutMs ${String(budgetMs)}` };
       }
-      if (plans.length === 0) return { status: 'failed', sessionId, mode: 'citation-shadow', writes: 0, error: 'no-completed-folds' };
-      const plan = foldId ? plans.find(candidate => candidate.foldId === foldId) : plans[0];
-      if (!plan) return { status: 'failed', sessionId, mode: 'citation-shadow', writes: 0, error: 'fold-not-found', foldId };
+      if ([...activeJobs.values()].some(job => job.sessionId === sessionId && ACTIVE_STATES.has(job.status))) {
+        return {
+          status: 'failed', sessionId, mode: 'citation-shadow', foldId, writes: 0, code: 'rebuild-in-progress',
+          error: 'memory_rebuild: probe refused while a rebuild is active for this session (rebuild-in-progress)',
+        };
+      }
+      if (activeProbes.has(sessionId)) {
+        return {
+          status: 'failed', sessionId, mode: 'citation-shadow', foldId, writes: 0, code: 'probe-in-progress',
+          error: 'memory_rebuild: another probe is already running for this session (probe-in-progress)',
+        };
+      }
+      activeProbes.add(sessionId);
       try {
-        const generated = await prepareFold(sessionId, snapshot.events, chunks, plan.foldId, plan, promptOverride);
+      const timeoutController = new AbortController();
+      const timer = setTimeout(() => {
+        timeoutController.abort(new Error(`memory_rebuild: probe timed out after ${budgetMs}ms (probeTimeoutMs)`));
+      }, budgetMs);
+      timer.unref?.();
+      const signal = callerSignal ? AbortSignal.any([callerSignal, timeoutController.signal]) : timeoutController.signal;
+      let activeFoldId = foldId;
+      try {
+        signal.throwIfAborted();
+        const selection = await selectProbePlan(sessionId, foldId, snapshotPath, signal);
+        if (selection.error) {
+          return {
+            status: 'failed', sessionId, mode: 'citation-shadow', writes: 0, error: selection.error,
+            ...(selection.error === 'fold-not-found' ? { foldId: selection.foldId } : {}),
+          };
+        }
+        const plan = selection.plan;
+        activeFoldId = plan.foldId;
+        const generated = await prepareFold(sessionId, selection.events, selection.chunks, plan.foldId, plan, promptOverride, { signal });
+        signal.throwIfAborted();
         const projection = generated.projection;
         const review = projection.review;
         return {
           status: review.required ? REVIEWED_STATUS : 'complete', sessionId, mode: 'citation-shadow',
           engine: 'host-ctx.llm', provider: providerName, model, foldId: plan.foldId, writes: 0,
+          maxAttempts, probeTimeoutMs: budgetMs,
           acceptedUnits: projection.units.length, invalidReferences: projection.errors.length,
           topics: projection.stats.topics, scopeOnlyEvidenceUnits: 0,
           rejectedUnits: projection.stats.rejectedUnits, incompleteReferences: projection.stats.incompleteReferences,
@@ -404,18 +488,30 @@ export function createCitationRebuildService({
         };
       } catch (error) {
         const attempts = error?.attempts ?? [];
+        if (signal.aborted) {
+          return {
+            status: 'failed', sessionId, mode: 'citation-shadow', foldId: activeFoldId ?? null, writes: 0,
+            error: String(signal.reason?.message ?? signal.reason ?? error?.message ?? error),
+            aborted: true, timeout: timeoutController.signal.aborted, budgetMs, probeTimeoutMs: budgetMs, maxAttempts, attempts,
+          };
+        }
         const truncation = attempts.map(attempt => attempt.error).find(value => citationTruncationFailure(value));
-        const reported = incompleteCitationError(plan.foldId, truncation)
-          ?? rebuildCitationFailure(plan.foldId, String(error?.message ?? error).replace(/^citation fold: invalid summary for [^:]+: /, ''));
+        const reported = incompleteCitationError(activeFoldId, truncation)
+          ?? rebuildCitationFailure(activeFoldId, String(error?.message ?? error).replace(/^citation fold: invalid summary for [^:]+: /, ''));
         return {
-          status: 'failed', sessionId, mode: 'citation-shadow', foldId: plan.foldId, writes: 0,
+          status: 'failed', sessionId, mode: 'citation-shadow', foldId: activeFoldId, writes: 0,
           error: reported,
           acceptedUnits: attempts.at(-1)?.acceptedUnits ?? 0,
           invalidReferences: attempts.at(-1)?.invalidReferences ?? 0,
           incompleteReferences: 0, unreferencedBlocks: 0, topics: attempts.at(-1)?.backgrounds ?? 0,
-          attempts,
+          attempts, maxAttempts, probeTimeoutMs: budgetMs,
           ...(error?.forgottenMapping ? { forgottenMapping: error.forgottenMapping } : {}),
         };
+      } finally {
+        clearTimeout(timer);
+      }
+      } finally {
+        activeProbes.delete(sessionId);
       }
     },
     async start(sessionId, { resume = false, jobId = null } = {}) {
@@ -458,8 +554,16 @@ export function createCitationRebuildService({
         }
         const snapshot = snapshotEvents(await sessionQuery.readSession(sessionId));
         const initial = await initialFor(sessionId, snapshot.events.filter(event => Number(event.seq) < saved.checkpoint), saved.checkpoint);
+        const resumedAt = now();
+        const providerChanged = (saved.providerName != null && saved.providerName !== providerName)
+          || (saved.model != null && saved.model !== model);
         const job = {
-          ...saved, workRoot: path.join(jobRoot(sessionId), saved.jobId), cancelRequested: false, error: null, failure: null,
+          ...saved, shadowRoot: shadowRoot(sessionId), workRoot: path.join(jobRoot(sessionId), saved.jobId), cancelRequested: false, error: null, failure: null,
+          providerName, model,
+          originProvider: saved.originProvider ?? saved.providerName ?? null,
+          originModel: saved.originModel ?? saved.model ?? null,
+          mixedProviders: saved.mixedProviders === true || providerChanged,
+          lastResumedWith: { provider: providerName, model, at: resumedAt },
         };
         let previous = null;
         const reusable = [];
