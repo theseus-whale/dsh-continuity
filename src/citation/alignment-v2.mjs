@@ -1,3 +1,5 @@
+import { hashJsonStringBody } from './json-hash.mjs';
+import { createHash } from 'node:crypto';
 import { BM25Index } from '../memory/bm25.mjs';
 import { tokenize } from '../memory/tokenize.mjs';
 import { cosine, textSegments, sha256, parseBackgroundFirst } from './background-first.mjs';
@@ -56,34 +58,62 @@ export async function alignUnitsToRawTurnsV2({ units, turnDocs, embedder, topK =
     turn: turn.turnId, seqStart: turn.seqStart, seqEnd: turn.seqEnd, text: turn.text,
   })));
   const turnById = new Map(turnDocs.map(turn => [turn.turnId, turn]));
-  const normalizedRaw = new Map(turnDocs.map(turn => [turn.turnId, normalizeRaw(turn.text)]));
-  const turnSegments = new Map();
-  for (const turn of turnDocs) {
-    const segments = [];
-    for (const text of textSegments(turn.text)) segments.push({ text, vector: await embedder(text, 'document') });
-    turnSegments.set(turn.turnId, segments);
+  const normalizedRaw = new Map();
+  function rawText(turnId) {
+    if (!normalizedRaw.has(turnId)) normalizedRaw.set(turnId, normalizeRaw(turnById.get(turnId).text));
+    return normalizedRaw.get(turnId);
   }
 
-  async function rank(text) {
-    const queryVector = await embedder(text, 'query');
+  // Reduce segment vectors into per-turn maxima as they arrive. A BGE result
+  // contains 512 doubles and a long tool response can have thousands of segments.
+  const requests = [];
+  const queries = [];
+  const queryFor = async text => {
+    const query = { text, vector: await embedder(text, 'query'), scores: new Float64Array(turnDocs.length).fill(-Infinity) };
+    queries.push(query);
+    return query;
+  };
+  for (const unit of units) {
+    const main = await queryFor(unit.text);
+    const clauses = [];
+    for (const part of unit.text.split(/[，；]/)) {
+      const clause = part.trim().replace(/。$/, '');
+      if (new Set(tokenize(clause).filter(token => token.length >= 2)).size >= 2) {
+        clauses.push(await queryFor(clause));
+      }
+    }
+    requests.push({ unit, main, clauses });
+  }
+  for (const [index, turn] of turnDocs.entries()) {
+    for (const text of textSegments(turn.text)) {
+      const vector = await embedder(text, 'document');
+      for (const query of queries) {
+        query.scores[index] = Math.max(query.scores[index], cosine(query.vector, vector));
+      }
+    }
+  }
+
+  for (const query of queries) query.vector = null;
+
+  function rank({ text, scores }) {
     const bmHits = new Map(bm25.search(text, { topK: turnDocs.length }).map(hit => [hit.turn, hit]));
     const queryAnchors = anchors(text);
-    const rows = turnDocs.map(turn => {
-      const raw = normalizedRaw.get(turn.turnId);
+    const hasAnchors = Object.values(queryAnchors).some(values => values.length);
+    const rows = turnDocs.map((turn, index) => {
+      const raw = hasAnchors ? rawText(turn.turnId) : '';
       const numberCoverage = coverage(queryAnchors.numbers, value => raw.includes(value));
       const keyValueCoverage = coverage(queryAnchors.keyValues, value => raw.includes(value));
       const entityCoverage = coverage(queryAnchors.entities, value => raw.includes(value));
-      const compactRaw = raw.replace(/\s+/g, '');
+      const compactRaw = queryAnchors.ordinals.length || queryAnchors.responses.length ? raw.replace(/\s+/g, '') : raw;
       const ordinalCoverage = coverage(queryAnchors.ordinals, value => compactRaw.includes(value));
       const responseCoverage = coverage(queryAnchors.responses, value => compactRaw.includes(value));
-      const cosineSimilarity = Math.max(...turnSegments.get(turn.turnId).map(segment => cosine(queryVector, segment.vector)));
       return {
         turnId: turn.turnId,
         seqStart: turn.seqStart,
         seqEnd: turn.seqEnd,
         bm25: Number(bmHits.get(turn.turnId)?.score ?? 0),
         lexicalCoverage: Number(bmHits.get(turn.turnId)?.coverage ?? 0),
-        cosine: cosineSimilarity,
+        cosine: scores[index],
         numberCoverage,
         keyValueCoverage,
         entityCoverage,
@@ -141,17 +171,15 @@ export async function alignUnitsToRawTurnsV2({ units, turnDocs, embedder, topK =
   }
 
   const results = [];
-  for (const unit of units) {
-    const ranked = await rank(unit.text);
+  for (const { unit, main, clauses } of requests) {
+    const ranked = rank(main);
     const result = resultFromRank(unit, ranked);
     const primaryTurnId = result.reference.turnId;
-    const primaryRaw = normalizedRaw.get(primaryTurnId);
-    const clauses = unit.text.split(/[，；]/).map(part => part.trim().replace(/。$/, ''))
-      .filter(part => [...new Set(tokenize(part))].filter(token => token.length >= 2).length >= 2);
     const secondaryByTurn = new Map();
     const clauseDiagnostics = [];
-    for (const clause of clauses) {
-      const clauseRanked = await rank(clause);
+    for (const query of clauses) {
+      const clause = query.text;
+      const clauseRanked = rank(query);
       const selected = clauseRanked.selected;
       const primaryClauseRow = clauseRanked.rows.find(row => row.turnId === primaryTurnId);
       const clauseGap = selected.adjustedSupport - (primaryClauseRow?.adjustedSupport ?? 0);
@@ -168,7 +196,8 @@ export async function alignUnitsToRawTurnsV2({ units, turnDocs, embedder, topK =
       // Weak clause evidence may propose a review candidate, but can never be materialized directly.
       if (selected.turnId === primaryTurnId || selected.adjustedSupport < 0.45 || selected.bm25 <= 0
         || selected.lexicalCoverage < 0.15 || clauseGap <= 0 || clauseRanked.margin < 0.015) continue;
-      const secondaryRaw = normalizedRaw.get(selected.turnId);
+      const primaryRaw = rawText(primaryTurnId);
+      const secondaryRaw = rawText(selected.turnId);
       const clauseTokens = [...new Set(tokenize(clause))].filter(token => token.length >= 2);
       const novelTokens = clauseTokens.filter(token => !primaryRaw.includes(token) && secondaryRaw.includes(token));
       if (novelTokens.length === 0) continue;
@@ -289,6 +318,21 @@ export async function buildBackgroundFirstProjection({
     : await alignUnitsToRawTurnsV2({ units: parsed.units, turnDocs: visible, embedder, topK });
   const coverageState = citationCoverage(visible, aligned);
   const summarySha256 = sha256(parsed.normalized);
+  // Preserve JSON.stringify(visible) byte for byte without joining the entire fold twice.
+  const rawHash = createHash('sha256').update('[');
+  for (const [index, turn] of visible.entries()) {
+    if (index) rawHash.update(',');
+    // Split only the internal shape. Custom documents keep their field order.
+    if (typeof turn.text === 'string' && turn.text.length > 16384 &&
+        Object.keys(turn).length === 4 && Object.keys(turn).join(',') === 'turnId,seqStart,seqEnd,text' && !turn.toJSON
+        && typeof turn.turnId === 'string' && Number.isInteger(turn.seqStart) && Number.isInteger(turn.seqEnd)) {
+      const { turnId, seqStart, seqEnd, text } = turn;
+      rawHash.update(JSON.stringify({ turnId, seqStart, seqEnd }).slice(0, -1)).update(',"text":"');
+      hashJsonStringBody(rawHash, text);
+      rawHash.update('"}');
+    } else rawHash.update(JSON.stringify(turn));
+  }
+  const rawSha256 = rawHash.update(']').digest('hex');
   const units = aligned.map((result, index) => {
     const carriesDiagnostics = result.alignmentKind !== 'single-turn';
     return {
@@ -343,8 +387,8 @@ export async function buildBackgroundFirstProjection({
     topics: [],
     errors: [],
     summarySha256,
-    rawSha256: sha256(JSON.stringify(visible)),
-    rawViewSha256: sha256(JSON.stringify(visible)),
+    rawSha256,
+    rawViewSha256: rawSha256,
     backgrounds: parsed.backgrounds.map(background => ({
       slot: background.slot,
       backgroundKey: background.backgroundKey,

@@ -158,18 +158,52 @@ export function validateCitationPayload(payload) {
   return payload;
 }
 
-export function readCitationShadow(root, { expectedSessionId = null, expectedEmbedding = null } = {}) {
-  const parsed = JSON.parse(fs.readFileSync(stateFile(root), 'utf8'));
+// Keep at most one verified session. A multi-session panel must not pin every
+// library. File identity catches same-size replacements even with restored mtime.
+let cachedShadow;
+function revision(file) {
+  const stat = fs.statSync(file, { bigint: true });
+  return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs, stat.birthtimeNs].join(':');
+}
+
+function freezeTree(value) {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return;
+  if (Array.isArray(value)) {
+    for (const child of value) freezeTree(child);
+  } else {
+    for (const child of Object.values(value)) freezeTree(child);
+  }
+  Object.freeze(value);
+}
+
+function verifiedShadow(file) {
+  const before = revision(file);
+  if (cachedShadow?.file === file && cachedShadow.revision === before) return cachedShadow.payload;
+  cachedShadow = undefined;
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (![CITATION_SHADOW_FORMAT, CITATION_SHADOW_LEGACY_FORMAT].includes(parsed?.formatVersion)
     || sha256(JSON.stringify(parsed.payload)) !== parsed.payloadSha256) {
     throw new Error('citation shadow: state hash mismatch');
   }
   const payload = validateCitationPayload(normalizeCitationPayload(parsed.payload));
+  freezeTree(payload);
+  if (revision(file) === before) cachedShadow = { file, revision: before, payload };
+  return payload;
+}
+
+/** The verified snapshot is immutable. Writers must create their own draft. */
+export function readCitationShadow(root, { expectedSessionId = null, expectedEmbedding = null } = {}) {
+  const payload = verifiedShadow(path.resolve(stateFile(root)));
   if (expectedSessionId !== null && payload.sessionId !== String(expectedSessionId)) throw new Error('citation shadow: session mismatch');
   if (expectedEmbedding && sha256(JSON.stringify(payload.embedding)) !== sha256(JSON.stringify(expectedEmbedding))) {
     throw new Error('citation shadow: embedding identity mismatch');
   }
   return payload;
+}
+
+function commitShadow(root, payload) {
+  if (cachedShadow?.file === path.resolve(stateFile(root))) cachedShadow = undefined;
+  atomicWrite(stateFile(root), envelope(payload));
 }
 
 function foldFromProjection({ foldId, from, to, checkpoint, availableCutoff, projection }) {
@@ -209,7 +243,7 @@ export async function updateCitationShadow(root, { expectedSessionId, update }) 
     const current = readCitationShadow(root, { expectedSessionId });
     const payload = await update(structuredClone(current));
     validateCitationPayload(payload);
-    atomicWrite(stateFile(root), envelope(payload));
+    commitShadow(root, payload);
     return readCitationShadow(root, { expectedSessionId });
   } finally {
     lock.release();
@@ -235,7 +269,7 @@ export function writeFoldProjection(root, {
   try {
     let payload;
     if (fs.existsSync(stateFile(root))) {
-      payload = readCitationShadow(root, { expectedSessionId: sessionId, expectedEmbedding: embedding });
+      payload = { ...readCitationShadow(root, { expectedSessionId: sessionId, expectedEmbedding: embedding }) };
     } else {
       payload = emptyPayload({ sessionId, embedding, checkpoint });
     }
@@ -251,7 +285,7 @@ export function writeFoldProjection(root, {
     payload.checkpoint = Math.max(payload.checkpoint, checkpoint);
     payload.updatedAt = new Date().toISOString();
     validateCitationPayload(payload);
-    atomicWrite(stateFile(root), envelope(payload));
+    commitShadow(root, payload);
     return readCitationShadow(root, { expectedSessionId: sessionId, expectedEmbedding: embedding });
   } finally {
     lock.release();
@@ -299,7 +333,7 @@ export function replaceCitationFoldProjections(root, {
     payload.folds = replacements;
     payload.updatedAt = new Date().toISOString();
     validateCitationPayload(payload);
-    atomicWrite(stateFile(root), envelope(payload));
+    commitShadow(root, payload);
     return readCitationShadow(root, { expectedSessionId: sessionId, expectedEmbedding: embedding });
   } finally {
     lock.release();

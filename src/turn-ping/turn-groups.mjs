@@ -34,13 +34,22 @@ export function groupTurnEvents(events) {
       current = null;
     }
   }
+  // Host ranges and legacy user boundaries are already ordered. Advance through
+  // the log once instead of filtering the whole history for every turn.
+  let cursor = 0;
+  const takeRange = (start, endExclusive) => {
+    while (cursor < ordered.length && Number(ordered[cursor].seq) < start) cursor++;
+    const first = cursor;
+    while (cursor < ordered.length && Number(ordered[cursor].seq) < endExclusive) cursor++;
+    return ordered.slice(first, cursor);
+  };
   if (hostRanges.length > 0) {
-    return hostRanges.map((range) => makeGroup(ordered.filter((event) => Number(event.seq) >= range.start && Number(event.seq) <= range.end), range)).filter(Boolean);
+    return hostRanges.map(range => makeGroup(takeRange(range.start, range.end + 1), range)).filter(Boolean);
   }
   const users = ordered.filter((event) => event?.type === 'user/message' && ['user', 'peer'].includes(userSourceKind(event)));
   return users.map((user, index) => {
     const start = Number(user.seq);
     const next = index + 1 < users.length ? Number(users[index + 1].seq) : Number(ordered.at(-1)?.seq ?? start) + 1;
-    return makeGroup(ordered.filter((event) => Number(event.seq) >= start && Number(event.seq) < next));
+    return makeGroup(takeRange(start, next));
   }).filter(Boolean);
 }

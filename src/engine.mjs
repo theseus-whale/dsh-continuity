@@ -31,7 +31,7 @@ import {
   rulesCarrierMetadata,
   rulesCarrierSignature,
 } from './rules-lifecycle.mjs';
-import { maybeBackupSession } from './backup.mjs';
+import { scheduleSessionBackup } from './backup.mjs';
 import { latestUserTurnFromSession } from './user-turn.mjs';
 
 import { pathToFileURL } from 'node:url';
@@ -609,8 +609,7 @@ export class ContinuityEngine extends BaseEngine {
    */
   async handleNonTextResults(agent, signal) {
     const session = agent.session;
-    const events = session.snapshotEvents();
-    const calls = toolCallMap(events);
+    let calls;
     let count = 0;
     let chars = 0;
     let tokens = 0;
@@ -619,6 +618,11 @@ export class ContinuityEngine extends BaseEngine {
       if (nonTextInfo(event) === null) continue;
       if (isImageToolResult(event)) continue;
       const callId = event.data?.message?.source?.callId ?? event.data?.message?.toolCallId;
+      // Only a real replacement needs call metadata. Reuse it across the same surface pass.
+      if (callId != null && !calls) {
+        calls = toolCallMap(typeof session.readEvents === 'function'
+          ? await session.readEvents() : session.snapshotEvents());
+      }
       const meta = callId === undefined || callId === null ? undefined : calls.get(String(callId));
       let semantic = null;
       try {
@@ -1002,13 +1006,11 @@ export class ContinuityEngine extends BaseEngine {
         news = true;
       }
     } catch { /* 回查失败不影响注入 */ }
-    // session 冷备份：距上次 ≥15 分钟才真正复制（本机操作，保留最近 2 份）。
-    try {
-      maybeBackupSession({
-        home: process.env.USERPROFILE ?? process.env.HOME ?? '',
-        sid: session?.id ?? process.env.DSH_SESSION_ID,
-      });
-    } catch { /* 备份失败不影响注入 */ }
+    // The worker owns the copy and frame verification. Never wait for it on the chat path.
+    void scheduleSessionBackup({
+      home: process.env.USERPROFILE ?? process.env.HOME ?? '',
+      sid: session?.id ?? process.env.DSH_SESSION_ID,
+    }).catch(error => this.warnOnce('session-backup', `dsh-continuity: session backup failed: ${error?.message ?? error}`));
     // 规则体积守卫：让 rules.md 别长成手册（只在超阈值时说话）。
     try {
       const rulesText = String(rules?.text ?? '');
@@ -1535,7 +1537,7 @@ export class ContinuityEngine extends BaseEngine {
       if (plan) {
         try {
           const generated = await generateTopicCitationSummary({
-            provider: this.citationFoldProvider, embedder: this.citationFoldEmbedder, sessionId, foldId, events,
+            provider: this.citationFoldProvider, embedder: this.citationFoldEmbedder, sessionId, foldId, signal,
             sourceView: plan.sourceView, turnDocs: plan.turnDocs, softUnitTarget: plan.softUnitTarget, from: start, to: end,
             maxAttempts: this.citationFoldShadow.maxAttempts ?? 3,
             maxTokens: this.citationFoldShadow.maxTokens ?? 4096,
@@ -1548,6 +1550,7 @@ export class ContinuityEngine extends BaseEngine {
             usage: generated.response?.usage ?? null,
           };
         } catch (error) {
+          signal?.throwIfAborted();
           // A shadow-format failure must not prevent the Host checkpoint. The
           // ordinary inherited summary is a fallback only, never a second
           // summary on a successful citation fold.

@@ -1,6 +1,6 @@
 # 00 — 先读这个
 
-`@theseus-whale/dsh-continuity` 是 DSH Host 的会话内连续性记忆插件。当前版本 **5.1.24**。
+`@theseus-whale/dsh-continuity` 是 DSH Host 的会话内连续性记忆插件。当前版本 **5.1.25**。
 
 ## 它做什么
 
@@ -34,7 +34,7 @@
 - **从 5.1.1–5.1.4 升级**：生成 prompt 已从 v28 升到 v31，同样要重建一次。
 - **从 5.1.7 或更早升级**：overlay 里要手动迁移五个 hybrid 字段（`rankBy`、`hybridWeight`、`topicWeight`、`cueRankBy`、`cueHybridWeight`），否则仍是旧的纯 cosine 配置。
 - 5.1.5 及以后、且已迁移配置：不需要 rebuild。
-- **5.1.23 → 5.1.24 不需要 rebuild，也不改 overlay。**v31 prompt（`citation-fold-shadow-v31-identity`）、`citation-unit/v3`、`alignment-v2`、`citation-shadow/v2` 存储格式全都不变。本版只修：01-facts 无前缀 Facts 的逐字补编号恢复与第 3 次纯格式转换、重试输入去重（不再把字节相同的请求发给缓存重跑）、probe 内部超时预算（默认 600000ms，工具上限 900000ms）与取消时中止底层模型流、probe 单飞互斥（`rebuild-in-progress` / `probe-in-progress`）、rebuild/probe 全量快照与重复解析驻留导致的 4GB 堆 OOM。5.1.23 留下或 OOM 中断的 v31 失败任务（`failed`／`cancelled`／`interrupted`）可在升级后直接 `memory_rebuild({ action: "resume", jobId: "<原jobId>" })`，已 staged 的连续前缀折直接复用，不要重新 start。
+- **5.1.23／5.1.24 → 5.1.25 无需重建或迁移。** 新版优化了长会话的备份、索引和折生成，兼容两种 Facts 标题。中断的 v31 任务可用原 jobId 执行 `resume`。
 - **权重默认值**：5.1.12 起 Recall `hybridWeight = 0.65`、Cue `cueHybridWeight = 0.8`（原均为 0.5）。5.1.8–5.1.11 的 overlay 两个值还是 0.5，安装器的迁移或面板的两个权重滑条都能改，滑条保存即时生效。
 - **自动 Cue 只注入最佳 1 条**（5.1.13 起），Cue τ 0.68（5.1.16 起；5.1.13–5.1.15 为 0.70）、Cue δ 0.03：安装器只把仍等于旧默认值的 τ 改为 0.68，面板滑条也可即时生效。
 - **规则提示 τ／δ 也能在面板调**（5.1.14 起）：默认不变（0.56／0.06），保存即时生效；规则提示只用余弦，没有权重。τ 管多久触发一次，δ 管一轮带几条。

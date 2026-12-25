@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { setImmediate as yieldToHost } from 'node:timers/promises';
 import { groupTurnEvents } from '../turn-ping/turn-groups.mjs';
 
 export const FULLSEED_CHUNK_LIMIT = 16000;
@@ -13,11 +14,15 @@ export function eventText(event) {
 }
 
 /** Per-turn lossless chunks. Chunks never cross a turn; chunkIndex is local. */
-export function buildRawChunks(sessionId, events, { checkpointSeq = Infinity, maxChars = FULLSEED_CHUNK_LIMIT } = {}) {
-  const ordered = [...events].filter((e) => Number(e.seq) < checkpointSeq).sort((a, b) => Number(a.seq) - Number(b.seq));
-  const groups = groupTurnEvents(ordered);
+function* rawChunkBatches(sessionId, events, {
+  checkpointSeq = Infinity, maxChars = FULLSEED_CHUNK_LIMIT, offsetsOnly = false,
+} = {}) {
+  const groups = groupTurnEvents(events.filter(e => Number(e.seq) < checkpointSeq));
   const chunks = [];
   let turnCount = 0;
+  // Break up hashing a large log. Both readers use identical turn boundaries,
+  // chunk IDs and offsets so old staged folds remain reusable.
+  if (groups.length > 32) yield;
   for (const group of groups) {
     const start = group.start;
     const allowed = group.allowed;
@@ -40,10 +45,21 @@ export function buildRawChunks(sessionId, events, { checkpointSeq = Infinity, ma
     let pending = [];
     let chars = 0;
     let chunkIndex = 0;
+    let lastEvent;
+    let lastRecordHash;
+    const recordHash = () => {
+      // A split event can occupy many chunks. Its whole JSON record is identical
+      // for each singleton chunk, even though the text and chunk ids differ.
+      if (pending.length > 1) return sha256(pending.map(b => JSON.stringify(b.event)).join('\n'));
+      if (lastEvent !== pending[0].event) {
+        lastEvent = pending[0].event;
+        lastRecordHash = sha256(JSON.stringify(lastEvent));
+      }
+      return lastRecordHash;
+    };
     const emit = () => {
       if (pending.length === 0) return;
       const rawText = pending.map((b) => b.text).join('\n\n');
-      const rawRecord = pending.map((b) => JSON.stringify(b.event)).join('\n');
       const rawTextSha256 = sha256(rawText);
       chunks.push({
         sessionId,
@@ -53,12 +69,15 @@ export function buildRawChunks(sessionId, events, { checkpointSeq = Infinity, ma
         seqStart: pending[0].seq,
         seqEnd: pending.at(-1).seq,
         eventOffsets: pending.map((b) => ({ seq: b.seq, start: b.offsetStart, end: b.offsetEnd })),
-        rawText,
-        rawTextSha256,
-        rawRecordSha256: sha256(rawRecord),
-        checkpointSeq,
-        chars: rawText.length,
-        bytes: Buffer.byteLength(rawText, 'utf8'),
+        // Citation views only need the offsets and the canonical chunk id.
+        ...(!offsetsOnly && {
+          rawText,
+          rawTextSha256,
+          rawRecordSha256: recordHash(),
+          checkpointSeq,
+          chars: rawText.length,
+          bytes: Buffer.byteLength(rawText, 'utf8'),
+        }),
       });
       chunkIndex += 1;
       pending = [];
@@ -72,8 +91,29 @@ export function buildRawChunks(sessionId, events, { checkpointSeq = Infinity, ma
       chars += block.text.length;
     }
     emit();
+    if (turnCount % 32 === 0) yield;
   }
   return { chunks, turns: turnCount, checkpointSeq };
+}
+
+export function buildRawChunks(sessionId, events, options) {
+  const batches = rawChunkBatches(sessionId, events, options);
+  let step = batches.next();
+  while (!step.done) step = batches.next();
+  return step.value;
+}
+
+export async function buildRawChunksAsync(sessionId, events, options = {}) {
+  const { signal } = options;
+  signal?.throwIfAborted();
+  const batches = rawChunkBatches(sessionId, events, options);
+  let step = batches.next();
+  while (!step.done) {
+    await yieldToHost();
+    signal?.throwIfAborted();
+    step = batches.next();
+  }
+  return step.value;
 }
 
 export function verifyChunk(chunk, eventsBySeq) {

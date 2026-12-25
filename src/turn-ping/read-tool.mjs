@@ -41,10 +41,18 @@ export function createReadSeqRangeTool({ sessionQuery, resolveSessionQuery, maxB
       if (Array.isArray(allowedSessionIds) && allowedSessionIds.length > 0 && !allowedSessionIds.map(String).includes(String(sessionId))) {
         throw new Error('read_seq_range: session not enabled for canary');
       }
-      const snapshot = await service.readSession(String(sessionId));
-      const events = (Array.isArray(snapshot?.events) ? snapshot.events : [])
-        .filter((event) => Number(event.seq) >= fromSeq && Number(event.seq) <= toSeq)
-        .sort((a, b) => Number(a.seq) - Number(b.seq));
+      const session = exec.agent.session;
+      let events;
+      if (typeof session.readEvents === 'function' && Number.isSafeInteger(session.seq)) {
+        const start = Math.max(0, fromSeq);
+        const end = Math.min(session.seq, toSeq + 1);
+        events = start < end ? await session.readEvents(start, end) : [];
+      } else {
+        const snapshot = await service.readSession(String(sessionId));
+        events = (Array.isArray(snapshot?.events) ? snapshot.events : [])
+          .filter(event => Number(event.seq) >= fromSeq && Number(event.seq) <= toSeq)
+          .sort((a, b) => Number(a.seq) - Number(b.seq));
+      }
       const selected = [];
       for (const event of events) {
         if (!['user/message', 'assistant/message', 'tool/result'].includes(event.type)) continue;

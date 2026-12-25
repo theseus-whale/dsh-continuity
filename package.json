@@ -1,9 +1,9 @@
 {
   "name": "@theseus-whale/dsh-continuity",
-  "version": "5.1.24",
+  "version": "5.1.25",
   "description": "Continuity host core with default-off citation-fold shadow, bounded raw retrieval, and DSH fold/session adapters",
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "theseus-whale",
   "repository": {
     "type": "git",
@@ -75,6 +75,7 @@
     "README.md",
     "RELEASE-NOTES.md",
     "LICENSE",
+    "THIRD-PARTY-NOTICES.md",
     "MANIFEST-v5.json",
     "!docs/archive",
     "!**/*.bak*",

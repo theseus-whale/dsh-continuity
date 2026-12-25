@@ -5,8 +5,15 @@ import {
 } from './fold.mjs';
 import { buildBackgroundFirstProjection } from './alignment-v2.mjs';
 import { citationSentenceTerminated } from './parse.mjs';
+import { hashJsonStringBody } from './json-hash.mjs';
 
-const sha256 = value => createHash('sha256').update(String(value), 'utf8').digest('hex');
+// Preserve the exact stage input JSON without repeatedly flattening the
+// request and serializing the full prompt history. Parts meet at newlines.
+function appendStageInput(hash, stage, prompt, parts) {
+  hash.update(JSON.stringify({ stage, prompt }).slice(0, -1)).update(',"chunk":"');
+  for (const part of parts) hashJsonStringBody(hash, part);
+  hash.update('"}');
+}
 const factText = facts => facts.map(fact => `[Fact ${fact.id}]${fact.text}`).join('\n');
 const materializeTopicText = value => String(value ?? '').replace(/\[Background\s+(\d+)\]/g, '[Topic $1]');
 
@@ -18,10 +25,13 @@ function cleanText(value) {
   return text;
 }
 
+const isFactsHeading = line => /^(?:\[Facts\]|Facts)$/.test(line.trim());
+const isSeparator = line => /^(?:-{3,}|_{3,}|\*{3,})$/.test(line);
+
 export function parseTopicFacts(value) {
   const text = cleanText(value);
   const lines = text.split(/\r?\n/);
-  const section = lines.findIndex(line => line.trim() === '[Facts]');
+  const section = lines.findIndex(isFactsHeading);
   const rows = section >= 0 ? lines.slice(section + 1) : lines;
   const facts = [];
   let current = null;
@@ -29,6 +39,8 @@ export function parseTopicFacts(value) {
     const line = raw.trim();
     const match = line.match(/^\[Fact\s+(\d+)\]\s*(.*)$/i) || line.match(/^(\d+)[.)]\s+(.*)$/);
     const bullet = section >= 0 ? line.match(/^[-*+]\s+(.*)$/) : null;
+    if (section >= 0 && !match && /^\[[^\]]+\]$/.test(line)) break;
+    if (isSeparator(line)) continue;
     if (match || bullet) {
       current = match
         ? { id: Number(match[1]), text: String(match[2] ?? '').trim() }
@@ -56,7 +68,7 @@ function parseFactsWithForgotten(value, hasForgotten) {
 }
 
 const TERMINATED_FACT_LINE = /[。！？][”’）)\]]?$/;
-const NON_FACT_STRUCTURE_LINE = /^(?:#{1,6}\s|```|>\s|\*\*|(?:Activity|Current|Next|Name|Extends|Facts)\s*:|(?:注|备注|说明)\s*[:：])/i;
+const NON_FACT_STRUCTURE_LINE = /^(?:#{1,6}\s|```|~~~|>|[*]{2}|(?:Activity|Current|Next|Name|Extends|Facts|注|备注|说明)\s*[:：])/i;
 const EMPTY_PLACEHOLDER_LINE = /^(?:\s*\(\s*none[^)]*\)\s*|\s*(?:无|暂无|无事实|无相关事实|无内容)\s*[。.!！]?)$/i;
 
 /**
@@ -69,17 +81,19 @@ export function normalizeUnnumberedFacts(value) {
   try {
     parseTopicFacts(value);
     return null;
-  } catch {
-    // Strict parse failed; try deterministic prefix-only normalization below.
+  } catch (error) {
+    // Never reinterpret a duplicate id or an empty numbered row as free text.
+    if (error.message !== 'missing [Facts] section or Fact rows') return null;
   }
   const lines = cleanText(value).split(/\r?\n/);
-  const section = lines.findIndex(line => line.trim() === '[Facts]');
+  const section = lines.findIndex(isFactsHeading);
   if (section < 0) return null;
   const rows = [];
   for (let index = section + 1; index < lines.length; index += 1) {
     const line = lines[index].trim();
+    if (isFactsHeading(line)) return null;
     if (line.startsWith('[')) break;
-    if (!line) continue;
+    if (!line || isSeparator(line)) continue;
     if (NON_FACT_STRUCTURE_LINE.test(line) || EMPTY_PLACEHOLDER_LINE.test(line)) return null;
     rows.push(line);
   }
@@ -214,7 +228,7 @@ function addReview(projection, reason) {
 }
 
 export async function generateTopicCitationSummary({
-  provider, embedder, sessionId, foldId, turnDocs, sourceView,
+  provider, embedder, sessionId, foldId, turnDocs, sourceView, sourceParts,
   previousBackgrounds = [], forgotten = [], from = null, to = null, maxAttempts = 3, maxTokens = 4096, onAttempt = null,
   promptOverride = null, signal = null,
 }) {
@@ -225,7 +239,7 @@ export async function generateTopicCitationSummary({
   const factLimit = citationFactBudget(turnDocs.length);
   const topicLimit = citationTopicBudget(turnDocs.length);
   const attempts = [];
-  const stageInputs = [];
+  const stageHash = createHash('sha256').update('[');
   let globalAttempt = 0;
   let lastResponse = null;
 
@@ -239,7 +253,9 @@ export async function generateTopicCitationSummary({
         throw error;
       }
     };
-    const sentSignatures = new Set();
+    const sent = [];
+    const alreadySent = (prompt, chunk, tokens) => sent.some(request =>
+      request.tokens === tokens && request.prompt === prompt && request.chunk === chunk);
     let failure = null;
     let stageLastResponse = null;
     for (let stageAttempt = 1; stageAttempt <= stageMaxAttempts; stageAttempt += 1) {
@@ -249,40 +265,42 @@ export async function generateTopicCitationSummary({
       const attemptTokens = isTruncationFailure ? Math.min(16384, maxTokens * 2) : maxTokens;
       const previousText = String(stageLastResponse?.text ?? '').trim();
       let attemptPrompt = prompt;
-      let attemptChunk = chunk;
+      let parts = Array.isArray(chunk) ? chunk : [chunk];
       if (failure && retryFeedback) {
         const feedback = retryFeedback({
           stage, failure, attempt: stageAttempt,
           previousText,
         });
         if (feedback?.prompt) attemptPrompt = `${prompt}\n\n${feedback.prompt}`;
-        if (feedback?.chunk) attemptChunk = `${chunk}\n\n${feedback.chunk}`;
+        if (feedback?.chunk) parts = [...parts, '\n\n', feedback.chunk];
       }
       // Later format-only retries operate on the previous invalid output instead of
       // re-summarizing raw source, which also guarantees a different input from attempt 2.
       if (failure && !isTruncationFailure && stageAttempt >= 3 && typeof formatRepairPrompt === 'function' && previousText) {
         attemptPrompt = formatRepairPrompt({ stage, failure, attempt: stageAttempt, maxAttempts: stageMaxAttempts, previousText });
-        attemptChunk = `[待格式转换的上一次输出]\n${previousText}`;
+        parts = [`[待格式转换的上一次输出]\n${previousText}`];
       }
-      // temperature is 0 and the host caches prefixes: byte-identical input reproduces the
-      // same invalid output. Never send an already-sent (prompt, chunk, maxTokens) triple.
-      let signature = sha256(JSON.stringify([attemptPrompt, attemptChunk, attemptTokens]));
-      if (sentSignatures.has(signature)) {
+      const attemptChunk = parts.reduce((text, part) => text + part, '');
+      // Never resend an identical (prompt, chunk, maxTokens) triple.
+      if (alreadySent(attemptPrompt, attemptChunk, attemptTokens)) {
         attemptPrompt = `${attemptPrompt}\n\n[重试去重：本阶段第 ${stageAttempt} 次尝试（全局第 ${globalAttempt} 次）。此前相同输入未产出合格结果，请改变结构组织方式重新输出，切勿重复上一次无效文本。]`;
         let salt = 1;
-        while (sentSignatures.has(sha256(JSON.stringify([attemptPrompt, attemptChunk, attemptTokens])))) {
+        while (alreadySent(attemptPrompt, attemptChunk, attemptTokens)) {
           salt += 1;
           attemptPrompt = `${attemptPrompt}\n[请求序号 ${stageAttempt}.${salt}]`;
         }
-        signature = sha256(JSON.stringify([attemptPrompt, attemptChunk, attemptTokens]));
       }
-      sentSignatures.add(signature);
-      stageInputs.push({ stage, prompt: attemptPrompt, chunk: attemptChunk });
+      sent.push({ prompt: attemptPrompt, chunk: attemptChunk, tokens: attemptTokens });
+      if (globalAttempt > 1) stageHash.update(',');
+      appendStageInput(stageHash, stage, attemptPrompt, parts);
+      const structuralRetry = stage === '01-facts' && attempts.at(-1)?.stage === stage
+        && attempts.at(-1)?.responseText && !isTruncationFailure;
       let response;
       try {
         response = await provider({
           prompt: attemptPrompt, chunk: attemptChunk, chunkId: foldId, sessionId, purpose: 'compaction',
           promptVersion: TOPIC_CITATION_PROMPT_VERSION, maxTokens: attemptTokens, attempt: globalAttempt,
+          ...(structuralRetry ? { temperature: 0.2 } : {}),
           ...(signal ? { signal } : {}),
         });
       } catch (error) {
@@ -305,7 +323,7 @@ export async function generateTopicCitationSummary({
         try { value = parse(responseText); failure = null; }
         catch (error) {
           failure = String(error?.message ?? error);
-          if (typeof recover === 'function' && stageAttempt >= 2) {
+          if (typeof recover === 'function' && (stageAttempt >= 2 || stageMaxAttempts === 1)) {
             const recovered = recover(responseText, { failure, stageAttempt });
             if (recovered && Array.isArray(recovered.value) && recovered.value.length > 0) {
               value = recovered.value;
@@ -338,7 +356,7 @@ export async function generateTopicCitationSummary({
 
   // Generate normally. Forgotten identities are mapped onto this projection
   // afterwards by rebuild.mjs, never supplied as generation exclusions.
-  const rawChunk = `[Current Raw Turns]\n${sourceView}`;
+  const rawChunk = ['[Current Raw Turns]\n', ...(sourceParts ?? [String(sourceView)])];
   const factCharBudget = factLimit * 50;
   const topicCharBudget = topicLimit * 100;
   let factPrefixNormalization = null;
@@ -380,7 +398,7 @@ export async function generateTopicCitationSummary({
     projection.assignmentAudit = { duplicates: [], unknownFacts: [], unassigned: [], invalidExtends: [], emptyTopicsRemoved: [] };
     projection.topicUpdateAudit = { fallbacks: [] };
     projection.forgottenEmpty = true;
-    projection.stageHostInputSha256 = sha256(JSON.stringify(stageInputs));
+    projection.stageHostInputSha256 = stageHash.update(']').digest('hex');
     addReview(projection, 'forgotten-empty-fold');
     return {
       text: built.materializedText, responseText, response: lastResponse, projection,
@@ -393,7 +411,7 @@ export async function generateTopicCitationSummary({
       .replaceAll('{{factCount}}', String(parsedFacts.length))
       .replaceAll('{{softBudget}}', String(factLimit))
       .replaceAll('{{factCharBudget}}', String(factCharBudget));
-    const reviewChunk = `${rawChunk}\n\n[Candidate Facts]\n${factText(parsedFacts)}`;
+    const reviewChunk = [...rawChunk, `\n\n[Candidate Facts]\n${factText(parsedFacts)}`];
     const candidateIds = new Set(parsedFacts.map(fact => fact.id));
     const parseReview = text => {
       const reviewed = parseBudgetReviewFacts(text);
@@ -458,7 +476,7 @@ export async function generateTopicCitationSummary({
   for (const topic of assignments) for (const slot of previousTopicNumbers(topic.extends)) usedPrevious.add(slot);
   const assignmentText = assignments.map(topic => `[Topic ${topic.slot}]\nName: ${topic.name}\nExtends: ${topic.extends}\nFacts: ${topic.factIds.map(id => `Fact ${id}`).join(', ')}`).join('\n\n');
   const relevantPrevious = previousBackgrounds.filter(topic => usedPrevious.has(topic.slot));
-  const updateChunk = `${rawChunk}\n\n[Topic Assignments]\n${assignmentText}\n\n[Current Facts]\n${factText(facts)}\n\n[Previous Topics]\n${relevantPrevious.length ? relevantPrevious.map(topic => `[Previous Topic ${topic.slot}]\n${topic.text}`).join('\n\n') : '(empty)'}`;
+  const updateChunk = [...rawChunk, `\n\n[Topic Assignments]\n${assignmentText}\n\n[Current Facts]\n${factText(facts)}\n\n[Previous Topics]\n${relevantPrevious.length ? relevantPrevious.map(topic => `[Previous Topic ${topic.slot}]\n${topic.text}`).join('\n\n') : '(empty)'}`];
   const updated = await callStage(
     '03-topic-update', TOPIC_UPDATE_PROMPT.replaceAll('{{topicCharBudget}}', String(topicCharBudget)),
     updateChunk, parseTopicUpdates,
@@ -508,7 +526,7 @@ export async function generateTopicCitationSummary({
   projection.topicBudgetReview = topicBudgetReview;
   projection.assignmentAudit = assignmentAudit;
   projection.topicUpdateAudit = topicUpdateAudit;
-  projection.stageHostInputSha256 = sha256(JSON.stringify(stageInputs));
+  projection.stageHostInputSha256 = stageHash.update(']').digest('hex');
   if (factPrefixNormalization) {
     projection.factPrefixNormalization = {
       mode: factPrefixNormalization.mode, count: factPrefixNormalization.facts.length,

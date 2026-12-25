@@ -1,8 +1,8 @@
 /**
  * Read-only retrieval over one session's raw event log.
  *
- * Pure functions: the tool layer supplies the `SessionEvent[]` from
- * `ctx.sessionQuery.readSession()`. Nothing here appends, replaces, projects,
+ * The tool supplies immutable live events or a detached query result.
+ * Nothing here appends, replaces, projects,
  * or otherwise mutates a session. Tests can feed frozen fixtures.
  *
  * Sequence semantics: `seq` is the session event seq, the same number a

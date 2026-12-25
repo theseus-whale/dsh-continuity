@@ -1,3 +1,27 @@
+# Release notes — 5.1.25
+
+## License change
+
+This release adopts [MITNC-1.0](LICENSE), the frozen
+[MIT + NO CLAUDE license](https://github.com/the-shop/mitnc/blob/v1.1/versions/MITNC-1.0/LICENSE).
+Earlier MIT grants remain in effect for the code they cover.
+The npm archive includes [prior and third-party notices](THIRD-PARTY-NOTICES.md).
+
+## Memory optimization for the local 5.1.25 build
+
+This revision streams the hashes for staged fold verification and request history. It builds alignment documents only for folds needing generation. Alignment embeds the query first and keeps a maximum score per query and turn, releasing document vectors as they arrive. Custom embedding adapters must return stable vectors for the same text and mode regardless of call order. Existing v31 jobs remain compatible. The plugin does not change the Host heap limit or force garbage collection.
+
+## Long sessions on DSH 0.3.0-rc.4
+
+- **Upgrade.** Existing 5.1.23 and 5.1.24 citation state, v31 jobs, raw-index-v1 files, ranking, peer ranges and overlays remain compatible. No rebuild is required. Resume an unfinished compatible job with its original job ID.
+- **Chat.** Ordinary text and inline images skip the tool-call history scan. Backup copy and full zstd verification run in a worker, with one in-flight task per home and a default interval of 60 minutes. A torn copy is kept separately. Rotation removes only this session's older archive files.
+- **Citation state.** The latest verified state is cached by path and revision. Readers get an immutable snapshot. Writers use separate drafts, invalidate on commit and verify the result. Session and embedding checks still run on cache hits.
+- **Rebuild.** Citation readers use the Host's immutable observation at a fixed cursor when available. Turn boundaries and sequence numbers are indexed once per pass. The v31 generator materializes one fold at a time. Resume reuses a matching staged prefix and the final pass revalidates every fold. Concurrent starts share a pending read. Probe, catchup and rebuild exclude each other for one session.
+- **Facts.** Strict rows take priority. Clean unnumbered lines under either `[Facts]` or `Facts` can be numbered verbatim with a review warning. Recovery starts at attempt two, or the sole attempt if configured. Ambiguous wrapped lines, truncation, duplicate IDs and placeholders remain ineligible. Structural Facts retries use temperature 0.2. The default probe budget stays at 600 seconds inside the 900-second tool timeout.
+- **Raw index.** The Host loads and reconciles JSONL in batches. The index holds sequence metadata and weak references to immutable live data. Detached rows require a disk scan for lexical fallback. The panel displays loading progress without forcing a synchronous cold read.
+
+Validation used the installed rc.4 Electron runtime, synthetic logs and stub providers. The original session and live model were unavailable. WebSocket settings, DSH projections and third-party plugins are unchanged. See [verification](guides/VERIFICATION-REPORT.md).
+
 # Release notes — 5.1.24
 
 ## Unnumbered Facts fallback, unique retry input, cooperative probe timeout, and resumable failure jobs

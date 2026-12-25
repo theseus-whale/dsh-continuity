@@ -24,7 +24,7 @@ import { resolveTurnPingConfig } from './turn-ping/local-config.mjs';
 import { turnPingBeforeAnswer, getTurnPingHost } from './turn-ping/registry.mjs';
 import { installTurnPingPreStep } from './turn-ping/pre-step.mjs';
 import { installRawIndexHost } from './turn-ping/raw-index-host.mjs';
-import { createHostRebuildService } from './fullseed/host-rebuild.mjs';
+import { createHostRebuildService, readCitationSession } from './fullseed/host-rebuild.mjs';
 import { setHostRebuildService, setHostRebuildUnavailable } from './fullseed/host-rebuild-tool.mjs';
 import { turnPingRoot } from './turn-ping/storage.mjs';
 import { createLlmSummaryProvider, createBgeEmbedder } from './turn-ping/host-adapters.mjs';
@@ -90,7 +90,7 @@ const FACTS = [
   },
   {
     label: 'retrieval tool',
-    value: 'session_log index / get / grep / stats → readSession + live tokenMeter · read-only · preset-scoped',
+    value: 'session_log index / get / grep / stats → readEvents or readSession + live tokenMeter · read-only · preset-scoped',
   },
   {
     label: 'context carrier',
@@ -138,7 +138,7 @@ export function apply(ctx, config = {}) {
         readSession: async sessionId => {
           const service = ctx.get('sessionQuery');
           if (!service || typeof service.readSession !== 'function') throw new Error('sessionQuery unavailable');
-          return service.readSession(String(sessionId));
+          return readCitationSession(service, String(sessionId));
         },
       }));
       // 5.1.16: the per-turn chunk-summary worker, its turn-stop enqueue hook, and the
@@ -560,6 +560,7 @@ export function buildGlobalPanelExtras(ctx, scopes, projection) {
   let vectors = 0;
   let rawRecords = 0;
   let reconciledSessions = 0;
+  let loadingSessions = 0;
   if (host) {
     for (const sessionId of ids) {
       try {
@@ -575,7 +576,10 @@ export function buildGlobalPanelExtras(ctx, scopes, projection) {
         errors.push({ at: Date.now(), message: `vector status ${sessionId}: ${String(error?.message ?? error)}` });
       }
       try {
-        const status = host.rawIndexFor(sessionId).status();
+        const index = host.rawIndexFor(sessionId);
+        const status = index.statusForPanel?.() ?? index.status();
+        if (status.loading) loadingSessions += 1;
+        if (status.error) errors.push({ at: Date.now(), message: `raw index ${sessionId}: ${status.error}` });
         rawRecords += status.records;
         if (status.lastReconcile) reconciledSessions += 1;
       } catch (error) {
@@ -598,6 +602,7 @@ export function buildGlobalPanelExtras(ctx, scopes, projection) {
       enabled: host?.config?.enabled === true && host.config.rawIndex?.enabled !== false,
       records: rawRecords,
       reconciledSessions,
+      loadingSessions,
     },
     authorizedSessions: ids.length,
     recentErrors: errors.slice(-5),
@@ -684,9 +689,7 @@ function currentPresetOf(agent, projections) {
 }
 
 /**
- * Verify the exact-read Host API used by `session_log` before the tool row is
- * mounted: read the live Continuity session through `ctx.sessionQuery`.
- * Cached; this is a diagnostic, not a per-poll replay.
+ * Report live event bounds and the actual Host read used on the last panel probe.
  */
 async function probeSessionQuery(ctx, cache) {
   if (Date.now() - cache.at < 30_000) return cache.value;
@@ -705,11 +708,14 @@ async function probeSessionQuery(ctx, cache) {
     return cache.value;
   }
   const sessionId = String(continuity.session.id);
+  let source = 'ctx.sessionQuery.readSession';
   try {
     let events;
-    if (typeof continuity.session?.snapshotEvents === 'function') {
-      // snapshotEvents() copies only the reference array; readSession() structuredClones
-      // every event and string on a periodic panel poll.
+    if (typeof continuity.session?.readEvents === 'function') {
+      source = 'session.readEvents';
+      events = await continuity.session.readEvents();
+    } else if (typeof continuity.session?.snapshotEvents === 'function') {
+      source = 'session.snapshotEvents';
       events = continuity.session.snapshotEvents();
     } else {
       const snapshot = await query.readSession(continuity.session.id);
@@ -717,7 +723,7 @@ async function probeSessionQuery(ctx, cache) {
     }
     cache.value = {
       available: true,
-      source: 'ctx.sessionQuery.readSession',
+      source,
       sessionId,
       events: events.length,
       firstSeq: events[0]?.seq ?? null,
@@ -726,7 +732,7 @@ async function probeSessionQuery(ctx, cache) {
   } catch (error) {
     cache.value = {
       available: true,
-      source: 'ctx.sessionQuery.readSession',
+      source,
       sessionId,
       error: String(error?.message ?? error),
     };

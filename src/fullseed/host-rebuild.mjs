@@ -65,13 +65,42 @@ export function isHostRebuildActive(sessionId) {
   return false;
 }
 
+// rc.4 readSession clones every event on both sides of replay validation.
+// Use a single immutable observation for citation readers. The live data view
+// can grow, so the cut must end at the observation's cursor, not the latest seq.
+export async function readCitationSession(query, sessionId, { signal } = {}) {
+  signal?.throwIfAborted();
+  if (typeof query.observeSession !== 'function') return query.readSession(sessionId);
+  const observation = await query.observeSession(sessionId, { projectionMode: 'none', signal });
+  try {
+    signal?.throwIfAborted();
+    const { header, inheritedEventCount, data, cursor } = observation;
+    if (header?.id !== sessionId || !Number.isSafeInteger(cursor) || cursor < -1) {
+      throw new Error('citation: inconsistent session observation');
+    }
+    if (typeof data?.readEvents === 'function') {
+      const events = await data.readEvents(0, cursor + 1);
+      signal?.throwIfAborted();
+      if (events.length !== cursor + 1 || (cursor >= 0 && events.at(-1)?.seq !== cursor)) {
+        throw new Error('citation: incomplete session observation');
+      }
+      return { session: header, inheritedEventCount, events };
+    }
+  } finally {
+    observation[Symbol.dispose]();
+  }
+  return query.readSession(sessionId);
+}
+
 export function createHostRebuildService({
   home, sessionQuery, provider, embedder, allowedSessionIds = null, concurrency = 2,
   providerName = 'deepseek-official', model = 'deepseek-flash', citationShadow = null,
 }) {
   if (citationShadow?.enabled === true) {
+    if (typeof sessionQuery?.readSession !== 'function') throw new Error('memory_rebuild: Host sessionQuery required');
     return createCitationRebuildService({
-      home, sessionQuery, provider, embedder, allowedSessionIds, providerName, model,
+      home, provider, embedder, allowedSessionIds, providerName, model,
+      sessionQuery: { readSession: (id, options) => readCitationSession(sessionQuery, id, options) },
       maxAttempts: citationShadow.maxAttempts ?? 3,
       maxTokens: citationShadow.maxTokens ?? 4096,
       probeTimeoutMs: citationShadow.probeTimeoutMs ?? 600_000,

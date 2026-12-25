@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
-import { buildCitationFoldPlans, listCitationFoldMarkers, CITATION_PROMPT_VERSION, TOPIC_CITATION_PROMPT_VERSION } from './fold.mjs';
+import { setImmediate as yieldToHost } from 'node:timers/promises';
+import { prepareCitationFoldPlans, identifyCitationPlan, prepareCitationRequest, materializeCitationPlan, listCitationFoldMarkers, CITATION_PROMPT_VERSION, TOPIC_CITATION_PROMPT_VERSION } from './fold.mjs';
 import { observeCitationFoldSummary, citationSummaryText } from './observe.mjs';
 import { CITATION_ALIGNMENT_VERSION, citationContextHash } from './alignment-v2.mjs';
 import { SENTENCE_CITATION_SCHEMA_VERSION } from './parse.mjs';
@@ -14,6 +15,8 @@ import { atomicWriteJson } from './atomic-file.mjs';
 import { generateTopicCitationSummary } from './topic-steps.mjs';
 
 const activeJobs = new Map();
+const pendingStarts = new Map();
+const activeReads = new Map(); // sessionId -> probe or catchup
 const ACTIVE_STATES = new Set(['queued', 'running', 'cancelling']);
 const now = () => new Date().toISOString();
 const sha256 = value => createHash('sha256').update(String(value), 'utf8').digest('hex');
@@ -22,6 +25,13 @@ const FINISHED_STATES = new Set(['complete', REVIEWED_STATUS]);
 const emptyReview = () => ({ required: false, reasons: [], reviewUnits: 0, coverageIncomplete: 0, warningCount: 0, folds: [] });
 
 const atomicJson = atomicWriteJson;
+function busyRead(sessionId) {
+  const action = activeReads.get(sessionId);
+  return {
+    status: 'failed', sessionId, mode: 'citation-shadow', writes: 0, code: `${action}-in-progress`,
+    error: `memory_rebuild: ${action} is already running for this session (${action}-in-progress)`,
+  };
+}
 function persist(job) {
   const { promise, cancelRequested, ...fields } = job;
   atomicJson(path.join(job.workRoot, 'job.json'), { ...fields, cancelRequested: Boolean(cancelRequested) });
@@ -124,7 +134,6 @@ export function createCitationRebuildService({
   // v31 generates strictly from the fold's own turnDocs/sourceView and never reads the
   // session-wide events/chunks arrays; omitting them keeps only one fold in scope.
   const isV31Generator = generator === generateTopicCitationSummary || promptVersion === TOPIC_CITATION_PROMPT_VERSION;
-  const activeProbes = new Set();
 
   function readStaged(job, plan, cacheKey) {
     const file = stagedPath(job, plan);
@@ -148,9 +157,12 @@ export function createCitationRebuildService({
 
   async function projectPlan(job, plan, events, chunks, cacheKey, previousBackgrounds = [], forgotten = []) {
     const stagedFile = stagedPath(job, plan);
-    const reusable = readStaged(job, plan, cacheKey);
-    if (reusable) return reusable.projection;
-    const hostInput = citationHostInput({ sourceView: plan.sourceView, previousBackgrounds });
+    let hostInputSha256 = plan.sourceViewSha256;
+    if (previousBackgrounds.length) {
+      const hash = createHash('sha256').update(citationHostInput({ sourceView: '', previousBackgrounds }));
+      for (const part of plan.sourceParts ?? [plan.sourceView]) hash.update(part);
+      hostInputSha256 = hash.digest('hex');
+    }
     const forgottenSha256 = forgottenDigest(forgotten);
     let generated = null;
     let error = null;
@@ -158,7 +170,8 @@ export function createCitationRebuildService({
       generated = await generator({
         provider, embedder, sessionId: job.sessionId, foldId: plan.foldId,
         ...(isV31Generator ? {} : { events, chunks }),
-        turnDocs: plan.turnDocs, sourceView: plan.sourceView, previousBackgrounds, forgotten: [],
+        turnDocs: plan.turnDocs, previousBackgrounds, forgotten: [],
+        ...(plan.sourceParts ? { sourceParts: plan.sourceParts } : { sourceView: plan.sourceView }),
         softUnitTarget: plan.softUnitTarget, from: plan.from, to: plan.to, maxAttempts, maxTokens,
       });
     } catch (failure) {
@@ -169,7 +182,7 @@ export function createCitationRebuildService({
       atomicJson(path.join(job.workRoot, 'attempts', `${sha256(plan.foldId)}-${job.executionId ?? 'run'}-${evidence.attempt}.json`), {
         foldId: plan.foldId, executionId: job.executionId ?? null,
         previousContextHash: citationContextHash(previousBackgrounds),
-        hostInputSha256: sha256(hostInput), forgottenSha256,
+        hostInputSha256, forgottenSha256,
         forgottenIds: forgotten.map(entry => entry.id),
         ...evidence,
         summaryText: evidence.responseText,
@@ -206,14 +219,14 @@ export function createCitationRebuildService({
       background.vector = vector;
     }
     projection.previousContextHash = citationContextHash(previousBackgrounds);
-    projection.hostInputSha256 = generated.stageHostInputSha256 ?? sha256(hostInput);
+    projection.hostInputSha256 = generated.stageHostInputSha256 ?? hostInputSha256;
     projection.attempts = generated.attempts;
     projection.provider = generated.response?.provider ?? providerName;
     projection.model = generated.response?.model ?? model;
     projection.promptVersion = promptVersion;
     projection.alignmentVersion = CITATION_ALIGNMENT_VERSION;
     atomicJson(stagedFile, {
-      cacheKey, sourceViewSha256: plan.sourceViewSha256, hostInputSha256: sha256(hostInput), forgottenSha256, projection,
+      cacheKey, sourceViewSha256: plan.sourceViewSha256, hostInputSha256, forgottenSha256, projection,
       materializedText: generated.text, backgrounds: generated.backgrounds, coverage: generated.coverage,
     });
     return projection;
@@ -236,18 +249,15 @@ export function createCitationRebuildService({
   }
 
   /** Count from the projections that will be written, never from a running total. */
-  function applyCounts(job, plans, projections) {
+  function resetCounts(job) {
     job.acceptedUnits = 0;
     job.invalidReferences = 0;
     job.review = emptyReview();
-    plans.forEach((plan, index) => {
-      job.acceptedUnits += projections[index].units.length;
-      job.invalidReferences += projections[index].errors.length;
-      accumulateReview(job, plan, projections[index]);
-    });
   }
 
-  function accumulateReview(job, plan, projection) {
+  function countProjection(job, plan, projection) {
+    job.acceptedUnits += projection.units.length;
+    job.invalidReferences += projection.errors.length;
     const review = projection.review ?? emptyReview();
     job.review ??= emptyReview();
     job.review.warningCount += (review.warnings ?? []).length;
@@ -259,10 +269,12 @@ export function createCitationRebuildService({
     job.review.folds.push(plan.foldId);
   }
 
-  /** Reuse or generate every plan in order; returns the final projections in plan order. */
-  async function runPlans(job, plans, events, chunks, startIndex = 0) {
-    let previous = null;
-    const projections = [];
+  /** Only the final pass collects projections. The initial pass just stages them. */
+  async function runPlans(job, batch, finalPass = false) {
+    const { plans, events, chunks } = batch;
+    const prepare = generator === generateTopicCitationSummary ? prepareCitationRequest : materializeCitationPlan;
+    let previous = batch.previous ?? null;
+    const folds = [];
     const root = shadowRoot(job.sessionId);
     // Only load and normalize the full shadow state when a forgotten entry actually needs
     // its text resolved from current units. With empty forgotten this avoids pinning a
@@ -278,48 +290,51 @@ export function createCitationRebuildService({
       }
       return priorState;
     };
-    for (let index = 0; index < plans.length; index += 1) {
-      const plan = plans[index];
+    // The tail pass always revalidates staging from fold zero. If a previously
+    // staged fold is missing or stale it must still be generated again.
+    for (let index = finalPass ? 0 : job.completedFolds; index < plans.length; index += 1) {
+      // A staged pass has no provider await. Give timers and socket I/O a turn
+      // between folds even when every staging file can be reused.
+      if (index > 0) await yieldToHost();
+      if (job.cancelRequested) throw new Error('citation rebuild cancelled');
+      const rawPlan = plans[index];
+      const plan = finalPass ? identifyCitationPlan(rawPlan) : prepare(rawPlan);
+      plans[index] = null;
       const { previousBackgrounds, cacheKey, storedForgotten } = foldKey(job, plan, previous);
       const staged = readStaged(job, plan, cacheKey);
       if (staged) {
         previous = staged.projection;
-        projections.push(staged.projection);
-        continue;
+      } else {
+        const forgotten = hydrateForgotten(storedForgotten, priorStateFor(storedForgotten));
+        previous = await projectPlan(job, finalPass ? prepare(rawPlan) : plan, events, chunks, cacheKey, previousBackgrounds, forgotten);
       }
-      // A fold before startIndex whose staging is gone or stale is generated again like any
-      // other. Until 5.1.17 it failed the whole job with "citation staging missing".
-      if (job.cancelRequested) throw new Error('citation rebuild cancelled');
-      const forgotten = hydrateForgotten(storedForgotten, priorStateFor(storedForgotten));
-      const projection = await projectPlan(job, plan, events, chunks, cacheKey, previousBackgrounds, forgotten);
-      previous = projection;
-      projections.push(projection);
-      if (index >= startIndex) job.completedFolds = index + 1;
-      job.updatedAt = now(); persist(job);
+      if (finalPass) folds.push({
+        foldId: plan.foldId, from: plan.from, to: plan.to,
+        availableCutoff: plan.compactionSeq, projection: previous,
+      });
+      if (!staged || index >= job.completedFolds) {
+        job.completedFolds = Math.max(job.completedFolds, index + 1);
+        job.updatedAt = now(); persist(job);
+      }
     }
-    return projections;
+    return folds;
   }
 
   async function execute(job, initial) {
     job.status = job.cancelRequested ? 'cancelling' : 'running'; job.updatedAt = now(); persist(job);
-    await runPlans(job, initial.plans, initial.events, initial.chunks, job.completedFolds ?? 0);
-    // Drop the first snapshot before reading the log again for the tail pass.
-    initial.plans = null; initial.events = null; initial.chunks = null;
-    const latestSnapshot = snapshotEvents(await sessionQuery.readSession(job.sessionId));
-    const latest = { ...latestSnapshot, ...buildCitationFoldPlans({ sessionId: job.sessionId, events: latestSnapshot.events }) };
+    await runPlans(job, initial);
+    initial = null;
+    if (job.cancelRequested) throw new Error('citation rebuild cancelled');
+    let latest = await readPlans(job.sessionId);
     job.latestCheckpoint = latest.checkpoint;
     job.totalFolds = latest.plans.length;
-    const projections = await runPlans(job, latest.plans, latest.events, latest.chunks, job.completedFolds ?? 0);
-    const foldCount = latest.plans.length;
-    if (job.completedFolds !== foldCount) throw new Error('memory_rebuild: citation fold coverage mismatch');
-    applyCounts(job, latest.plans, projections);
-
-    const folds = latest.plans.map((plan, index) => ({
-      foldId: plan.foldId, from: plan.from, to: plan.to,
-      availableCutoff: plan.compactionSeq, projection: projections[index],
-    }));
+    const folds = await runPlans(job, latest, true);
     const checkpoint = latest.checkpoint;
-    latest.plans = null; latest.events = null; latest.chunks = null; latestSnapshot.events = null;
+    latest = null;
+    const foldCount = folds.length;
+    if (job.completedFolds !== foldCount) throw new Error('memory_rebuild: citation fold coverage mismatch');
+    resetCounts(job);
+    for (const fold of folds) countProjection(job, fold, fold.projection);
     // replaceCitationFoldProjections already returns the freshly persisted and verified
     // payload via readCitationShadow; do not parse and normalize it a second time.
     const verified = replaceCitationFoldProjections(job.shadowRoot, {
@@ -352,15 +367,27 @@ export function createCitationRebuildService({
     });
     return publicState(job);
   }
-  async function initialFor(sessionId, events, checkpoint) {
-    return { events, checkpoint, ...buildCitationFoldPlans({ sessionId, events }) };
+  // Drop the unfiltered snapshot before indexing a resumed job. Never truncate
+  // or clear the Host's event array. Only legacy generators need it after planning.
+  async function readPlans(sessionId, before = null, signal = null) {
+    let { events, checkpoint } = snapshotEvents(await (signal
+      ? sessionQuery.readSession(sessionId, { signal })
+      : sessionQuery.readSession(sessionId)));
+    signal?.throwIfAborted();
+    if (before !== null) events = events.filter(event => Number(event.seq) < before);
+    const batch = await prepareCitationFoldPlans({ sessionId, events, includeChunks: !isV31Generator, signal });
+    if (isV31Generator) events = null;
+    await yieldToHost();
+    signal?.throwIfAborted();
+    return { ...batch, checkpoint: before ?? checkpoint, events };
   }
 
   async function prepareFold(sessionId, events, chunks, foldId, plan, promptOverride = null, { signal = null } = {}) {
     signal?.throwIfAborted();
     const root = shadowRoot(sessionId);
     const storedForgotten = forgottenForFold(root, sessionId, foldId);
-    const priorState = fs.existsSync(path.join(root, 'state.json'))
+    const needsState = storedForgotten.some(entry => typeof entry?.text !== 'string' || !entry.text.trim());
+    const priorState = needsState && fs.existsSync(path.join(root, 'state.json'))
       ? readCitationShadow(root, { expectedSessionId: sessionId }) : null;
     const forgotten = hydrateForgotten(storedForgotten, priorState);
     signal?.throwIfAborted();
@@ -398,19 +425,98 @@ export function createCitationRebuildService({
       }
       plans = [saved];
     } else {
-      const snapshot = snapshotEvents(await sessionQuery.readSession(sessionId));
-      signal?.throwIfAborted();
-      ({ plans, chunks } = buildCitationFoldPlans({ sessionId, events: snapshot.events }));
-      if (!isV31Generator) events = snapshot.events;
+      ({ plans, chunks, events } = await readPlans(sessionId, null, signal));
     }
     if (plans.length === 0) return { error: 'no-completed-folds' };
     const plan = foldId ? plans.find(candidate => candidate.foldId === foldId) : plans[0];
     if (!plan) return { error: 'fold-not-found', foldId };
     return {
-      plan,
+      plan: snapshotPath ? plan : materializeCitationPlan(plan),
       events: isV31Generator ? [] : (events ?? []),
       chunks: isV31Generator ? [] : (chunks ?? []),
     };
+  }
+
+  async function beginStart(sessionId, { resume = false, jobId = null }) {
+    if (resume) {
+      const saved = jobId ? readJob(path.join(jobRoot(sessionId), String(jobId), 'job.json')) : latestJob(shadowRoot(sessionId), sessionId);
+      if (!saved) return { status: 'none', sessionId };
+      if (FINISHED_STATES.has(saved.status)) {
+        // Nothing left to run. Until 5.1.16 a finished job was relaunched, and one fold whose
+        // staging the walk and the run judged differently turned the finished job into a failed one.
+        return {
+          ...publicState(saved), resumed: false,
+          hint: `memory_rebuild: job ${saved.jobId} is already ${saved.status}; there is nothing to resume. `
+            + 'A compaction that left no fold is added with action catchup.',
+        };
+      }
+      const incompatible = [
+        ['schemaVersion', SENTENCE_CITATION_SCHEMA_VERSION],
+        ['alignmentVersion', CITATION_ALIGNMENT_VERSION],
+        ['promptVersion', promptVersion],
+      ].filter(([field, current]) => saved[field] !== current);
+      if (incompatible.length > 0) {
+        return {
+          status: 'incompatible-job', sessionId, jobId: saved.jobId,
+          required: {
+            schemaVersion: SENTENCE_CITATION_SCHEMA_VERSION,
+            alignmentVersion: CITATION_ALIGNMENT_VERSION,
+            promptVersion,
+          },
+          job: {
+            schemaVersion: saved.schemaVersion ?? null,
+            alignmentVersion: saved.alignmentVersion ?? null,
+            promptVersion: saved.promptVersion ?? null,
+          },
+          error: `memory_rebuild: cannot resume citation job ${saved.jobId}; incompatible ${incompatible
+            .map(([field, current]) => `${field} ${saved[field] ?? 'unknown'} != ${current}`).join(', ')}`,
+        };
+      }
+      const initial = await readPlans(sessionId, saved.checkpoint);
+      const resumedAt = now();
+      const providerChanged = (saved.providerName != null && saved.providerName !== providerName)
+        || (saved.model != null && saved.model !== model);
+      const job = {
+        ...saved, shadowRoot: shadowRoot(sessionId), workRoot: path.join(jobRoot(sessionId), saved.jobId), cancelRequested: false, error: null, failure: null,
+        providerName, model,
+        originProvider: saved.originProvider ?? saved.providerName ?? null,
+        originModel: saved.originModel ?? saved.model ?? null,
+        mixedProviders: saved.mixedProviders === true || providerChanged,
+        lastResumedWith: { provider: providerName, model, at: resumedAt },
+      };
+      resetCounts(job);
+      job.completedFolds = 0;
+      for (let i = 0; i < initial.plans.length; i++) {
+        if (i > 0) await yieldToHost();
+        const plan = identifyCitationPlan(initial.plans[i]);
+        const staged = readStaged(job, plan, foldKey(job, plan, initial.previous).cacheKey);
+        if (!staged) break;
+        countProjection(job, plan, staged.projection);
+        job.completedFolds++;
+        initial.previous = staged.projection;
+        initial.plans[i] = null;
+      }
+      if (job.completedFolds === initial.plans.length) {
+        initial.events = null;
+        initial.chunks = null;
+        initial.previous = null;
+      }
+      return launch(job, initial);
+    }
+    const initial = await readPlans(sessionId);
+    if (initial.plans.length === 0) return { status: 'failed', sessionId, mode: 'citation-shadow', error: 'no-completed-folds' };
+    const newJobId = `citation-${Date.now()}-${randomUUID().slice(0, 8)}`;
+    const job = {
+      jobId: newJobId, sessionId, status: 'queued', engine: 'host-ctx.llm', providerName, model,
+      checkpoint: initial.checkpoint, totalFolds: initial.plans.length, completedFolds: 0,
+      acceptedUnits: 0, invalidReferences: 0, createdAt: now(), updatedAt: now(),
+      schemaVersion: SENTENCE_CITATION_SCHEMA_VERSION,
+      alignmentVersion: CITATION_ALIGNMENT_VERSION,
+      promptVersion,
+      review: emptyReview(),
+      shadowRoot: shadowRoot(sessionId), workRoot: path.join(jobRoot(sessionId), newJobId), cancelRequested: false,
+    };
+    return launch(job, initial);
   }
 
   return {
@@ -421,27 +527,21 @@ export function createCitationRebuildService({
       if (!Number.isInteger(budgetMs) || budgetMs <= 0) {
         return { status: 'failed', sessionId, mode: 'citation-shadow', writes: 0, error: `memory_rebuild: invalid probeTimeoutMs ${String(budgetMs)}` };
       }
-      if ([...activeJobs.values()].some(job => job.sessionId === sessionId && ACTIVE_STATES.has(job.status))) {
+      if (pendingStarts.has(sessionId) || [...activeJobs.values()].some(job => job.sessionId === sessionId && ACTIVE_STATES.has(job.status))) {
         return {
           status: 'failed', sessionId, mode: 'citation-shadow', foldId, writes: 0, code: 'rebuild-in-progress',
           error: 'memory_rebuild: probe refused while a rebuild is active for this session (rebuild-in-progress)',
         };
       }
-      if (activeProbes.has(sessionId)) {
-        return {
-          status: 'failed', sessionId, mode: 'citation-shadow', foldId, writes: 0, code: 'probe-in-progress',
-          error: 'memory_rebuild: another probe is already running for this session (probe-in-progress)',
-        };
-      }
-      activeProbes.add(sessionId);
-      try {
+      if (activeReads.has(sessionId)) return { ...busyRead(sessionId), foldId };
       const timeoutController = new AbortController();
+      const signal = callerSignal ? AbortSignal.any([callerSignal, timeoutController.signal]) : timeoutController.signal;
       const timer = setTimeout(() => {
         timeoutController.abort(new Error(`memory_rebuild: probe timed out after ${budgetMs}ms (probeTimeoutMs)`));
       }, budgetMs);
       timer.unref?.();
-      const signal = callerSignal ? AbortSignal.any([callerSignal, timeoutController.signal]) : timeoutController.signal;
       let activeFoldId = foldId;
+      activeReads.set(sessionId, 'probe');
       try {
         signal.throwIfAborted();
         const selection = await selectProbePlan(sessionId, foldId, snapshotPath, signal);
@@ -509,89 +609,21 @@ export function createCitationRebuildService({
         };
       } finally {
         clearTimeout(timer);
-      }
-      } finally {
-        activeProbes.delete(sessionId);
+        activeReads.delete(sessionId);
       }
     },
-    async start(sessionId, { resume = false, jobId = null } = {}) {
+    async start(sessionId, options = {}) {
       sessionId = String(sessionId);
       if (allowedSessionIds && !allowedSessionIds.has(sessionId)) return { status: 'not-authorized', sessionId };
       for (const job of activeJobs.values()) if (job.sessionId === sessionId && ACTIVE_STATES.has(job.status)) return publicState(job);
-      if (resume) {
-        const saved = jobId ? readJob(path.join(jobRoot(sessionId), String(jobId), 'job.json')) : latestJob(shadowRoot(sessionId), sessionId);
-        if (!saved) return { status: 'none', sessionId };
-        if (FINISHED_STATES.has(saved.status)) {
-          // Nothing left to run. Until 5.1.16 a finished job was relaunched, and one fold whose
-          // staging the walk and the run judged differently turned the finished job into a failed one.
-          return {
-            ...publicState(saved), resumed: false,
-            hint: `memory_rebuild: job ${saved.jobId} is already ${saved.status}; there is nothing to resume. `
-              + 'A compaction that left no fold is added with action catchup.',
-          };
-        }
-        const incompatible = [
-          ['schemaVersion', SENTENCE_CITATION_SCHEMA_VERSION],
-          ['alignmentVersion', CITATION_ALIGNMENT_VERSION],
-          ['promptVersion', promptVersion],
-        ].filter(([field, current]) => saved[field] !== current);
-        if (incompatible.length > 0) {
-          return {
-            status: 'incompatible-job', sessionId, jobId: saved.jobId,
-            required: {
-              schemaVersion: SENTENCE_CITATION_SCHEMA_VERSION,
-              alignmentVersion: CITATION_ALIGNMENT_VERSION,
-              promptVersion,
-            },
-            job: {
-              schemaVersion: saved.schemaVersion ?? null,
-              alignmentVersion: saved.alignmentVersion ?? null,
-              promptVersion: saved.promptVersion ?? null,
-            },
-            error: `memory_rebuild: cannot resume citation job ${saved.jobId}; incompatible ${incompatible
-              .map(([field, current]) => `${field} ${saved[field] ?? 'unknown'} != ${current}`).join(', ')}`,
-          };
-        }
-        const snapshot = snapshotEvents(await sessionQuery.readSession(sessionId));
-        const initial = await initialFor(sessionId, snapshot.events.filter(event => Number(event.seq) < saved.checkpoint), saved.checkpoint);
-        const resumedAt = now();
-        const providerChanged = (saved.providerName != null && saved.providerName !== providerName)
-          || (saved.model != null && saved.model !== model);
-        const job = {
-          ...saved, shadowRoot: shadowRoot(sessionId), workRoot: path.join(jobRoot(sessionId), saved.jobId), cancelRequested: false, error: null, failure: null,
-          providerName, model,
-          originProvider: saved.originProvider ?? saved.providerName ?? null,
-          originModel: saved.originModel ?? saved.model ?? null,
-          mixedProviders: saved.mixedProviders === true || providerChanged,
-          lastResumedWith: { provider: providerName, model, at: resumedAt },
-        };
-        let previous = null;
-        const reusable = [];
-        for (const plan of initial.plans) {
-          const staged = readStaged(job, plan, foldKey(job, plan, previous).cacheKey);
-          if (!staged) break;
-          previous = staged.projection;
-          reusable.push(staged.projection);
-        }
-        job.completedFolds = reusable.length;
-        applyCounts(job, initial.plans.slice(0, reusable.length), reusable);
-        return launch(job, initial);
-      }
-      const snapshot = snapshotEvents(await sessionQuery.readSession(sessionId));
-      const initial = await initialFor(sessionId, snapshot.events, snapshot.checkpoint);
-      if (initial.plans.length === 0) return { status: 'failed', sessionId, mode: 'citation-shadow', error: 'no-completed-folds' };
-      const newJobId = `citation-${Date.now()}-${randomUUID().slice(0, 8)}`;
-      const job = {
-        jobId: newJobId, sessionId, status: 'queued', engine: 'host-ctx.llm', providerName, model,
-        checkpoint: snapshot.checkpoint, totalFolds: initial.plans.length, completedFolds: 0,
-        acceptedUnits: 0, invalidReferences: 0, createdAt: now(), updatedAt: now(),
-        schemaVersion: SENTENCE_CITATION_SCHEMA_VERSION,
-        alignmentVersion: CITATION_ALIGNMENT_VERSION,
-        promptVersion,
-        review: emptyReview(),
-        shadowRoot: shadowRoot(sessionId), workRoot: path.join(jobRoot(sessionId), newJobId), cancelRequested: false,
-      };
-      return launch(job, initial);
+      if (activeReads.has(sessionId)) return busyRead(sessionId);
+      // Reserve the session before readSession awaits. Otherwise two concurrent
+      // callers can each have an entire decoded log in memory before launch.
+      if (pendingStarts.has(sessionId)) return pendingStarts.get(sessionId);
+      const pending = Promise.resolve().then(() => beginStart(sessionId, options));
+      pendingStarts.set(sessionId, pending);
+      try { return await pending; }
+      finally { pendingStarts.delete(sessionId); }
     },
     /** Add folds for compaction summaries that citation state lacks, from the stored summary text. */
     async catchup(sessionId) {
@@ -599,49 +631,58 @@ export function createCitationRebuildService({
       if (allowedSessionIds && !allowedSessionIds.has(sessionId)) return { status: 'not-authorized', sessionId };
       const root = shadowRoot(sessionId);
       const refused = (error, hint) => ({ status: 'failed', sessionId, mode: 'citation-shadow', providerCalls: 0, writes: 0, error, hint });
-      if ([...activeJobs.values()].some(job => job.sessionId === sessionId && ACTIVE_STATES.has(job.status))) {
+      if (pendingStarts.has(sessionId) || [...activeJobs.values()].some(job => job.sessionId === sessionId && ACTIVE_STATES.has(job.status))) {
         return refused('rebuild-in-progress', 'memory_rebuild: a rebuild job is running for this session and its result replaces the whole state; run catchup after it finishes.');
+      }
+      if (activeReads.has(sessionId)) {
+        const busy = busyRead(sessionId);
+        return refused(busy.code, busy.error);
       }
       if (!fs.existsSync(path.join(root, 'state.json'))) {
         return refused('no-citation-state', 'memory_rebuild: catchup only adds folds to an existing citation state; start a rebuild first.');
       }
-      const before = readCitationShadow(root, { expectedSessionId: sessionId, expectedEmbedding: embedding });
-      const present = new Set(before.folds.map(fold => fold.foldId));
-      const snapshot = snapshotEvents(await sessionQuery.readSession(sessionId));
-      const report = {
-        sessionId, mode: 'citation-shadow', providerCalls: 0,
-        markers: 0, foldsBefore: before.folds.length,
-        filled: [], failed: [], skipped: [],
-      };
-      for (const { marker, foldId, range, plan } of listCitationFoldMarkers({ sessionId, events: snapshot.events })) {
-        report.markers += 1;
-        const seq = Number(marker.seq);
-        if (present.has(foldId)) { report.skipped.push({ foldId, seq, reason: 'already-present' }); continue; }
-        if (!range) { report.skipped.push({ foldId, seq, reason: 'no-range' }); continue; }
-        if (!plan) { report.skipped.push({ foldId, seq, reason: 'no-raw-text' }); continue; }
-        if (!citationSummaryText(marker?.data?.summary).trim()) { report.skipped.push({ foldId, seq, reason: 'empty-summary' }); continue; }
-        try {
-          const observed = await observeCitationFoldSummary({
-            root, sessionId, foldId, summaryBlocks: marker.data.summary, events: snapshot.events,
-            // The same checkpoint and cutoff the observer writes during a live compaction.
-            from: range.from, to: range.to, checkpoint: range.to + 1, availableCutoff: range.to,
-            embedder, embedding,
-          });
-          present.add(foldId);
-          report.filled.push({
-            foldId, seq, from: range.from, to: range.to,
-            status: observed.status, units: observed.acceptedUnits, invalidReferences: observed.invalidReferences,
-          });
-        } catch (error) {
-          report.failed.push({ foldId, seq, from: range.from, to: range.to, error: String(error?.message ?? error) });
+      activeReads.set(sessionId, 'catchup');
+      try {
+        const before = readCitationShadow(root, { expectedSessionId: sessionId, expectedEmbedding: embedding });
+        const present = new Set(before.folds.map(fold => fold.foldId));
+        const snapshot = snapshotEvents(await sessionQuery.readSession(sessionId));
+        const report = {
+          sessionId, mode: 'citation-shadow', providerCalls: 0,
+          markers: 0, foldsBefore: before.folds.length,
+          filled: [], failed: [], skipped: [],
+        };
+        for (const { marker, foldId, range, plan } of listCitationFoldMarkers({ sessionId, events: snapshot.events, presenceOnly: true })) {
+          report.markers += 1;
+          const seq = Number(marker.seq);
+          if (present.has(foldId)) { report.skipped.push({ foldId, seq, reason: 'already-present' }); continue; }
+          if (!range) { report.skipped.push({ foldId, seq, reason: 'no-range' }); continue; }
+          if (!plan) { report.skipped.push({ foldId, seq, reason: 'no-raw-text' }); continue; }
+          if (!citationSummaryText(marker?.data?.summary).trim()) { report.skipped.push({ foldId, seq, reason: 'empty-summary' }); continue; }
+          try {
+            const observed = await observeCitationFoldSummary({
+              root, sessionId, foldId, summaryBlocks: marker.data.summary, events: snapshot.events,
+              // The same checkpoint and cutoff the observer writes during a live compaction.
+              from: range.from, to: range.to, checkpoint: range.to + 1, availableCutoff: range.to,
+              embedder, embedding,
+            });
+            present.add(foldId);
+            report.filled.push({
+              foldId, seq, from: range.from, to: range.to,
+              status: observed.status, units: observed.acceptedUnits, invalidReferences: observed.invalidReferences,
+            });
+          } catch (error) {
+            report.failed.push({ foldId, seq, from: range.from, to: range.to, error: String(error?.message ?? error) });
+          }
         }
+        const after = readCitationShadow(root, { expectedSessionId: sessionId, expectedEmbedding: embedding });
+        report.foldsAfter = after.folds.length;
+        report.checkpoint = after.checkpoint;
+        report.status = report.failed.length > 0 ? (report.filled.length > 0 ? 'partial' : 'failed')
+          : report.filled.length > 0 ? 'complete' : 'nothing-to-do';
+        return report;
+      } finally {
+        activeReads.delete(sessionId);
       }
-      const after = readCitationShadow(root, { expectedSessionId: sessionId, expectedEmbedding: embedding });
-      report.foldsAfter = after.folds.length;
-      report.checkpoint = after.checkpoint;
-      report.status = report.failed.length > 0 ? (report.filled.length > 0 ? 'partial' : 'failed')
-        : report.filled.length > 0 ? 'complete' : 'nothing-to-do';
-      return report;
     },
     async status(sessionId, jobId = null) {
       sessionId = String(sessionId);

@@ -8,7 +8,7 @@ import { SUMMARY_PROMPT, PROMPT_TEXT_SHA256, EXTRACTION_RULE_SHA256, normalizeSu
 export function createFullseedLlmProvider({ llm, provider, model, maxTokens = 800, reasoningEffort = 'off' }) {
   if (!llm || typeof llm.stream !== 'function') throw new Error('fullseed adapter: ctx.llm unavailable');
   if (!provider || !model) throw new Error('fullseed adapter: provider/model required');
-  return async ({ prompt = SUMMARY_PROMPT, chunk, chunkId, sessionId = null, purpose = 'compaction', maxTokens: requestedMaxTokens = null, signal = null }) => {
+  return async ({ prompt = SUMMARY_PROMPT, chunk, chunkId, sessionId = null, purpose = 'compaction', maxTokens: requestedMaxTokens = null, signal = null, temperature = 0 }) => {
     const outputMaxTokens = requestedMaxTokens ?? maxTokens;
     if (!Number.isInteger(outputMaxTokens) || outputMaxTokens <= 0) throw new Error('fullseed adapter: maxTokens must be a positive integer');
     signal?.throwIfAborted();
@@ -18,7 +18,7 @@ export function createFullseedLlmProvider({ llm, provider, model, maxTokens = 80
     const chunkTypes = {};
     let usage = null;
     let finishReason = null;
-    for await (const event of llm.stream({ provider, model, reasoningEffort, temperature: 0, maxTokens: outputMaxTokens, system: prompt, messages,
+    for await (const event of llm.stream({ provider, model, reasoningEffort, temperature, maxTokens: outputMaxTokens, system: prompt, messages,
       ...(sessionId ? { sessionId: String(sessionId) } : {}), ...(purpose ? { purpose } : {}), ...(signal ? { signal } : {}) })) {
       signal?.throwIfAborted();
       const type = String(event?.type ?? 'unknown');

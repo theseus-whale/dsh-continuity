@@ -3,9 +3,8 @@
  *
  * It is a plain ToolDefinition (no `defineTool` import), so the linked
  * package needs no `@deepseek-ai/dsh-tools` resolution from the workspace.
- * Host data comes from `ctx.sessionQuery.readSession()`: live-preferred,
- * replay-validated, and read-only. Nothing here appends, replaces, or
- * compacts.
+ * Current-session reads use immutable Host events. Explicit remote references
+ * and older Hosts retain the replay-validated sessionQuery path.
  */
 import {
   buildIndex,
@@ -98,6 +97,13 @@ const PARAMETERS = {
   required: ['action'],
 };
 
+async function logSnapshot(sessionQuery, live, id) {
+  if (live?.id === id && typeof live.readEvents === 'function') {
+    return { events: await live.readEvents() };
+  }
+  return sessionQuery.readSession(id);
+}
+
 /**
  * Format stats for the live surface or the raw historical log. Surface mode
  * uses the host token meter; raw mode is an explicit chars/4 estimate.
@@ -173,7 +179,7 @@ async function statsText({ liveSession, sessionId, scope, sessionQuery, tokenMet
 
   let snapshot;
   try {
-    snapshot = await sessionQuery.readSession(sessionId);
+    snapshot = await logSnapshot(sessionQuery, liveSession, sessionId);
   } catch (error) {
     throw new Error(
       `session_log: cannot read session ${sessionId}: ${error?.message ?? error}. `
@@ -253,7 +259,7 @@ export function createSessionLogTool({ sessionQuery, tokenMeter }) {
 
       let snapshot;
       try {
-        snapshot = await sessionQuery.readSession(sessionId);
+        snapshot = await logSnapshot(sessionQuery, exec?.agent?.session, sessionId);
       } catch (error) {
         throw new Error(
           `session_log: cannot read session ${sessionId}: ${error?.message ?? error}. `

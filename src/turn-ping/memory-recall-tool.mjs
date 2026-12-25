@@ -41,10 +41,14 @@ export function createMemoryRecallTool({ beforeAnswer = turnPingBeforeAnswer, re
       if (!sessionId) throw new Error('memory_recall: no current session');
       const service = resolve(exec);
       if (!service || typeof service.readSession !== 'function') throw new Error('memory_recall: sessionQuery unavailable');
-      const snapshot = await service.readSession(String(sessionId));
-      const events = Array.isArray(snapshot?.events) ? snapshot.events : [];
-      const nodes = Array.isArray(snapshot?.surface?.nodes) ? snapshot.surface.nodes : [];
-      const cutoff = Number(nodes.at(-1) ?? events.at(-1)?.seq);
+      // rc.4 seq is the exclusive end of the live log. Citation recall only
+      // needs its cutoff, even if another event arrives while embedding.
+      const session = exec.agent.session;
+      const end = session.seq;
+      const live = typeof session.readEvents === 'function' && Number.isSafeInteger(end) && end >= 0;
+      const snapshot = live ? null : await service.readSession(String(sessionId));
+      const cutoff = live ? (end ? end - 1 : NaN)
+        : Number(snapshot?.surface?.nodes?.at(-1) ?? snapshot?.events?.at(-1)?.seq);
       if (!Number.isInteger(cutoff)) return '[memory_recall] 没有可检索的历史边界。';
       const citationResult = await citation({
         sessionId: String(sessionId), query, cutoff, beforeSeq, expand: args.citationExpand ?? 1, showMatches: args.showMatches === true,
@@ -55,6 +59,7 @@ export function createMemoryRecallTool({ beforeAnswer = turnPingBeforeAnswer, re
         return citationResult.text || '[citation-shadow] no-selection';
       }
       // Legacy is a fallback only when no citation runtime/state exists.
+      const events = live ? await session.readEvents(0, end) : snapshot?.events ?? [];
       const result = await beforeAnswer({ sessionId: String(sessionId), query, cutoff, events, cursor, beforeSeq });
       if (!result?.enabled) return '[memory_recall] 当前会话未启用记忆共振。';
       const hasHits = Boolean(result.ping?.text) && Number(result.H ?? 0) > 0;
